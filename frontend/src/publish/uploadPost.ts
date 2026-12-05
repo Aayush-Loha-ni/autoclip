@@ -43,10 +43,11 @@ export function renderPreset(platforms: string[]): 'douyin' | 'bilibili' | 'orig
   return 'original'
 }
 
-/** 发布页上能勾的目的地：Upload-Post 已连接的，再加上已配置的 B 站。 */
-export function publishDestinations(connected: string[], bilibili: boolean): string[] {
+/** 发布页上能勾的目的地：Upload-Post 已连接的，再加上已配置的 B 站；直连 YouTube 已连接时确保 YouTube 在列表里（发布时走直连）。 */
+export function publishDestinations(connected: string[], bilibili: boolean, youtubeDirect = false): string[] {
   const list = connected.filter((p) => p !== 'bilibili')
   if (bilibili) list.push('bilibili')
+  if (youtubeDirect && !list.includes('youtube')) list.push('youtube')
   return list
 }
 
@@ -228,6 +229,10 @@ export function readApiDetail(err: unknown, fallback: string): string {
   if (!err || typeof err !== 'object') return fallback
   const detail = (err as { response?: { data?: { detail?: unknown } } }).response?.data?.detail
   if (typeof detail === 'string' && detail.trim()) return detail
+  if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+    const msg = (detail as { message?: unknown }).message
+    if (typeof msg === 'string' && msg.trim()) return msg
+  }
   if (Array.isArray(detail)) {
     const parts = detail.map((item) => {
       if (typeof item === 'string') return item

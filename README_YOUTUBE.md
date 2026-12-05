@@ -39,9 +39,11 @@ a personal channel.
 - Backend code for all three additions is in place and covered by 42
   automated tests (all passing, using fake YouTube responses — no real
   upload was made to your channel).
-- The **Connect button inside the AutoClip app screen is not built yet**.
-  The connection/publish functions exist behind the app's local API; the
-  button is the next step, together with repackaging the desktop installer.
+- The **Connect YouTube button is built** (Publish Settings → YouTube card,
+  plus a "Post to YouTube" button on the publish page). The desktop
+  installer is not rebuilt yet, so the button appears after the next
+  packaged build — or immediately when running the frontend from source.
+  The connection/publish functions behind it are the same tested backend.
 - The sound-measuring part needs the `numpy` library when the app is next
   packaged. Until then it quietly skips itself and scoring works as before.
 - Run the fork's backend from this folder to use the new endpoints today

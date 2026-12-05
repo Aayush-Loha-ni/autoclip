@@ -13,6 +13,7 @@ import { Btn, Icon, ProgressLine, Row, Segmented, StatusDot } from '../ui'
 import { openExternalLink } from '../utils/externalLinks'
 import { publishGuideHref } from '../publish/guide'
 import { bilibiliApi, type BilibiliJobView } from '../publish/bilibiliApi'
+import { youtubeApi, type YoutubeJobView } from '../publish/youtubeApi'
 import { coverApi, type CoverView } from '../publish/coverApi'
 import {
   buildSchedule, defaultPlatforms, platformLabel, privateExtra, publishDestinations, readApiDetail, renderPreset,
@@ -22,7 +23,7 @@ import { uploadPostApi, type PlatformResult, type PublishJobView, type UploadPos
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-type Track = { kind: 'upload-post' | 'bilibili'; jobId: string }
+type Track = { kind: 'upload-post' | 'bilibili' | 'youtube'; jobId: string }
 
 function isNotFound(error: unknown, detail: string): boolean {
   const response = (error as { response?: { status: number; data?: { detail?: string } } })?.response
@@ -44,7 +45,7 @@ function coverPlatform(platforms: string[]): 'bilibili' | 'douyin' {
   return 'bilibili'
 }
 
-function settleJob(job: PublishJobView | BilibiliJobView, later: boolean): {
+function settleJob(job: PublishJobView | BilibiliJobView | YoutubeJobView, later: boolean): {
   pending: boolean
   failed: boolean
   scheduled: boolean
@@ -56,6 +57,14 @@ function settleJob(job: PublishJobView | BilibiliJobView, later: boolean): {
   }
   if (job.status === 'queued' || job.status === 'running') {
     return { pending: true, failed: false, scheduled: false, results: [] }
+  }
+  const ytResult = 'result' in job ? job.result : undefined
+  if (ytResult?.video_id) {
+    return {
+      pending: false, failed: false,
+      scheduled: later || !!ytResult.publish_at,
+      results: [{ platform: 'youtube', success: true, url: ytResult.shorts_url || ytResult.url }],
+    }
   }
   const direct = 'results' in job && job.results ? job.results : []
   if (job.status === 'completed' || job.status === 'scheduled') {
@@ -125,6 +134,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
   const [loading, setLoading] = useState(true)
   const [configured, setConfigured] = useState(false)
   const [biliConfigured, setBiliConfigured] = useState(false)
+  const [ytConnected, setYtConnected] = useState(false)
   const [profiles, setProfiles] = useState<UploadPostProfile[]>([])
   const [user, setUser] = useState('')
   const [selected, setSelected] = useState<string[]>([])
@@ -214,13 +224,16 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
     const load = async () => {
       setLoading(true)
       try {
-        const [cfg, bili] = await Promise.all([
+        const [cfg, bili, yt] = await Promise.all([
           uploadPostApi.getConfig(),
           bilibiliApi.getConfig(),
+          youtubeApi.getConfig().catch(() => null),
         ])
         if (cancelled || runId.current !== session) return
         setConfigured(cfg.configured)
         setBiliConfigured(bili.configured)
+        const ytOn = !!yt?.connected
+        setYtConnected(ytOn)
         let list: UploadPostProfile[] = []
         let next = ''
         if (cfg.configured) {
@@ -253,7 +266,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
     setSelected((cur) => cur.includes(platform) ? cur.filter((p) => p !== platform) : [...cur, platform])
   }
 
-  const ready = configured || biliConfigured
+  const ready = configured || biliConfigured || ytConnected
 
   // Covers are on by default: make one as soon as the page is ready so the user sees it instead of an empty box.
   const autoCover = useRef(false)
@@ -393,7 +406,9 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
       for (const track of tracks) {
         const job = track.kind === 'upload-post'
           ? await uploadPostApi.job(track.jobId)
-          : await bilibiliApi.job(track.jobId)
+          : track.kind === 'youtube'
+            ? await youtubeApi.job(track.jobId)
+            : await bilibiliApi.job(track.jobId)
         if (runId.current !== session) return
         const settled = settleJob(job, later)
         if (!settled.pending && !observed.has(track.jobId)) {
@@ -427,6 +442,70 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
     }
     setPhase(sawPending ? 'waiting' : 'running')
     setError(sawPending ? t("已提交，正在等各平台结果") : t("正在渲成片并提交"))
+  }
+
+  const publishYoutube = async () => {
+    if (!targetConfirmed || busy) return
+    const schedule = buildSchedule(when, whenValue, Intl.DateTimeFormat().resolvedOptions().timeZone, Date.now())
+    if (!schedule.ok) {
+      setError(schedule.reason === 'empty' ? t("选择发出的时间") : t("时间要晚于现在"))
+      return
+    }
+    const session = ++runId.current
+    const later = when === 'later'
+    setError(null)
+    setResults([])
+    setPhase('running')
+    setPercent(12)
+    let started: { job_id: string }
+    try {
+      started = await youtubeApi.start(projectId, clipId, {
+        title: title.trim() || undefined,
+        description: description.trim() || undefined,
+        subtitles,
+        title_card: titleCard,
+        preset: renderPreset(['youtube']),
+        scheduled_date: schedule.scheduled_date,
+        timezone: schedule.timezone,
+        visibility: visibility === 'private' ? 'private' : 'public',
+      })
+    } catch (err) {
+      if (runId.current !== session) return
+      setError(readApiDetail(err, t("发布失败")))
+      setPhase('failed')
+      return
+    }
+    const deadline = Date.now() + 30 * 60 * 1000
+    while (Date.now() < deadline) {
+      if (runId.current !== session) return
+      await sleep(2000)
+      if (runId.current !== session) return
+      const job = await youtubeApi.job(started.job_id)
+      if (runId.current !== session) return
+      if (job.stage === 'upload' && typeof job.progress === 'number') {
+        setPercent(20 + Math.round(job.progress * 0.8))
+      }
+      const settled = settleJob(job, later)
+      setResults(settled.results)
+      if (settled.pending) {
+        setPhase('running')
+        continue
+      }
+      setPercent(100)
+      if (settled.failed) {
+        setError((settled.error || t("发布失败")) + (job.reconnect ? ` ${t("请到设置页重新连接 YouTube。")}` : ''))
+        setPhase('failed')
+      } else if (settled.scheduled) {
+        setPhase('scheduled')
+      } else {
+        setPhase('done')
+      }
+      return
+    }
+    if (runId.current === session) {
+      setPhase('waiting')
+      setError(t("已提交，正在等各平台结果"))
+    }
   }
 
   const downloadFile = async () => {
@@ -622,6 +701,11 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
               {phase !== 'done' && phase !== 'partial' && phase !== 'scheduled' && (
                 <Btn variant="cta" loading={phase === 'running' || phase === 'waiting'} disabled={!targetConfirmed || !selected.length || savingFile} onClick={() => void publish()}>
                   {when === 'later' ? t("排期发布") : t("开始发布")}
+                </Btn>
+              )}
+              {ytConnected && phase !== 'done' && phase !== 'partial' && phase !== 'scheduled' && (
+                <Btn loading={busy} disabled={!targetConfirmed || busy} onClick={() => void publishYoutube()}>
+                  {t("发到 YouTube")}
                 </Btn>
               )}
               {(phase === 'done' || phase === 'partial' || phase === 'scheduled') && (

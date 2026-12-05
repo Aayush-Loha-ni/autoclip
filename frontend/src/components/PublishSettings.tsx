@@ -7,6 +7,7 @@ import { openExternalLink } from '../utils/externalLinks'
 import { publishGuideHref } from '../publish/guide'
 import { platformLabel, readApiDetail } from '../publish/uploadPost'
 import { bilibiliApi } from '../publish/bilibiliApi'
+import { youtubeApi, type YoutubeConfigView } from '../publish/youtubeApi'
 import { uploadPostApi, type UploadPostConfigView, type UploadPostProfile } from '../publish/uploadPostApi'
 
 const openPublishGuide = () => openExternalLink(publishGuideHref(i18n.language))
@@ -16,6 +17,10 @@ const USERS_URL = 'https://app.upload-post.com/manage-users'
 
 const emptyConfig = (): UploadPostConfigView => ({
   configured: false, source: 'none', api_key_masked: '', user: '',
+})
+
+const emptyYtStatus = (): YoutubeConfigView => ({
+  configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '',
 })
 
 const PublishSettings: React.FC = () => {
@@ -33,6 +38,11 @@ const PublishSettings: React.FC = () => {
   const [cookie, setCookie] = useState('')
   const [savingBili, setSavingBili] = useState(false)
   const [clearingBili, setClearingBili] = useState(false)
+  const [ytStatus, setYtStatus] = useState<YoutubeConfigView>(emptyYtStatus)
+  const [clientJson, setClientJson] = useState('')
+  const [savingYt, setSavingYt] = useState(false)
+  const [connectingYt, setConnectingYt] = useState(false)
+  const [clearingYt, setClearingYt] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const loadProfiles = useCallback(async (preferred: string) => {
@@ -48,12 +58,17 @@ const PublishSettings: React.FC = () => {
     setLoading(true)
     setError(null)
     try {
-      const [cfg, bili] = await Promise.all([uploadPostApi.getConfig(), bilibiliApi.getConfig()])
+      const [cfg, bili, yt] = await Promise.all([
+        uploadPostApi.getConfig(),
+        bilibiliApi.getConfig(),
+        youtubeApi.getConfig().catch(() => null),
+      ])
       setConfig(cfg)
       setUser(cfg.user || '')
       setBiliConfigured(bili.configured)
       setBiliName(bili.nickname || '')
       setBiliSource(bili.source || 'none')
+      if (yt) setYtStatus(yt)
       if (cfg.configured) await loadProfiles(cfg.user || '')
       else setProfiles([])
     } catch (err) {
@@ -153,6 +168,67 @@ const PublishSettings: React.FC = () => {
     }
   }
 
+  const saveYtClient = async () => {
+    const value = clientJson.trim()
+    if (!value) {
+      setError(t("先粘贴 Google OAuth client JSON（类型必须是 Desktop app）。"))
+      return
+    }
+    setSavingYt(true)
+    setError(null)
+    try {
+      const saved = await youtubeApi.saveClient(value)
+      setClientJson('')
+      setYtStatus({ ...emptyYtStatus(), ...saved })
+      message.success(t("Google client 已保存。接着点连接 YouTube。"))
+    } catch (err) {
+      setError(readApiDetail(err, t("发布失败")))
+    } finally {
+      setSavingYt(false)
+    }
+  }
+
+  const connectYt = async () => {
+    if (!ytStatus.configured_client) {
+      setError(t("先保存 client JSON，再点连接 YouTube。"))
+      return
+    }
+    setConnectingYt(true)
+    setError(null)
+    try {
+      const { auth_url } = await youtubeApi.connectUrl()
+      await openExternalLink(auth_url)
+      message.info(t("已在浏览器打开 Google 授权页，完成后这里会自动刷新状态。"))
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 3000))
+        const next = await youtubeApi.getConfig().catch(() => null)
+        if (next) setYtStatus(next)
+        if (next?.connected) {
+          message.success(t("已连接 YouTube"))
+          break
+        }
+      }
+    } catch (err) {
+      setError(readApiDetail(err, t("发布失败")))
+    } finally {
+      setConnectingYt(false)
+    }
+  }
+
+  const disconnectYt = async () => {
+    setClearingYt(true)
+    setError(null)
+    try {
+      const cleared = await youtubeApi.clearAccount()
+      setYtStatus({ ...emptyYtStatus(), ...cleared })
+      message.success(t("已断开 YouTube，本机授权已清除。"))
+    } catch (err) {
+      setError(readApiDetail(err, t("发布失败")))
+    } finally {
+      setClearingYt(false)
+    }
+  }
+
   return (
     <>
       <Section
@@ -194,6 +270,53 @@ const PublishSettings: React.FC = () => {
             <Btn size="sm" variant="cta" loading={savingBili} onClick={() => void saveBili()}>{t("保存并校验")}</Btn>
             {biliSource === 'file' && (
               <Btn size="sm" variant="danger" loading={clearingBili} onClick={() => void clearBili()}>{t("清除本机保存的账号")}</Btn>
+            )}
+          </Row>
+        </div>
+      </Section>
+      <Section
+        title={t("YouTube")}
+        description={t("直连你的频道，不经过 Upload-Post。先保存 Google client JSON，再点连接 YouTube 在浏览器里授权。")}
+      >
+        <div className="ac-rows">
+          <Row
+            stack
+            top
+            label={t("Google client JSON")}
+            hint={<>
+              {t("在 Google Cloud 创建项目、启用 YouTube Data API v3、新建 OAuth 客户端（类型选 Desktop app）下载 JSON 粘贴到这里。只保存在这台机器上。")}
+              {ytStatus.configured_client ? ` ${t("再贴一次会替换已保存的。")}` : ''}
+            </>}
+          >
+            <textarea
+              className="ac-input ac-textarea"
+              style={{ minHeight: 72, width: '100%' }}
+              name="youtube-client-json"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label={t("Google client JSON")}
+              placeholder={'{"installed":{"client_id":"...","client_secret":"..."}}'}
+              value={clientJson}
+              onChange={(e) => setClientJson(e.target.value)}
+            />
+          </Row>
+          <Row label={t("状态")}>
+            {loading ? (
+              <StatusDot tone="muted" label={t("还在处理中")} />
+            ) : ytStatus.connected ? (
+              <StatusDot tone="ok" label={t("已连接 {{name}}", { name: ytStatus.channel_title || ytStatus.channel_handle || t("YouTube") })} />
+            ) : ytStatus.configured_client ? (
+              <StatusDot tone="muted" label={t("Key 已保存，还没连接")} />
+            ) : (
+              <StatusDot tone="muted" label={t("未配置")} />
+            )}
+          </Row>
+          <Row label={t("连接")}>
+            <Btn size="sm" variant="cta" loading={savingYt} onClick={() => void saveYtClient()}>{t("保存 client JSON")}</Btn>
+            <Btn size="sm" variant="cta" loading={connectingYt} disabled={!ytStatus.configured_client} onClick={() => void connectYt()}>{t("连接 YouTube")}<Icon.External size={12} /></Btn>
+            <Btn size="sm" onClick={() => void load()}>{t("刷新状态")}</Btn>
+            {ytStatus.connected && (
+              <Btn size="sm" variant="danger" loading={clearingYt} onClick={() => void disconnectYt()}>{t("断开 YouTube")}</Btn>
             )}
           </Row>
         </div>

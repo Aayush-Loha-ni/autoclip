@@ -2788,5 +2788,22 @@
   "当前画面": "Current frame",
   "开场": "Hook",
   "显示字幕": "Show captions",
-  "画面": "Frame"
+  "画面": "Frame",
+  "直连你的频道，不经过 Upload-Post。先保存 Google client JSON，再点连接 YouTube 在浏览器里授权。": "Connect your own channel directly, no Upload-Post needed. Save your Google client JSON first, then click Connect YouTube to authorize in your browser.",
+  "Google client JSON": "Google client JSON",
+  "在 Google Cloud 创建项目、启用 YouTube Data API v3、新建 OAuth 客户端（类型选 Desktop app）下载 JSON 粘贴到这里。只保存在这台机器上。": "In Google Cloud, create a project, enable YouTube Data API v3, create an OAuth client (Desktop app), download the JSON and paste it here. Stored only on this machine.",
+  "再贴一次会替换已保存的。": "Pasting again replaces the saved one.",
+  "Key 已保存，还没连接": "Key saved, not connected yet",
+  "保存 client JSON": "Save client JSON",
+  "连接 YouTube": "Connect YouTube",
+  "刷新状态": "Refresh status",
+  "断开 YouTube": "Disconnect YouTube",
+  "先粘贴 Google OAuth client JSON（类型必须是 Desktop app）。": "Paste your Google OAuth client JSON first (Desktop app type).",
+  "Google client 已保存。接着点连接 YouTube。": "Google client saved. Now click Connect YouTube.",
+  "先保存 client JSON，再点连接 YouTube。": "Save the client JSON first, then click Connect YouTube.",
+  "已在浏览器打开 Google 授权页，完成后这里会自动刷新状态。": "Google sign-in opened in your browser. This page will refresh automatically when done.",
+  "已连接 YouTube": "YouTube connected",
+  "已断开 YouTube，本机授权已清除。": "YouTube disconnected and local sign-in cleared.",
+  "发到 YouTube": "Post to YouTube",
+  "请到设置页重新连接 YouTube。": "Please reconnect YouTube in Settings."
 }

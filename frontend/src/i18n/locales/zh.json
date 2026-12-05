@@ -2788,5 +2788,22 @@
   "当前画面": "当前画面",
   "开场": "开场",
   "显示字幕": "显示字幕",
-  "画面": "画面"
+  "画面": "画面",
+  "直连你的频道，不经过 Upload-Post。先保存 Google client JSON，再点连接 YouTube 在浏览器里授权。": "直连你的频道，不经过 Upload-Post。先保存 Google client JSON，再点连接 YouTube 在浏览器里授权。",
+  "Google client JSON": "Google client JSON",
+  "在 Google Cloud 创建项目、启用 YouTube Data API v3、新建 OAuth 客户端（类型选 Desktop app）下载 JSON 粘贴到这里。只保存在这台机器上。": "在 Google Cloud 创建项目、启用 YouTube Data API v3、新建 OAuth 客户端（类型选 Desktop app）下载 JSON 粘贴到这里。只保存在这台机器上。",
+  "再贴一次会替换已保存的。": "再贴一次会替换已保存的。",
+  "Key 已保存，还没连接": "Key 已保存，还没连接",
+  "保存 client JSON": "保存 client JSON",
+  "连接 YouTube": "连接 YouTube",
+  "刷新状态": "刷新状态",
+  "断开 YouTube": "断开 YouTube",
+  "先粘贴 Google OAuth client JSON（类型必须是 Desktop app）。": "先粘贴 Google OAuth client JSON（类型必须是 Desktop app）。",
+  "Google client 已保存。接着点连接 YouTube。": "Google client 已保存。接着点连接 YouTube。",
+  "先保存 client JSON，再点连接 YouTube。": "先保存 client JSON，再点连接 YouTube。",
+  "已在浏览器打开 Google 授权页，完成后这里会自动刷新状态。": "已在浏览器打开 Google 授权页，完成后这里会自动刷新状态。",
+  "已连接 YouTube": "已连接 YouTube",
+  "已断开 YouTube，本机授权已清除。": "已断开 YouTube，本机授权已清除。",
+  "发到 YouTube": "发到 YouTube",
+  "请到设置页重新连接 YouTube。": "请到设置页重新连接 YouTube。"
 }
