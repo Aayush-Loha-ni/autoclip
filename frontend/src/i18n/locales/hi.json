@@ -2883,5 +2883,7 @@
   "publish.connectors.gateway_switcher": "Select global publishing gateway",
   "publish.connectors.upload_post_desc": "Supports multi-platform instant publish, scheduling, and multi-profile account groups (YouTube, TikTok, Instagram, X, LinkedIn, Threads, Bluesky).",
   "停止制作": "जनरेशन रोकें",
-  "已手动停止处理，可随时重试。": "प्रोसेसिंग मैन्युअल रूप से रोकी गई। आप कभी भी फिर से प्रयास कर सकते हैं।"
+  "已手动停止处理，可随时重试。": "प्रोसेसिंग मैन्युअल रूप से रोकी गई। आप कभी भी फिर से प्रयास कर सकते हैं।",
+  "当前模型未能稳定返回结构化 JSON，建议一键切换为推荐模型后再生成。": "यह मॉडल विश्वसनीय रूप से संरचित JSON नहीं लौटा सका। जनरेट करने से पहले अनुशंसित मॉडल पर स्विच करें।",
+  "一键切换为 {{model}} 并重测": "{{model}} पर स्विच करें और फिर से जांचें"
 }

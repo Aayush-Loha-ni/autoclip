@@ -2883,5 +2883,7 @@
   "publish.connectors.gateway_switcher": "Select global publishing gateway",
   "publish.connectors.upload_post_desc": "Supports multi-platform instant publish, scheduling, and multi-profile account groups (YouTube, TikTok, Instagram, X, LinkedIn, Threads, Bluesky).",
   "停止制作": "Stop generation",
-  "已手动停止处理，可随时重试。": "Generation stopped. You can retry anytime."
+  "已手动停止处理，可随时重试。": "Generation stopped. You can retry anytime.",
+  "当前模型未能稳定返回结构化 JSON，建议一键切换为推荐模型后再生成。": "This model did not reliably return structured JSON. Switch to a recommended model before generating.",
+  "一键切换为 {{model}} 并重测": "Switch to {{model}} and retest"
 }
