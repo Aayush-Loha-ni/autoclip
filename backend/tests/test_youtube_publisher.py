@@ -1,0 +1,247 @@
+﻿# -*- coding: utf-8 -*-
+"""Tests for backend.services.youtube_publisher (mocked HTTP, no network)."""
+from backend.services.youtube_publisher import *  # noqa: F401,F403
+from backend.services.youtube_publisher import _HALTING, _access_token, _resume_offset  # noqa: F401
+import tempfile  # noqa: E402
+import unittest  # noqa: E402
+from unittest import mock  # noqa: E402
+from urllib.parse import parse_qs, urlparse  # noqa: E402
+
+
+class _FakeResponse:
+    def __init__(self, status_code=200, json_data=None, headers=None, text=""):
+        self.status_code = status_code
+        self._json = json_data or {}
+        self.headers = headers or {}
+        self.text = text or json.dumps(self._json)
+
+    @property
+    def ok(self):
+        return self.status_code < 400
+
+    def json(self):
+        return self._json
+
+
+def _test_config(data_dir, **over):
+    values = {
+        "client_id": "123.apps.googleusercontent.com",
+        "client_secret": "test-secret",
+        "refresh_token": "refresh-1",
+        "access_token": "cached-token",
+        "expires_at": time.time() + 3600,
+        "channel_id": "UCtest",
+        "channel_title": "Test Channel",
+        "channel_handle": "@test",
+    }
+    values.update(over)
+    return save_config(data_dir, YoutubeConfig(**values))
+
+
+class ParseClientTests(unittest.TestCase):
+    def test_desktop_accepted_web_rejected(self):
+        desktop = json.dumps({"installed": {
+            "client_id": "123.apps.googleusercontent.com", "client_secret": "s"}})
+        self.assertEqual(parse_client(desktop),
+                         {"id": "123.apps.googleusercontent.com", "secret": "s"})
+        web = json.dumps({"web": {
+            "client_id": "123.apps.googleusercontent.com", "client_secret": "s"}})
+        with self.assertRaises(ValueError):
+            parse_client(web)
+
+
+class BuildMetadataTests(unittest.TestCase):
+    def test_valid_public(self):
+        meta = build_metadata("Hello", "Desc", "a, b", "public", None, False, "22")
+        self.assertEqual(meta["snippet"]["tags"], ["a", "b"])
+        self.assertEqual(meta["status"]["privacyStatus"], "public")
+        self.assertNotIn("publishAt", meta["status"])
+
+    def test_scheduled_is_private_with_utc_publish_at(self):
+        when = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
+        meta = build_metadata("Hello", "", [], "public", when, True, "20")
+        self.assertEqual(meta["status"]["privacyStatus"], "private")
+        self.assertTrue(meta["status"]["publishAt"].endswith("Z"))
+        self.assertTrue(meta["status"]["selfDeclaredMadeForKids"])
+
+    def test_rejections(self):
+        future = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+        soon = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+        naive = (datetime.now() + timedelta(hours=1)).replace(tzinfo=None).isoformat()
+        cases = [
+            ("x" * 101, "", [], "public", None, False, "22"),          # title > 100
+            ("Bad <title>", "", [], "public", None, False, "22"),      # angle bracket
+            ("Ok", "Ã©" * 3000, [], "public", None, False, "22"),       # desc 6000 bytes
+            ("Ok", "has > angle", [], "public", None, False, "22"),    # angle bracket
+            ("Ok", "", ["t" * 501], "public", None, False, "22"),      # tags > 500
+            ("Ok", "", ["a<b"], "public", None, False, "22"),          # tag angle bracket
+            ("Ok", "", [], "bogus", None, False, "22"),                # bad privacy
+            ("Ok", "", [], "public", soon, False, "22"),               # < 10 min away
+            ("Ok", "", [], "public", naive, False, "22"),              # no time zone
+            ("Ok", "", [], "public", "not-a-date", False, "22"),       # unreadable
+            ("Ok", "", [], "public", None, False, "999"),              # bad category
+        ]
+        for args in cases:
+            with self.subTest(args=args[:2]):
+                with self.assertRaises(ValueError):
+                    build_metadata(*args)
+        # sanity: the scheduled case itself is accepted
+        build_metadata("Ok", "", [], "public", future, False, "22")
+
+
+class TokenRefreshTests(unittest.TestCase):
+    def test_refresh_then_cached(self):
+        with tempfile.TemporaryDirectory() as d:
+            _test_config(d, access_token="old", expires_at=0)
+            fake = _FakeResponse(200, {"access_token": "new-token", "expires_in": 3600})
+            with mock.patch.object(requests, "post", return_value=fake) as mpost:
+                self.assertEqual(_access_token(d), "new-token")
+                self.assertEqual(mpost.call_count, 1)
+                self.assertEqual(mpost.call_args.kwargs["data"]["grant_type"],
+                                 "refresh_token")
+                # second call is served from the stored token, no new request
+                self.assertEqual(_access_token(d), "new-token")
+                self.assertEqual(mpost.call_count, 1)
+            self.assertEqual(load_config(d).access_token, "new-token")
+            self.assertGreater(load_config(d).expires_at, time.time())
+
+
+class PkceTests(unittest.TestCase):
+    def test_begin_finish_and_disconnect(self):
+        with tempfile.TemporaryDirectory() as d:
+            save_config(d, client_id="123.apps.googleusercontent.com",
+                        client_secret="test-secret")
+            url = begin_connect(d, "http://localhost:8765/callback")
+            qs = parse_qs(urlparse(url).query)
+            self.assertEqual(qs["code_challenge_method"], ["S256"])
+            self.assertTrue(qs["code_challenge"][0])
+            state = qs["state"][0]
+
+            token_resp = _FakeResponse(200, {
+                "access_token": "at-1", "refresh_token": "rt-1", "expires_in": 3600,
+                "scope": f"{SCOPE_UPLOAD} {SCOPE_READ}"})
+            channel_resp = _FakeResponse(200, {"items": [{
+                "id": "UC1", "snippet": {"title": "My Channel", "customUrl": "@mine"}}]})
+            with mock.patch.object(requests, "post", return_value=token_resp) as mpost, \
+                    mock.patch.object(requests, "get", return_value=channel_resp):
+                self.assertIsNone(finish_connect(d, state, "code-1", ""))
+                sent = mpost.call_args.kwargs["data"]
+                self.assertEqual(sent["grant_type"], "authorization_code")
+                self.assertTrue(sent["code_verifier"])  # PKCE verifier was used
+            cfg = load_config(d)
+            self.assertEqual(cfg.refresh_token, "rt-1")
+            self.assertEqual(cfg.channel_title, "My Channel")
+            st = status(d)
+            self.assertTrue(st["connected"] and st["configured_client"])
+            self.assertEqual(st["channel_handle"], "@mine")
+
+            with mock.patch.object(requests, "post",
+                                   return_value=_FakeResponse(200)) as mrevoke:
+                st = disconnect(d)
+            self.assertEqual(mrevoke.call_args.kwargs["data"], {"token": "rt-1"})
+            self.assertFalse(st["connected"])
+            self.assertTrue(st["configured_client"])  # client kept for reconnect
+            self.assertEqual(load_config(d).refresh_token, "")
+
+    def test_stale_state_and_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIn("stale", finish_connect(d, "nope", "code", ""))
+            save_config(d, client_id="123.apps.googleusercontent.com", client_secret="s")
+            url = begin_connect(d, "http://localhost/cb")
+            state = parse_qs(urlparse(url).query)["state"][0]
+            self.assertIn("cancelled", finish_connect(d, state, "", "access_denied"))
+
+
+_VIDEO_JSON = {"id": "VID1",
+               "snippet": {"channelId": "UC1", "channelTitle": "Chan"},
+               "status": {"privacyStatus": "public"}}
+
+
+class UploadTests(unittest.TestCase):
+    def _run_upload(self, data_dir, put_effects, readback_privacy="public"):
+        _test_config(data_dir)
+        clip = Path(data_dir) / "clip.mp4"
+        clip.write_bytes(b"abcdefghij")  # 10 bytes, one chunk either way
+        init = _FakeResponse(200, headers={"Location": "https://upload.example/s"})
+        readback = _FakeResponse(200, {"items": [
+            {"status": {"privacyStatus": readback_privacy}}]})
+        progress = []
+        with mock.patch.object(requests, "post", return_value=init) as mpost, \
+                mock.patch.object(requests, "put", side_effect=put_effects) as mput, \
+                mock.patch.object(requests, "get", return_value=readback), \
+                mock.patch.object(time, "sleep") as msleep:
+            result = upload_file(
+                data_dir, clip, "Title", "Desc", ["a", "b"], privacy="public",
+                on_progress=lambda sent, total: progress.append((sent, total)))
+        return result, progress, mpost, mput, msleep
+
+    def test_init_one_chunk_done(self):
+        with tempfile.TemporaryDirectory() as d:
+            result, progress, mpost, mput, _ = self._run_upload(
+                d, [_FakeResponse(200, _VIDEO_JSON)])
+            self.assertEqual(mpost.call_args.args[0], UPLOAD_URL)
+            self.assertEqual(mput.call_count, 1)
+            self.assertEqual(mput.call_args.kwargs["headers"]["Content-Range"],
+                             "bytes 0-9/10")
+            self.assertEqual(progress, [(10, 10)])
+            self.assertEqual(result["video_id"], "VID1")
+            self.assertEqual(result["url"],
+                             "https://www.youtube.com/watch?v=VID1")
+            self.assertEqual(result["shorts_url"],
+                             "https://www.youtube.com/shorts/VID1")
+            self.assertFalse(result["kept_private"])
+            self.assertEqual(result["privacy"], "public")
+
+    def test_308_chunk_resume(self):
+        with tempfile.TemporaryDirectory() as d:
+            result, progress, _, mput, _ = self._run_upload(d, [
+                _FakeResponse(308, headers={"Range": "bytes=0-3"}),
+                _FakeResponse(200, _VIDEO_JSON),
+            ])
+            # second PUT resumes right after the range YouTube acknowledged
+            second = mput.call_args_list[1]
+            self.assertEqual(second.kwargs["headers"]["Content-Range"], "bytes 4-9/10")
+            self.assertEqual(second.kwargs["data"], b"efghij")
+            self.assertEqual(progress, [(4, 10), (10, 10)])
+            self.assertEqual(result["video_id"], "VID1")
+
+    def test_5xx_backoff_then_resume_offset(self):
+        with tempfile.TemporaryDirectory() as d:
+            result, _, _, mput, msleep = self._run_upload(d, [
+                _FakeResponse(500, {"error": "boom"}),
+                _FakeResponse(308, headers={"Range": "bytes=0-3"}),  # _resume_offset
+                _FakeResponse(200, _VIDEO_JSON),
+            ])
+            msleep.assert_called_once_with(2)  # min(60, 2**1) backoff
+            resume = mput.call_args_list[1]
+            self.assertEqual(resume.kwargs["headers"]["Content-Range"], "bytes */10")
+            self.assertEqual(result["video_id"], "VID1")
+
+    def test_resume_offset_helper(self):
+        with tempfile.TemporaryDirectory() as d:
+            _test_config(d)
+            with mock.patch.object(requests, "put",
+                                   return_value=_FakeResponse(
+                                       308, headers={"Range": "bytes=0-41"})):
+                self.assertEqual(_resume_offset(d, "https://upload.example/s", 100), 42)
+            with mock.patch.object(requests, "put", return_value=_FakeResponse(200)):
+                self.assertIsNone(_resume_offset(d, "https://upload.example/s", 100))
+
+    def test_kept_private_readback(self):
+        with tempfile.TemporaryDirectory() as d:
+            result, *_ = self._run_upload(d, [_FakeResponse(200, _VIDEO_JSON)],
+                                          readback_privacy="private")
+            self.assertTrue(result["kept_private"])
+            self.assertEqual(result["privacy"], "private")
+
+    def test_quota_reason_preserved(self):
+        with tempfile.TemporaryDirectory() as d:
+            quota = _FakeResponse(403, {"error": {
+                "errors": [{"reason": "quotaExceeded"}], "message": "quota"}})
+            with self.assertRaises(UploadError) as cm:
+                self._run_upload(d, [quota])
+            self.assertEqual(cm.exception.reason, "quotaExceeded")
+            self.assertIn("midnight Pacific", str(cm.exception))
+            self.assertIn("quotaExceeded", _HALTING)
+
+

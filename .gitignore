@@ -162,3 +162,19 @@ control/
 
 # Python 打包产物
 *.egg-info/
+
+# YouTube graft: local Google sign-in storage must never be committed
+**/youtube.json
+.env.local
+
+# YouTube graft runtime secrets/data (audit F1)
+**/youtube.tmp
+data/
+backend/data/
+**/publish_jobs/
+**/projects/**/output/publish/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
