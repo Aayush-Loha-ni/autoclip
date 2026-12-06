@@ -6,6 +6,7 @@ import { Btn, Dialog, Icon, Segmented, StatusDot } from '../ui'
 import { openExternalLink } from '../utils/externalLinks'
 import { publishGuideHref } from './guide'
 import { bilibiliApi } from './bilibiliApi'
+import { youtubeApi, type YoutubeConfigView } from './youtubeApi'
 import {
   connectorsApi,
   notifyConnectorsChanged,
@@ -24,6 +25,10 @@ const UPLOAD_POST_KEY_URL = 'https://app.upload-post.com/api-keys'
 const UPLOAD_POST_USERS_URL = 'https://app.upload-post.com/manage-users'
 const BLUESKY_APP_PASSWORD_URL = 'https://bsky.app/settings/app-passwords'
 
+const emptyYtStatus = (): YoutubeConfigView => ({
+  configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '',
+})
+
 export type AuthDialogTarget =
   | 'bilibili'
   | 'bluesky'
@@ -38,7 +43,7 @@ export type AuthDialogTarget =
 const FALLBACK_CARDS: PlatformConnectorCard[] = [
   { platform: 'bilibili', strategy_ids: ['bilibili'], mode: 'direct', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
   { platform: 'bluesky', strategy_ids: ['bluesky'], mode: 'direct', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
-  { platform: 'youtube', strategy_ids: ['youtube_shorts', 'youtube_long'], mode: 'overseas_gateway', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
+  { platform: 'youtube', strategy_ids: ['youtube_shorts', 'youtube_long'], mode: 'direct', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
   { platform: 'tiktok', strategy_ids: ['tiktok'], mode: 'overseas_gateway', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
   { platform: 'instagram', strategy_ids: ['instagram_reels'], mode: 'overseas_gateway', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
   { platform: 'x', strategy_ids: ['x'], mode: 'overseas_gateway', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
@@ -71,6 +76,7 @@ function gatewayBadge(gw: PlatformConnectorCard['gateway']): string {
   if (gw === 'zernio') return 'Zernio'
   if (gw === 'upload_post') return 'Upload-Post'
   if (gw === 'bluesky') return 'ATProto'
+  if (gw === 'youtube') return 'YouTube'
   if (gw === 'bilibili') return t('publish.connectors.mode_direct')
   return ''
 }
@@ -121,6 +127,30 @@ export const PlatformAuthDialog: React.FC<{
   const [upUser, setUpUser] = useState('')
   const [savingUp, setSavingUp] = useState(false)
   const [clearingUp, setClearingUp] = useState(false)
+
+  // YouTube direct state
+  const [ytStatus, setYtStatus] = useState<YoutubeConfigView>(emptyYtStatus)
+  const [clientJson, setClientJson] = useState('')
+  const [savingYt, setSavingYt] = useState(false)
+  const [connectingYt, setConnectingYt] = useState(false)
+  const [clearingYt, setClearingYt] = useState(false)
+  const [ytLinksText, setYtLinksText] = useState('')
+  const [ytLinksCount, setYtLinksCount] = useState(0)
+  const [ytLinksLoaded, setYtLinksLoaded] = useState(false)
+  const [ytTruncated, setYtTruncated] = useState(false)
+  const [loadingYtLinks, setLoadingYtLinks] = useState(false)
+
+  const loadYtStatus = useCallback(async () => {
+    setYtLinksText('')
+    setYtLinksCount(0)
+    setYtLinksLoaded(false)
+    setYtTruncated(false)
+    try {
+      setYtStatus(await youtubeApi.getConfig())
+    } catch {
+      // Older backend without /publish/youtube/*: keep the empty status.
+    }
+  }, [])
 
   const refreshOverview = useCallback(async (): Promise<ConnectorsOverview | null> => {
     try {
@@ -191,11 +221,14 @@ export const PlatformAuthDialog: React.FC<{
     if (platform === 'bilibili') {
       void startQr()
     }
+    if (platform === 'youtube') {
+      void loadYtStatus()
+    }
     return () => {
       qrStartRef.current += 1
       qrPollRef.current += 1
     }
-  }, [open, platform, initialOverview, refreshOverview, startQr, stopQr])
+  }, [open, platform, initialOverview, refreshOverview, startQr, stopQr, loadYtStatus])
 
   // Sync default overseas tab once overview finishes loading (without overriding manual tab selection)
   useEffect(() => {
@@ -247,7 +280,7 @@ export const PlatformAuthDialog: React.FC<{
 
   if (!open || !platform) return null
 
-  const isOverseas = platform !== 'bilibili' && platform !== 'bluesky'
+  const isOverseas = platform !== 'bilibili' && platform !== 'bluesky' && platform !== 'youtube'
   const biliChannel = overview?.channels.bilibili
   const bskyChannel = overview?.channels.bluesky
   const zernioChannel = overview?.channels.zernio
@@ -429,6 +462,115 @@ export const PlatformAuthDialog: React.FC<{
     }
   }
 
+  const saveYtClient = async () => {
+    const value = clientJson.trim()
+    if (!value) {
+      setError(t("先粘贴 Google OAuth client JSON（类型必须是 Desktop app）。"))
+      return
+    }
+    setSavingYt(true)
+    setError(null)
+    try {
+      const saved = await youtubeApi.saveClient(value)
+      setClientJson('')
+      setYtStatus({ ...emptyYtStatus(), ...saved })
+      message.success(t("Google client 已保存。接着点连接 YouTube。"))
+      notifyConnectorsChanged()
+      await refreshOverview()
+    } catch (err) {
+      setError(readApiDetail(err, t('发布失败')))
+    } finally {
+      setSavingYt(false)
+    }
+  }
+
+  const connectYt = async () => {
+    if (!ytStatus.configured_client) {
+      setError(t("先保存 client JSON，再点连接 YouTube。"))
+      return
+    }
+    setConnectingYt(true)
+    setError(null)
+    try {
+      const { auth_url } = await youtubeApi.connectUrl()
+      await openExternalLink(auth_url)
+      message.info(t("已在浏览器打开 Google 授权页，完成后这里会自动刷新状态。"))
+      let seenConnected = false
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 3000))
+        const next = await youtubeApi.getConfig().catch(() => null)
+        if (next) setYtStatus(next)
+        if (next?.connected) {
+          seenConnected = true
+          message.success(t("已连接 YouTube"))
+          notifyConnectorsChanged()
+          const nextOverview = await refreshOverview()
+          onAuthorized?.('youtube', nextOverview ?? undefined)
+          onClose()
+          break
+        }
+      }
+      if (!seenConnected) {
+        message.info(t("还没检测到连接。完成授权后重新点连接 YouTube 再试。"))
+      }
+    } catch (err) {
+      setError(readApiDetail(err, t('发布失败')))
+    } finally {
+      setConnectingYt(false)
+    }
+  }
+
+  const loadYtLinks = async (includeChannel: boolean) => {
+    setLoadingYtLinks(true)
+    setError(null)
+    try {
+      const res = await youtubeApi.links(includeChannel)
+      setYtLinksText(res.text)
+      setYtLinksCount(res.count)
+      setYtLinksLoaded(true)
+      setYtTruncated(!!res.truncated)
+      if (res.warning) message.warning(res.warning)
+      if (includeChannel) message.success(t("已同步频道视频，共 {{count}} 条链接", { count: res.count }))
+    } catch (err) {
+      setError(readApiDetail(err, t('发布失败')))
+    } finally {
+      setLoadingYtLinks(false)
+    }
+  }
+
+  const copyYtLinks = async () => {
+    if (!ytLinksText) return
+    try {
+      await navigator.clipboard.writeText(ytLinksText)
+      message.success(t("链接已复制到剪贴板。"))
+    } catch {
+      const el = document.getElementById('ac-yt-links') as HTMLTextAreaElement | null
+      el?.focus()
+      el?.select()
+      setError(t("复制失败，请长按文本手动复制。"))
+    }
+  }
+
+  const disconnectYt = async () => {
+    setClearingYt(true)
+    setError(null)
+    try {
+      const cleared = await youtubeApi.clearAccount()
+      setYtStatus({ ...emptyYtStatus(), ...cleared })
+      setYtLinksText('')
+      setYtLinksCount(0)
+      setYtLinksLoaded(false)
+      setYtTruncated(false)
+      message.success(t("已断开 YouTube，本机授权已清除。"))
+      notifyConnectorsChanged()
+      await refreshOverview()
+    } catch (err) {
+      setError(readApiDetail(err, t('发布失败')))
+    } finally {
+      setClearingYt(false)
+    }
+  }
+
   const dialogTitle = platform === 'bilibili'
     ? t('publish.connectors.auth_bili_title')
     : platform === 'bluesky'
@@ -441,7 +583,9 @@ export const PlatformAuthDialog: React.FC<{
     ? t('publish.bili.qr_hint')
     : platform === 'bluesky'
       ? t('publish.connectors.auth_bsky_desc')
-      : t('publish.connectors.auth_overseas_desc')
+      : platform === 'youtube'
+        ? t("直连你的频道，不经过 Upload-Post。先保存 Google client JSON，再点连接 YouTube 在浏览器里授权。")
+        : t('publish.connectors.auth_overseas_desc')
 
   return (
     <Dialog
@@ -602,6 +746,79 @@ export const PlatformAuthDialog: React.FC<{
             <Btn size="sm" variant="cta" loading={savingBsky} onClick={() => void saveBluesky()}>
               {t('保存并校验')}
             </Btn>
+          </div>
+        </div>
+      )}
+
+      {platform === 'youtube' && (
+        <div className="ac-auth-panel">
+          {ytStatus.connected && (
+            <div className="ac-auth-actions ac-auth-actions--spread">
+              <StatusDot tone="ok" label={t('已连接 {{name}}', { name: ytStatus.channel_title || ytStatus.channel_handle || t('YouTube') })} />
+              <Btn size="sm" variant="danger" loading={clearingYt} onClick={() => void disconnectYt()}>
+                {t("断开 YouTube")}
+              </Btn>
+            </div>
+          )}
+          <div className="ac-auth-field">
+            <label htmlFor="ac-yt-client-json">
+              <span>{t("Google client JSON")}</span>
+            </label>
+            <small>{t("在 Google Cloud 创建项目、启用 YouTube Data API v3、新建 OAuth 客户端（类型选 Desktop app）下载 JSON 粘贴到这里。只保存在这台机器上。")}</small>
+            <textarea
+              id="ac-yt-client-json"
+              className="ac-input ac-textarea"
+              style={{ minHeight: 72 }}
+              name="youtube-client-json"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label={t("Google client JSON")}
+              placeholder={'{"installed":{"client_id":"...","client_secret":"..."}}'}
+              value={clientJson}
+              onChange={(e) => setClientJson(e.target.value)}
+            />
+          </div>
+          {error && <p className="ac-auth-card-error" role="alert">{error}</p>}
+          <div className="ac-auth-actions">
+            <Btn size="sm" variant="cta" loading={savingYt} onClick={() => void saveYtClient()}>
+              {t("保存 client JSON")}
+            </Btn>
+            <Btn size="sm" variant="cta" loading={connectingYt} disabled={!ytStatus.configured_client} onClick={() => void connectYt()}>
+              {t("连接 YouTube")}<Icon.External size={12} />
+            </Btn>
+          </div>
+          <div className="ac-auth-field">
+            <label htmlFor="ac-yt-links">
+              <span>{t("已发布链接")}</span>
+            </label>
+            <small>
+              {!ytLinksLoaded
+                ? t("点击加载显示已发布链接。")
+                : ytLinksCount > 0
+                  ? `${t("共 {{count}} 条链接", { count: ytLinksCount })}${ytTruncated ? ` ${t("仅显示前 1000 条，频道视频更多，请到 YouTube Studio 查看全部。")}` : ''}`
+                  : t("还没有通过这里发布的视频记录。")}
+            </small>
+            <textarea
+              id="ac-yt-links"
+              className="ac-input ac-textarea"
+              style={{ minHeight: 96 }}
+              readOnly
+              spellCheck={false}
+              aria-label={t("已发布链接")}
+              placeholder={t("还没有通过这里发布的视频记录。")}
+              value={ytLinksText}
+            />
+            <div className="ac-auth-actions">
+              <Btn size="sm" loading={loadingYtLinks} onClick={() => void loadYtLinks(false)}>
+                {t("加载已发布链接")}
+              </Btn>
+              <Btn size="sm" loading={loadingYtLinks} disabled={!ytStatus.connected} onClick={() => void loadYtLinks(true)}>
+                {t("同步频道视频")}
+              </Btn>
+              <Btn size="sm" variant="cta" disabled={!ytLinksText} onClick={() => void copyYtLinks()}>
+                {t("复制全部链接")}
+              </Btn>
+            </div>
           </div>
         </div>
       )}

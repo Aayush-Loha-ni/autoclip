@@ -15,10 +15,11 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
 from backend.services import bilibili_publisher as bili
@@ -27,6 +28,7 @@ from backend.services import cover as cover_svc
 from backend.services import publish_gateway as gateway
 from backend.services import upload_post_publisher as up
 from backend.services import zernio_publisher as zernio
+from backend.services import youtube_publish_service as yt
 from backend.services.cover_brief import Options
 
 router = APIRouter(prefix="/publish", tags=["publish"])
@@ -101,6 +103,23 @@ class PublishBody(BaseModel):
     scheduled_date: str | None = Field(None, description="ISO-8601 定时发布")
     timezone: str | None = Field(None, description="IANA 时区，配合 scheduled_date")
     extra: dict[str, Any] = Field(default_factory=dict, description="平台专属字段透传，如 privacy_level、privacyStatus、facebook_page_id、pinterest_board_id")
+
+
+class YoutubeClientBody(BaseModel):
+    client_json: str = Field(..., description="粘贴 Google Cloud 下载的 Desktop app OAuth client JSON")
+
+class YoutubePublishBody(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    subtitles: bool = True
+    title_card: bool = True
+    preset: str | None = Field(None, description="导出预设，默认 shorts（竖屏）")
+    scheduled_date: str | None = Field(None, description="ISO-8601 定时发布；不填立即发布")
+    timezone: str | None = Field(None, description="IANA 时区，配合 scheduled_date")
+    visibility: str = Field("public", description="public / unlisted / private；定时发布时自动以私密上传、到期转公开")
+    category: str = Field("22", description="YouTube 分类 ID，默认 22（People & Blogs）")
+    output_variant_id: str | None = Field(None, pattern=r'^[a-zA-Z0-9_-]{1,100}$', description="已完成的 Studio 成片版本；传入时直接上传该文件，不重新导出")
+    extra: dict[str, Any] = Field(default_factory=dict, description="如 privacyStatus / categoryId")
 
 
 class CoverConfigBody(BaseModel):
@@ -539,6 +558,143 @@ async def get_bluesky_job(job_id: str):
     if not job:
         raise HTTPException(status_code=404, detail="没有这个发布任务")
     return job
+
+
+def _yt_error(exc: Exception) -> HTTPException:
+    from backend.services import youtube_publisher as core
+
+    if isinstance(exc, core.NotConnected):
+        return HTTPException(status_code=400, detail={"message": str(exc), "reconnect": True})
+    if isinstance(exc, (ValueError, FileNotFoundError)):
+        return HTTPException(status_code=400, detail=str(exc))
+    if isinstance(exc, core.UploadError):
+        return HTTPException(status_code=400, detail={"message": str(exc), "reason": exc.reason})
+    return HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/youtube/config")
+async def get_youtube_config():
+    from backend.services import youtube_publisher as core
+
+    return {**yt.load_status(), "categories": list(core.CATEGORIES.items())}
+
+
+@router.put("/youtube/config")
+async def put_youtube_client(body: YoutubeClientBody):
+    try:
+        return yt.save_client(body.client_json)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.delete("/youtube/config")
+async def delete_youtube_account():
+    """Disconnect (revoke at Google, forget sign-in, keep the client)."""
+    return yt.disconnect_account()
+
+
+@router.delete("/youtube/client")
+async def delete_youtube_client():
+    return yt.clear_client()
+
+
+@router.get("/youtube/connect")
+async def start_youtube_connect(request: Request):
+    # Desktop-app OAuth only accepts loopback redirects. The packaged app
+    # serves on loopback so url_for is correct there; allow an explicit
+    # override for Docker/LAN/dev-proxy setups (must match Google console).
+    redirect_uri = os.environ.get("AUTOCLIP_YOUTUBE_REDIRECT_URI") or str(request.url_for("youtube_oauth_callback"))
+    try:
+        auth_url = yt.begin_connect_url(redirect_uri)
+    except Exception as e:  # noqa: BLE001
+        raise _yt_error(e)
+    return {"auth_url": auth_url}
+
+
+@router.get("/youtube/callback", name="youtube_oauth_callback")
+async def youtube_oauth_callback(state: str = "", code: str = "", error: str = ""):
+    import html as _html
+
+    err = yt.finish_connect(state, code, error)
+    if err:
+        return HTMLResponse(
+            f"<html><body><h2>连接失败</h2><p>{_html.escape(err)}</p>"
+            f"<p>请回到 AutoClip 重新点击连接。</p></body></html>", status_code=400)
+    return HTMLResponse(
+        "<html><body><h2>✅ 已连接 YouTube</h2><p>可以关闭这个标签页，回到 AutoClip 发布了。</p>"
+        "<script>setTimeout(() => window.close(), 1500)</script></body></html>")
+
+
+@router.get("/youtube/stats")
+async def get_youtube_stats(refresh: bool = True):
+    # Sync file/HTTP work runs in a thread so it never blocks the event loop.
+    def _work() -> dict[str, Any]:
+        from backend.services import youtube_performance as yperf
+        from backend.services import youtube_stats as ystats
+
+        records = yt.all_records()
+        if not records:
+            return {"records": [], "performance": yperf.analyse([])}
+        attached = records
+        if refresh:
+            ids = [r["video_id"] for r in records if r.get("video_id")]
+            if ids:
+                stats = ystats.fetch_statistics(ids, yt.get_access_token)
+                attached = ystats.attach_stats(records, stats)
+        normalized = [yt.normalize_record_for_performance(r) for r in attached]
+        return {"records": normalized, "performance": yperf.analyse(normalized)}
+
+    try:
+        return await asyncio.to_thread(_work)
+    except Exception as e:  # noqa: BLE001
+        raise _yt_error(e)
+
+
+@router.get("/youtube/links")
+async def get_youtube_links(include_channel: bool = False, include_stats: bool = False):
+    """All published YouTube links as one batch list (records + optional channel sync)."""
+    def _work() -> dict[str, Any]:
+        return yt.list_published_links(include_channel=include_channel, include_stats=include_stats)
+
+    try:
+        return await asyncio.to_thread(_work)
+    except Exception as e:  # noqa: BLE001
+        raise _yt_error(e)
+
+
+@router.get("/youtube/jobs/{job_id}")
+async def get_youtube_job(job_id: str):
+    job = yt.get_publish_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="没有这个发布任务")
+    return job
+
+
+@router.post("/youtube/{project_id}/clips/{clip_id}")
+async def start_youtube_publish(project_id: str, clip_id: str, body: YoutubePublishBody):
+    from backend.services.publish_export import PRESETS, load_clip_meta
+
+    try:
+        load_clip_meta(project_id, clip_id)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    if body.preset and body.preset not in PRESETS:
+        raise HTTPException(status_code=400, detail=f"未知预设: {body.preset}（可选 {', '.join(PRESETS)}）")
+    if not yt.is_connected():
+        raise HTTPException(status_code=400, detail="还没有连接 YouTube（先 PUT /publish/youtube/config 保存 Google client JSON，再打开 /publish/youtube/connect 的链接完成授权）")
+    return yt.start_publish(yt.YoutubePublishRequest(
+        project_id=project_id, clip_id=clip_id,
+        title=body.title, description=body.description,
+        subtitles=body.subtitles, title_card=body.title_card,
+        preset=body.preset, scheduled_date=body.scheduled_date,
+        timezone=body.timezone, visibility=body.visibility,
+        category=body.category, output_variant_id=body.output_variant_id, extra=body.extra,
+    ))
+
+
+@router.get("/youtube/{project_id}/records")
+async def list_youtube_records(project_id: str):
+    return {"records": yt.list_records(project_id)}
 
 
 def _cover_error(exc: Exception) -> HTTPException:

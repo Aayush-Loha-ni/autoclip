@@ -3,7 +3,7 @@ import type { BilibiliPartition } from './bilibiliApi'
 import type { PlatformResult, UploadPostProfile } from './uploadPostApi'
 
 export type ConnectorMode = 'direct' | 'overseas_gateway' | 'local_launcher'
-export type GatewayId = 'bilibili' | 'bluesky' | 'zernio' | 'upload_post' | 'local_launcher'
+export type GatewayId = 'bilibili' | 'bluesky' | 'youtube' | 'zernio' | 'upload_post' | 'local_launcher'
 
 export interface PlatformConnectorCard {
   platform: string
@@ -45,6 +45,13 @@ export interface ConnectorsOverview {
       handle: string
       did: string
       pds_url: string
+    }
+    youtube?: {
+      configured_client: boolean
+      connected: boolean
+      channel_title: string
+      channel_handle: string
+      channel_id: string
     }
     zernio: {
       configured: boolean

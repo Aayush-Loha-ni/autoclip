@@ -3,3 +3,6 @@
 # backend/services/packaging_runtime.py launches the system Chrome / Edge.
 playwright>=1.49,<2
 keyring==25.7.0; sys_platform == "darwin" or sys_platform == "win32"
+# Audio-evidence scoring (services/studio/audio_signals.py) hard-imports numpy;
+# upstream treats it as runtime-optional, but the desktop bundle should ship it.
+numpy>=1.26

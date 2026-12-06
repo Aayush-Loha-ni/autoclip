@@ -15,6 +15,7 @@ import { publishGuideHref } from '../publish/guide'
 import {
   bilibiliApi, DEFAULT_BILIBILI_PARTITIONS, type BilibiliJobView, type BilibiliPartition,
 } from '../publish/bilibiliApi'
+import { youtubeApi, type YoutubeJobView } from '../publish/youtubeApi'
 import {
   connectorsApi,
   onConnectorsChanged,
@@ -36,7 +37,7 @@ import { uploadPostApi, type PlatformResult, type PublishJobView, type UploadPos
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-type Track = { kind: 'upload-post' | 'bilibili' | 'zernio' | 'bluesky'; jobId: string; later: boolean }
+type Track = { kind: 'upload-post' | 'bilibili' | 'zernio' | 'bluesky' | 'youtube'; jobId: string; later: boolean }
 type SettledOutcome = {
   failed: boolean
   scheduled: boolean
@@ -77,7 +78,7 @@ function coverPlatform(platforms: string[]): 'bilibili' | 'douyin' {
 }
 
 function settleJob(
-  job: PublishJobView | BilibiliJobView | ZernioPublishJobView | BlueskyPublishJobView,
+  job: PublishJobView | BilibiliJobView | ZernioPublishJobView | BlueskyPublishJobView | YoutubeJobView,
   later: boolean,
 ): {
   pending: boolean
@@ -90,10 +91,25 @@ function settleJob(
   const warning = 'warning' in job && job.warning ? job.warning : undefined
   if (job.status === 'failed') {
     const accepted = Boolean('accepted_post_id' in job && job.accepted_post_id)
-    return { pending: false, failed: true, scheduled: false, accepted, results: [], error: job.error }
+    const reconnectHint = 'reconnect' in job && job.reconnect ? ` ${t("请到设置页重新连接 YouTube。")}` : ''
+    return { pending: false, failed: true, scheduled: false, accepted, results: [], error: job.error ? job.error + reconnectHint : reconnectHint.trim() || undefined }
   }
   if (job.status === 'queued' || job.status === 'running') {
     return { pending: true, failed: false, scheduled: false, accepted: false, results: [] }
+  }
+  const ytResult = 'result' in job ? job.result : undefined
+  if (ytResult?.video_id) {
+    return {
+      pending: false, failed: false,
+      scheduled: !ytResult.kept_private && (later || !!ytResult.publish_at),
+      accepted: true,
+      results: [{
+        platform: 'youtube', success: true,
+        url: ytResult.shorts_url || ytResult.url,
+        message: ytResult.kept_private ? t("YouTube 把它留成了仅自己可见，请到 Studio 检查。") : undefined,
+      }],
+      error: warning,
+    }
   }
   const direct = 'results' in job && job.results ? job.results : []
   if (job.status === 'scheduled') {
@@ -187,6 +203,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
   const [biliConfigured, setBiliConfigured] = useState(false)
   const [bskyConfigured, setBskyConfigured] = useState(false)
   const [zernioConfigured, setZernioConfigured] = useState(false)
+  const [ytConnected, setYtConnected] = useState(false)
   const [zernioPlatforms, setZernioPlatforms] = useState<string[]>([])
   const [zernioReconnect, setZernioReconnect] = useState<string[]>([])
   const [biliPartitions, setBiliPartitions] = useState<BilibiliPartition[]>(() => DEFAULT_BILIBILI_PARTITIONS || [])
@@ -236,10 +253,12 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
     const biliCh = data.channels.bilibili
     const bskyCh = data.channels.bluesky
     const zCh = data.channels.zernio
+    const ytCh = data.channels.youtube
     setConfigured(Boolean(upCh?.configured))
     setBiliConfigured(Boolean(biliCh?.configured))
     setBskyConfigured(Boolean(bskyCh?.configured))
     setZernioConfigured(Boolean(zCh?.configured))
+    setYtConnected(Boolean(ytCh?.connected))
     setZernioPlatforms(zCh?.connected_platforms || [])
     setZernioReconnect(zCh?.reconnect_platforms || [])
     if (biliCh?.partitions?.length) setBiliPartitions(biliCh.partitions)
@@ -255,6 +274,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
     const available = Array.from(new Set([
       ...publishDestinations(combinedOverseas, Boolean(biliCh?.configured)),
       ...(bskyCh?.configured ? ['bluesky'] : []),
+      ...(ytCh?.connected ? ['youtube'] : []),
     ]))
     setSelected((cur) => {
       const stillValid = cur.filter((p) => available.includes(p))
@@ -403,6 +423,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
   const destinations = Array.from(new Set([
     ...publishDestinations(connectedOverseas, biliConfigured),
     ...(bskyConfigured ? ['bluesky'] : []),
+    ...(ytConnected ? ['youtube'] : []),
   ]))
   const destinationSet = new Set(destinations)
   const allCatalogPlatforms = Array.from(new Set<string>([...destinations, ...PUBLISHABLE_CATALOG]))
@@ -414,6 +435,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
     const nextDest = Array.from(new Set([
       ...publishDestinations(combined, biliConfigured),
       ...(bskyConfigured ? ['bluesky'] : []),
+      ...(ytConnected ? ['youtube'] : []),
     ]))
     setSelected(defaultPlatforms(nextDest))
   }
@@ -426,7 +448,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
     setSelected((cur) => cur.includes(platform) ? cur.filter((p) => p !== platform) : [...cur, platform])
   }
 
-  const ready = configured || biliConfigured || zernioConfigured || bskyConfigured
+  const ready = configured || biliConfigured || zernioConfigured || bskyConfigured || ytConnected
 
   const autoCover = useRef(false)
   useEffect(() => {
@@ -505,7 +527,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
       const unresolved = Array.from(activeTracksRef.current.values())
       let pollErr: string | null = null
       for (const track of unresolved) {
-        let job: PublishJobView | BilibiliJobView | ZernioPublishJobView | BlueskyPublishJobView
+        let job: PublishJobView | BilibiliJobView | ZernioPublishJobView | BlueskyPublishJobView | YoutubeJobView
         try {
           job = track.kind === 'upload-post'
             ? await uploadPostApi.job(track.jobId)
@@ -513,7 +535,9 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
               ? await connectorsApi.zernioJob(track.jobId)
               : track.kind === 'bluesky'
                 ? await connectorsApi.blueskyJob(track.jobId)
-                : await bilibiliApi.job(track.jobId)
+                : track.kind === 'youtube'
+                  ? await youtubeApi.job(track.jobId)
+                  : await bilibiliApi.job(track.jobId)
         } catch (err) {
           if (runId.current !== session) return
           pollErr = readApiDetail(err, t("发布失败"))
@@ -607,12 +631,13 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
     }
     const sendBili = selected.includes('bilibili')
     const sendBskyDirect = selected.includes('bluesky') && bskyConfigured
-    const remaining = selected.filter((item) => item !== 'bilibili' && !(item === 'bluesky' && sendBskyDirect))
+    const sendYoutubeDirect = selected.includes('youtube') && ytConnected
+    const remaining = selected.filter((item) => item !== 'bilibili' && !(item === 'bluesky' && sendBskyDirect) && !(item === 'youtube' && sendYoutubeDirect))
     const zernioSet = new Set(zernioPlatforms)
     const zernioTargets = remaining.filter((item) => zernioSet.has(item))
     const upTargets = remaining.filter((item) => !zernioSet.has(item))
 
-    if (!sendBili && !sendBskyDirect && !zernioTargets.length && !upTargets.length) {
+    if (!sendBili && !sendBskyDirect && !sendYoutubeDirect && !zernioTargets.length && !upTargets.length) {
       setError(t("至少选一个平台"))
       return
     }
@@ -715,6 +740,26 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
       } catch (err) {
         if (runId.current !== session) return
         recordStartFailure(['bluesky'], err)
+      }
+    }
+    if (sendYoutubeDirect && runId.current === session) {
+      try {
+        const started = await youtubeApi.start(projectId, clipId, {
+          title: title.trim() || undefined,
+          description: description.trim() || undefined,
+          subtitles,
+          title_card: titleCard,
+          preset: renderPreset(['youtube']),
+          scheduled_date: schedule.scheduled_date,
+          timezone: schedule.timezone,
+          visibility,
+          output_variant_id: variantTarget.uploadPost,
+        })
+        if (runId.current !== session) return
+        activeTracksRef.current.set('youtube', { kind: 'youtube', jobId: started.job_id, later })
+      } catch (err) {
+        if (runId.current !== session) return
+        recordStartFailure(['youtube'], err)
       }
     }
     if (sendBili && runId.current === session) {

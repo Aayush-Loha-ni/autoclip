@@ -2,7 +2,9 @@
 Step 3: 内容评分 - 对每个话题进行质量评分，筛选出高质量内容
 """
 import json
+import os
 import re
+import threading
 from typing import List, Dict, Any, Optional
 from pathlib import Path
 from collections import defaultdict
@@ -54,6 +56,13 @@ class ClipScorer:
 
         from .quality import load_srt_chunks
         self._srt_entries = load_srt_chunks(self.metadata_dir) if self.metadata_dir else []
+        # Measured-audio evidence (optional, failure-safe): computed lazily
+        # once per scorer from the source video; AUTOCLIP_AUDIO_SIGNALS=0 opts out.
+        self._audio_signals = None
+        self._audio_module = None
+        self._audio_tried = False
+        self._audio_lock = threading.Lock()
+        self._transcript_segments = None
     
     def score_clips(self, timeline_data: List[Dict]) -> List[Dict]:
         """
@@ -115,6 +124,105 @@ class ClipScorer:
         except (KeyError, ValueError, TypeError):
             return ""
 
+    def _find_source_video(self, clips: List[Dict] = None) -> Optional[Path]:
+        for clip in clips or []:
+            for key in ("video_path", "source_path", "source_video"):
+                value = clip.get(key)
+                if value and Path(str(value)).is_file():
+                    return Path(str(value))
+        if self.metadata_dir:
+            raw = self.metadata_dir.parent / "raw"
+            for name in ("input.mp4", "input.mov", "input.mkv", "input.webm", "input.m4v"):
+                candidate = raw / name
+                if candidate.is_file():
+                    return candidate
+            if raw.is_dir():
+                videos = sorted(p for p in raw.glob("input.*") if p.is_file())
+                if videos:
+                    return videos[0]
+        return None
+
+    def _ensure_audio_signals(self, clips: List[Dict] = None) -> None:
+        # Chunk scoring runs on a thread pool; serialize the one-time compute
+        # so early chunks don't race ahead with empty evidence.
+        with self._audio_lock:
+            self._ensure_audio_signals_locked(clips)
+
+    def _ensure_audio_signals_locked(self, clips: List[Dict] = None) -> None:
+        """Compute per-second audio evidence once; never blocks scoring on failure."""
+        if self._audio_tried:
+            return
+        self._audio_tried = True
+        if os.environ.get("AUTOCLIP_AUDIO_SIGNALS", "").lower() in ("0", "false", "off", "no"):
+            return
+        video = self._find_source_video(clips)
+        if video is None:
+            return
+        try:
+            from backend.services.studio import audio_signals as aud
+
+            from .quality import to_seconds
+            segments = []
+            for entry in self._srt_entries or []:
+                try:
+                    segments.append({
+                        "start": to_seconds(entry.get("start_time", entry.get("start"))),
+                        "end": to_seconds(entry.get("end_time", entry.get("end"))),
+                        "text": str(entry.get("text", "") or ""),
+                    })
+                except (TypeError, ValueError):
+                    continue
+            self._transcript_segments = segments or None
+            try:
+                from backend.utils.ffmpeg_utils import get_ffmpeg_path
+                ffmpeg = str(get_ffmpeg_path())
+            except Exception:  # noqa: BLE001
+                ffmpeg = "ffmpeg"
+            result = aud.analyze_audio(str(video), transcript=self._transcript_segments,
+                                       ffmpeg_bin=ffmpeg)
+            if result.get("ok"):
+                self._audio_signals = result
+                self._audio_module = aud
+                logger.info(f"音频证据已计算: duration={result.get('duration_s')}s evidence={len(result.get('evidence') or [])}")
+            else:
+                logger.warning(f"音频证据不可用（继续纯字幕评分）: {result.get('error')}")
+        except Exception as e:  # noqa: BLE001 - scoring must fall back to transcript-only
+            logger.warning(f"音频证据计算失败（继续纯字幕评分）: {type(e).__name__}: {e}")
+
+    def _audio_evidence(self, clip: Dict) -> List[str]:
+        if not self._audio_signals or not self._audio_module:
+            return []
+        from .quality import to_seconds
+        try:
+            return self._audio_module.format_evidence_lines(
+                self._audio_signals,
+                start_s=to_seconds(clip["start_time"]),
+                end_s=to_seconds(clip["end_time"]),
+                max_lines=6,
+            )
+        except (KeyError, ValueError, TypeError):
+            return []
+
+    def _attach_audio_scorecards(self, scored: List[Dict]) -> List[Dict]:
+        if not self._audio_signals or not self._audio_module:
+            return scored
+        from .quality import to_seconds
+        for clip in scored:
+            try:
+                start, end = to_seconds(clip["start_time"]), to_seconds(clip["end_time"])
+                clip["audio_evidence"] = self._audio_evidence(clip)
+                raw_score = clip.get("final_score")
+                # final_score is 0-1 (quality._to_score); the scorecard expects 0-100.
+                moment = round(float(raw_score) * 100) if isinstance(raw_score, (int, float)) and not isinstance(raw_score, bool) and raw_score <= 1 else raw_score
+                clip["audio_scorecard"] = self._audio_module.scorecard(
+                    self._audio_signals, transcript=self._transcript_segments,
+                    start_s=start, end_s=end,
+                    moment_score=moment,
+                )
+            except (KeyError, ValueError, TypeError):
+                continue
+        return scored
+
     def _get_llm_evaluation(self, clips: List[Dict]) -> List[Dict]:
         """
         使用LLM进行批量评估，为每个clip添加 final_score 和 recommend_reason。
@@ -123,6 +231,7 @@ class ClipScorer:
         from .quality import align_scores
 
         try:
+            self._ensure_audio_signals(clips)
             input_for_llm = [
                 {
                     "id": clip.get('id'),
@@ -131,19 +240,21 @@ class ClipScorer:
                     "start_time": clip.get('start_time'),
                     "end_time": clip.get('end_time'),
                     "transcript": self._excerpt(clip),
+                    "audio_evidence": self._audio_evidence(clip),
                 } for clip in clips
             ]
 
             parsed_list = self.scoring_backend.score(input_for_llm)
             source = "llm" if isinstance(self.scoring_backend, LLMScoringBackend) else "backend"
             scored, stats = align_scores(clips, parsed_list, score_source=source)
+            scored = self._attach_audio_scorecards(scored)
             logger.info(f"  > 评分对齐: 命中 {stats['matched']}，兜底 {stats['fallback']}")
             return scored
 
         except Exception as e:
             logger.error("LLM批量评估失败: %s message_length=%s", type(e).__name__, len(str(e)))
             scored, _ = align_scores(clips, [])
-            return scored
+            return self._attach_audio_scorecards(scored)
 
     def save_scores(self, scored_clips: List[Dict], output_path: Path):
         """保存评分结果"""

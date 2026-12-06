@@ -19,6 +19,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 from backend.services import bilibili_publisher as bili
 from backend.services import bluesky_publisher as bsky
 from backend.services import upload_post_publisher as up
+from backend.services import youtube_publish_service as yt
 from backend.services import zernio_publisher as zernio
 from backend.services.platform_strategy import PLATFORM_STRATEGIES
 
@@ -45,6 +46,7 @@ DOMESTIC_LAUNCHER_PLATFORMS: tuple[str, ...] = (
 DIRECT_PLATFORMS: tuple[str, ...] = (
     "bilibili",
     "bluesky",
+    "youtube",
 )
 
 # Canonical platform -> studio strategy_id list (used by homepage PlatformPicker green dots)
@@ -126,6 +128,27 @@ class BlueskyGateway:
         return bsky.get_publish_job(job_id)
 
 
+class YoutubeGateway:
+    id = "youtube"
+    label = "YouTube"
+    kind: Literal["direct", "overseas_gateway"] = "direct"
+    supported_platforms = ("youtube",)
+
+    def status(self, *, fetch_remote: bool = True) -> GatewayStatus:
+        st = yt.load_status()
+        connected = bool(st.get("connected"))
+        return GatewayStatus(
+            id=self.id,
+            configured=bool(st.get("configured_client")),
+            source="file" if st.get("configured_client") else "none",
+            connected_platforms=("youtube",) if connected else (),
+            account_label=st.get("channel_title") or st.get("channel_handle") or "",
+        )
+
+    def get_job(self, job_id: str) -> dict[str, Any] | None:
+        return yt.get_publish_job(job_id)
+
+
 class ZernioGateway:
     id = "zernio"
     label = "Zernio"
@@ -193,6 +216,7 @@ class UploadPostGateway:
 GATEWAYS: dict[str, PublishGateway] = {
     "bilibili": BilibiliGateway(),
     "bluesky": BlueskyGateway(),
+    "youtube": YoutubeGateway(),
     "zernio": ZernioGateway(),
     "upload_post": UploadPostGateway(),
 }
@@ -209,6 +233,7 @@ def get_connectors_overview(*, fetch_remote: bool = True) -> dict[str, Any]:
     """聚合所有直连与海外网关状态，返回以「平台」为中心的统一连接器视图。"""
     bili_cfg = bili.load_config()
     bsky_cfg = bsky.load_config()
+    yt_st = yt.load_status()
     zernio_cfg = zernio.load_config()
     up_cfg = up.load_config()
 
@@ -283,8 +308,36 @@ def get_connectors_overview(*, fetch_remote: bool = True) -> dict[str, Any]:
         "creator_upload_url": None,
     })
 
-    # 2. Overseas unified gateway platforms (YouTube, TikTok, Instagram, X, LinkedIn, Threads)
+    # YouTube connector: direct OAuth when connected, else fall back to an
+    # overseas gateway that already has YouTube linked (mirrors Bluesky above
+    # so the card/strategy lights match the publish page's routing).
+    yt_connected = bool(yt_st.get("connected"))
+    yt_via_zernio = (not yt_connected) and ("youtube" in zernio_connected)
+    yt_via_up = (not yt_connected) and (not yt_via_zernio) and ("youtube" in up_connected)
+    if yt_connected:
+        yt_mode, yt_gateway, yt_label = "direct", "youtube", yt_st.get("channel_title") or yt_st.get("channel_handle") or ""
+    elif yt_via_zernio:
+        yt_acc = zernio_acc_by_platform.get("youtube") or {}
+        yt_mode, yt_gateway, yt_label = "overseas_gateway", "zernio", yt_acc.get("display_name") or yt_acc.get("username") or "Zernio"
+    elif yt_via_up:
+        yt_mode, yt_gateway, yt_label = "overseas_gateway", "upload_post", up_selected_user or "Upload-Post"
+    else:
+        yt_mode, yt_gateway, yt_label = "direct", None, yt_st.get("channel_title") or yt_st.get("channel_handle") or ""
+    platforms.append({
+        "platform": "youtube",
+        "strategy_ids": list(PLATFORM_TO_STRATEGIES["youtube"]),
+        "mode": yt_mode,
+        "connected": bool(yt_gateway),
+        "gateway": yt_gateway,
+        "account_label": yt_label,
+        "needs_reconnect": (not yt_gateway) and ("youtube" in zernio_reconnect or "youtube" in up_reconnect),
+        "creator_upload_url": None,
+    })
+
+    # 2. Overseas unified gateway platforms (YouTube handled by the direct connector above, TikTok, Instagram, X, LinkedIn, Threads)
     for plat in OVERSEAS_GATEWAY_PLATFORMS:
+        if plat == "youtube":
+            continue
         in_zernio = plat in zernio_connected
         in_up = plat in up_connected
         if in_zernio:
@@ -340,6 +393,13 @@ def get_connectors_overview(*, fetch_remote: bool = True) -> dict[str, Any]:
                 "lines": list(bili.UPOS_LINES),
             },
             "bluesky": bsky_cfg.public(),
+            "youtube": {
+                "configured_client": bool(yt_st.get("configured_client")),
+                "connected": bool(yt_st.get("connected")),
+                "channel_title": yt_st.get("channel_title", ""),
+                "channel_handle": yt_st.get("channel_handle", ""),
+                "channel_id": yt_st.get("channel_id", ""),
+            },
             "zernio": {
                 **zernio_cfg.public(),
                 "accounts": zernio_accounts,

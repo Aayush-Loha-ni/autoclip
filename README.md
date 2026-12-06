@@ -1,3 +1,10 @@
+> **Fork with direct YouTube upload** — This fork adds a native YouTube Data API connector on top of upstream AutoClip: **Connect YouTube** in Settings → Publish (paste your own free Google OAuth client JSON, authorize in browser), direct uploads with scheduling, audio-evidence scoring, a post-upload stats learning loop, and a batch published-links collector (app history + optional channel sync, copy-all).
+>
+> **Download:** grab the Windows installer from [Releases](https://github.com/Aayush-Loha-ni/autoclip/releases) (`AutoClip-Desktop-*-x64-setup.exe`, unsigned).
+> **Details:** see [README_YOUTUBE.md](README_YOUTUBE.md) and credits in [NOTICE-GRAFTS.md](NOTICE-GRAFTS.md). The app's built-in updater is disabled in this fork so it never overwrites the graft with a stock build.
+
+---
+
 <!-- mcp-name: io.github.zhouxiaoka/autoclip-mcp -->
 
 <div align="center">

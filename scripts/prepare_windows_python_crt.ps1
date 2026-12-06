@@ -18,7 +18,9 @@ function Test-OfficialMicrosoftCrtSignature($Signature) {
         ($subject -match '(^|,\s*)CN=Microsoft Corporation(,|$)' -and
          $issuer -match '(^|,\s*)CN=Microsoft Code Signing PCA 2011(,|$)') -or
         ($subject -match '(^|,\s*)CN=Microsoft Windows Software Compatibility Publisher(,|$)' -and
-         $issuer -match '(^|,\s*)CN=Microsoft Windows Third Party Component CA 2013(,|$)')
+         $issuer -match '(^|,\s*)CN=Microsoft Windows Third Party Component CA 2013(,|$)') -or
+        ($subject -match '(^|,\s*)CN=Microsoft Windows(,|$)' -and
+         $issuer -match '(^|,\s*)CN=Microsoft Windows Production PCA 2026(?: RSA2048-SHA256)?(,|$)')
     )
 }
 
