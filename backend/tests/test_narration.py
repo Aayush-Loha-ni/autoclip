@@ -191,6 +191,11 @@ def test_edge_rate_conversion():
 
 def test_edge_voice_id_normalizes_display_and_other_engine_voices():
     assert narr._edge_voice_id("en-US-AriaNeural-Female") == "en-US-AriaNeural"
+    assert narr._edge_voice_id("en-US-AriaNeural-Female-Female") == "en-US-AriaNeural"
+    assert narr.is_edge_voice_id("en-US-AriaNeural-Female-Female")
+    assert narr._edge_voice_id("sr-Latn-RS-NicolaNeural") == "sr-Latn-RS-NicolaNeural"
+    assert narr.is_edge_voice_id("sr-Latn-RS-NicolaNeural")
+    assert narr.is_edge_voice_id("en-AU-NatashaNeural")
     assert narr._edge_voice_id("zh-CN-XiaoxiaoNeural") == "zh-CN-XiaoxiaoNeural"
     assert narr._edge_voice_id("af_heart") == narr.DEFAULT_EDGE_VOICE
     assert narr._edge_voice_id(None) == narr.DEFAULT_EDGE_VOICE
@@ -314,6 +319,46 @@ def test_edge_engine_fatal_error_fails_fast(monkeypatch):
     finally:
         engine.close()
     assert len(FatalCommunicate.calls) == 1  # deterministic errors must not retry
+
+
+def test_edge_outer_timeout_is_fatal_not_retried(monkeypatch):
+    import asyncio
+    import time
+
+    _install_fake_edge_tts(monkeypatch)
+    engine = narr.EdgeTTSEngine()
+    engine.fut_timeout = 0.2
+    calls = []
+
+    async def slow_collect(*_a, **_kw):
+        calls.append(1)
+        await asyncio.sleep(2)
+        return b"x", []
+
+    engine._collect = slow_collect  # type: ignore[method-assign]
+    started = time.monotonic()
+    try:
+        try:
+            engine.synthesize("hello world", voice="en-US-AriaNeural")
+            raise AssertionError("expected RuntimeError")
+        except RuntimeError as exc:
+            assert "timed out" in str(exc)
+    finally:
+        engine.close()
+    assert len(calls) == 1
+    assert time.monotonic() - started < 1.5
+
+
+def test_first_audible_scans_beyond_two_seconds(tmp_path):
+    import struct
+
+    sr = 22050
+    frames = b"\x00\x00" * int(sr * 2.5) + struct.pack("<h", 12000) * sr
+    path = tmp_path / "late.wav"
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr)
+        wf.writeframes(frames)
+    assert narr._first_audible_seconds(path) > 2.4
 
 
 def test_prepare_narration_transcodes_mp3_engine_output(tmp_path):

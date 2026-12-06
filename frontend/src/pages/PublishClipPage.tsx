@@ -37,7 +37,8 @@ import { uploadPostApi, type PlatformResult, type PublishJobView, type UploadPos
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-const EDGE_VOICE_RE = /^[A-Za-z]{2,3}-[A-Za-z]{2}-[A-Za-z0-9]+Neural$/
+const EDGE_VOICE_RE = /^[A-Za-z]{2,3}(-[A-Za-z]{4})?-[A-Za-z]{2}-[A-Za-z0-9]+Neural$/
+const KOKORO_EN = ['af_heart', 'af_bella', 'af_sarah', 'am_onyx', 'am_adam', 'bf_emma', 'bm_george']
 
 type Track = { kind: 'upload-post' | 'bilibili' | 'zernio' | 'bluesky' | 'youtube'; jobId: string; later: boolean }
 type SettledOutcome = {
@@ -834,6 +835,8 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
         if (job.status === 'completed') {
           await projectApi.downloadExport(projectId, started.job_id)
           setPercent(100)
+          const warns = job.result?.warnings
+          if (warns?.length) setError([...warns.slice(0, 3), ...(warns.length > 3 ? [`+${warns.length - 3} more`] : [])].join('；'))
           return
         }
         if (job.status === 'failed') {
@@ -1047,7 +1050,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
                         setNarrationEngine(engine)
                         // Voice ids are engine-specific: reset when switching engines.
                         if (engine === 'edge' && !EDGE_VOICE_RE.test(narrationVoice)) setNarrationVoice('en-US-AriaNeural')
-                        if (engine === 'kokoro' && EDGE_VOICE_RE.test(narrationVoice)) setNarrationVoice('af_heart')
+                        if (engine === 'kokoro' && !KOKORO_EN.includes(narrationVoice)) setNarrationVoice('af_heart')
                       }}
                         options={[{ value: 'kokoro', label: t("Kokoro（默认）") }, { value: 'edge', label: t("Edge TTS（免费多语言）") }, { value: 'qwen_clone', label: t("我的声音克隆（本机）") }]} />
                     </Row>

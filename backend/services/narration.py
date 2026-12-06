@@ -75,10 +75,14 @@ EDGE_VOICES = [
     "ja-JP-NanamiNeural", "zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural", "ko-KR-SunHiNeural",
 ]
 DEFAULT_EDGE_VOICE = "en-US-AriaNeural"
-EDGE_VOICE_RE = re.compile(r"^[A-Za-z]{2,3}-[A-Za-z]{2}-[A-Za-z0-9]+Neural$")
+EDGE_VOICE_RE = re.compile(r"^[A-Za-z]{2,3}(-[A-Za-z]{4})?-[A-Za-z]{2}-[A-Za-z0-9]+Neural$")
 _EDGE_IDLE_TIMEOUT = 30.0    # s without any chunk before giving up an attempt
 _EDGE_TOTAL_TIMEOUT = 600.0  # hard cap per attempt regardless of chunk flow
 _EDGE_ATTEMPTS = 3
+
+
+class _EdgeStepTimeout(RuntimeError):
+    """Outer fut.result timeout: fatal, never retried (would cost 3x720s)."""
 _KOKORO_DL_LOCK = threading.Lock()
 
 
@@ -655,15 +659,22 @@ def _edge_rate(speed: float) -> str:
     return f"+{pct}%" if pct >= 0 else f"{pct}%"
 
 
+def _strip_edge_gender(v: str) -> str:
+    while True:
+        stripped = re.sub(r"-(female|male)$", "", v, flags=re.I)
+        if stripped == v:
+            return v
+        v = stripped
+
+
 def is_edge_voice_id(v) -> bool:
     if not isinstance(v, str):
         return False
-    stripped = re.sub(r"-(female|male)$", "", v.strip(), flags=re.I)
-    return bool(EDGE_VOICE_RE.match(stripped))
+    return bool(EDGE_VOICE_RE.match(_strip_edge_gender(v.strip())))
 
 
 def _edge_voice_id(voice: str | None) -> str:
-    v = re.sub(r"-(female|male)$", "", (voice or "").strip(), flags=re.I)
+    v = _strip_edge_gender((voice or "").strip())
     # Empty, a Kokoro voice saved under another engine, or any non-Edge id.
     if is_edge_voice_id(v):
         return v
@@ -687,6 +698,7 @@ class EdgeTTSEngine:
         self._loop = None
         self._thread = None
         self._loop_lock = threading.Lock()
+        self.fut_timeout: float | None = None  # None -> _EDGE_TOTAL_TIMEOUT + 120 at call time
 
     def _ensure_loop(self):
         with self._loop_lock:
@@ -714,6 +726,8 @@ class EdgeTTSEngine:
             pass
         if thread is not None:
             thread.join(timeout=10)
+            if thread.is_alive():
+                logger.warning("edge-tts loop thread did not stop within 10s; loop thread leaked")
         if not loop.is_running() and not loop.is_closed():
             loop.close()
 
@@ -761,8 +775,8 @@ class EdgeTTSEngine:
             aclose = getattr(stream, "aclose", None)
             if callable(aclose):
                 try:
-                    await aclose()
-                except Exception:  # noqa: BLE001 - closing the stream is best-effort
+                    await asyncio.wait_for(aclose(), 5)
+                except Exception:  # noqa: BLE001 - closing the stream is best-effort (incl. TimeoutError)
                     pass
         if not audio:
             raise RuntimeError("edge-tts returned no audio")
@@ -797,18 +811,21 @@ class EdgeTTSEngine:
         voice_id = _edge_voice_id(voice)
         rate = _edge_rate(speed)
         loop = self._ensure_loop()
+        fut_timeout = self.fut_timeout if self.fut_timeout is not None else _EDGE_TOTAL_TIMEOUT + 120
         last: Exception | None = None
         for attempt in range(_EDGE_ATTEMPTS):
             try:
                 fut = asyncio.run_coroutine_threadsafe(
                     self._collect(edge_tts, clean, voice_id, rate), loop)
                 try:
-                    return fut.result(timeout=_EDGE_TOTAL_TIMEOUT + 120)
+                    return fut.result(timeout=fut_timeout)
                 except TimeoutError as exc:
                     fut.cancel()
-                    raise RuntimeError(
-                        f"edge-tts timed out after {_EDGE_TOTAL_TIMEOUT + 120:.0f}s "
+                    raise _EdgeStepTimeout(
+                        f"edge-tts timed out after {fut_timeout:.0f}s "
                         f"(voice={voice_id!r})") from exc
+            except _EdgeStepTimeout:
+                raise
             except fatal as exc:
                 raise RuntimeError(
                     f"edge-tts rejected this synthesis (voice may not exist): {exc} "
@@ -883,7 +900,7 @@ def _first_audible_seconds(path: Path, threshold: float = 0.01) -> float:
             ch = max(1, wf.getnchannels())
             if wf.getsampwidth() != 2:
                 return 0.0
-            data = wf.readframes(min(wf.getnframes(), sr * 2))
+            data = wf.readframes(wf.getnframes())
         arr = array.array("h")
         arr.frombytes(data[: len(data) // 2 * 2])
         limit = int(32767 * threshold)
@@ -1012,7 +1029,8 @@ def prepare_narration(*, entries, clip_start: float, clip_end: float, ffmpeg: st
                 tokens = seg["text"].split()
                 weights = [len(t) + 1 for t in tokens]
                 total_w = sum(weights) or 1
-                cursor = seg["start"]
+                # Fit filter keeps first min(head_trim, 0.1)s of silence (pre-atempo), so onset is offset by that.
+                cursor = seg["start"] + min(head_trim, 0.1) / atempo
                 for tok, weight in zip(tokens, weights):
                     span = speech_dur * weight / total_w
                     words.append((tok, cursor, cursor + span))
