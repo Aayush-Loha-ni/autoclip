@@ -403,13 +403,17 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
     narr_voice = req.narration_voice or _ncfg.voice_id
     narr_tone = req.narration_tone or _ncfg.tone
     if narr_on:
-        from backend.services.narration import KOKORO_VOICES, TONE_PRESETS
-        if narr_engine not in ("kokoro", "qwen_clone"):
-            raise ValueError(f"未知解说引擎: {narr_engine}（可选 kokoro, qwen_clone）")
+        from backend.services.narration import DEFAULT_EDGE_VOICE, EDGE_VOICES, KOKORO_VOICES, TONE_PRESETS
+        if narr_engine not in ("kokoro", "qwen_clone", "edge"):
+            raise ValueError(f"未知解说引擎: {narr_engine}（可选 kokoro, qwen_clone, edge）")
         if narr_tone not in TONE_PRESETS:
             raise ValueError(f"未知解说语气: {narr_tone}（可选 {', '.join(TONE_PRESETS)}）")
         if narr_engine == "kokoro" and narr_voice not in KOKORO_VOICES:
             raise ValueError(f"未知 Kokoro 配音: {narr_voice}（可选 {', '.join(KOKORO_VOICES)}）")
+        if narr_engine == "edge" and narr_voice not in EDGE_VOICES and not str(narr_voice).endswith("Neural"):
+            # Voice saved under another engine (e.g. Kokoro af_heart): use the
+            # Edge default instead of failing the whole export.
+            narr_voice = DEFAULT_EDGE_VOICE
     if narr_on and studio:
         raise ValueError("Studio 成片暂不支持解说，请使用普通切片导出或关闭解说")
     if studio and req.preset != '1080p60' and not narr_on:

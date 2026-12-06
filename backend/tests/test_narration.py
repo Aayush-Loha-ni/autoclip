@@ -174,6 +174,106 @@ def test_mix_narration_with_no_source_audio(tmp_path):
     assert video.stat().st_size > 0
 
 
+def test_edge_rate_conversion():
+    assert narr._edge_rate(1.0) == "+0%"
+    assert narr._edge_rate(1.2) == "+20%"
+    assert narr._edge_rate(0.85) == "-15%"
+    assert narr._edge_rate(0) == "+0%"
+    assert narr._edge_rate(float("nan")) == "+0%"
+
+
+def test_edge_voice_id_normalizes_display_and_other_engine_voices():
+    assert narr._edge_voice_id("en-US-AriaNeural-Female") == "en-US-AriaNeural"
+    assert narr._edge_voice_id("zh-CN-XiaoxiaoNeural") == "zh-CN-XiaoxiaoNeural"
+    assert narr._edge_voice_id("af_heart") == narr.DEFAULT_EDGE_VOICE
+    assert narr._edge_voice_id(None) == narr.DEFAULT_EDGE_VOICE
+
+
+def test_get_engine_edge_and_settings_accept_edge():
+    from backend.services.output_narration import NarrationSettings
+
+    assert isinstance(narr.get_engine("edge"), narr.EdgeTTSEngine)
+    assert isinstance(narr.get_engine("edge_tts"), narr.EdgeTTSEngine)
+    assert NarrationSettings(engine="edge").engine == "edge"
+
+
+class _FakeEdgeCommunicate:
+    calls: list[dict] = []
+    failures_left = 0
+
+    def __init__(self, text, voice=None, rate=None, boundary=None):
+        self.text, self.voice, self.rate, self.boundary = text, voice, rate, boundary
+        _FakeEdgeCommunicate.calls.append(
+            {"text": text, "voice": voice, "rate": rate, "boundary": boundary})
+
+    async def stream(self):
+        if _FakeEdgeCommunicate.failures_left > 0:
+            _FakeEdgeCommunicate.failures_left -= 1
+            raise RuntimeError("edge hiccup")
+        yield {"type": "audio", "data": b"fake-mp3-bytes"}
+        yield {"type": "WordBoundary", "offset": 0, "duration": 5000000, "text": "hello "}
+        yield {"type": "WordBoundary", "offset": 5000000, "duration": 5000000, "text": "world"}
+
+
+def _install_fake_edge_tts(monkeypatch, failures=0):
+    import sys
+    import types
+
+    fake = types.ModuleType("edge_tts")
+    fake.Communicate = _FakeEdgeCommunicate
+    _FakeEdgeCommunicate.calls = []
+    _FakeEdgeCommunicate.failures_left = failures
+    monkeypatch.setitem(sys.modules, "edge_tts", fake)
+
+
+def test_edge_engine_streams_audio_and_word_timings(monkeypatch):
+    _install_fake_edge_tts(monkeypatch)
+    audio, timings = narr.EdgeTTSEngine().synthesize(
+        "hello world \U0001F600", voice="af_heart", speed=1.2)
+    assert audio == b"fake-mp3-bytes"
+    assert timings == [("hello", 0.0, 0.5), ("world", 0.5, 1.0)]
+    call = _FakeEdgeCommunicate.calls[0]
+    assert call["voice"] == narr.DEFAULT_EDGE_VOICE  # Kokoro voice fell back
+    assert call["rate"] == "+20%" and call["boundary"] == "WordBoundary"
+    assert "\U0001F600" not in call["text"]  # emoji stripped before synthesis
+
+
+def test_edge_engine_retries_then_succeeds(monkeypatch):
+    _install_fake_edge_tts(monkeypatch, failures=2)
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    audio, _timings = narr.EdgeTTSEngine().synthesize("hello world")
+    assert audio == b"fake-mp3-bytes"
+    assert len(_FakeEdgeCommunicate.calls) == 3
+
+
+def test_prepare_narration_transcodes_mp3_engine_output(tmp_path):
+    import subprocess
+
+    ffmpeg = shutil.which("ffmpeg")
+    assert ffmpeg, "ffmpeg required"
+    mp3 = tmp_path / "tone.mp3"
+    proc = subprocess.run(
+        [ffmpeg, "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+         "-c:a", "libmp3lame", str(mp3)],
+        capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 0, proc.stderr[-300:]
+    mp3_bytes = mp3.read_bytes()
+
+    class Mp3Engine:
+        name = "fake-mp3"
+
+        def synthesize(self, text, voice=None, speed=1.0, lang=None):
+            return mp3_bytes, []
+
+    plan = narr.prepare_narration(
+        entries=_entries((0.0, 3.0, "cats sleep a lot every day now")),
+        clip_start=0.0, clip_end=3.0, ffmpeg=ffmpeg, workdir=tmp_path / "narr-mp3",
+        engine=Mp3Engine(), tone="explainer", language="en")
+    assert Path(plan["timeline_wav"]).is_file()
+    assert abs(narr._wav_duration(Path(plan["timeline_wav"])) - 3.0) < 0.6
+    assert plan["caption_entries"]
+
+
 def test_qwen_clone_engine_posts_text_and_speed(monkeypatch):
     seen = {}
 

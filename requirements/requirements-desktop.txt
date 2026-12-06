@@ -9,3 +9,6 @@ numpy>=1.26
 # AI narration default engine (services/narration.py KokoroEngine). Weights are
 # downloaded on first use to the data dir, not bundled.
 kokoro-onnx==0.6.1
+# AI narration optional engine (services/narration.py EdgeTTSEngine): free
+# Microsoft voices, no API key; needs internet at synthesis time.
+edge-tts==7.3.1

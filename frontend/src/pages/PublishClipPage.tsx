@@ -223,7 +223,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
   const [subtitles, setSubtitles] = useState(true)
   const [titleCard, setTitleCard] = useState(true)
   const [narrationOn, setNarrationOn] = useState(false)
-  const [narrationEngine, setNarrationEngine] = useState<'kokoro' | 'qwen_clone'>('kokoro')
+  const [narrationEngine, setNarrationEngine] = useState<'kokoro' | 'qwen_clone' | 'edge'>('kokoro')
   const [narrationVoice, setNarrationVoice] = useState('af_heart')
   const [narrationTone, setNarrationTone] = useState('explainer')
   const [savingFile, setSavingFile] = useState(false)
@@ -254,7 +254,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
     settingsApi.getOutputNarration().then((s) => {
       if (!s) return
       setNarrationOn(!!s.enabled && !studioJobId)
-      setNarrationEngine(s.engine === 'qwen_clone' ? 'qwen_clone' : 'kokoro')
+      setNarrationEngine(s.engine === 'qwen_clone' || s.engine === 'edge' ? s.engine : 'kokoro')
       setNarrationVoice(s.voice_id || 'af_heart')
       setNarrationTone(s.tone || 'explainer')
     }).catch(() => {})
@@ -1036,13 +1036,27 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
                 {narrationOn && (
                   <>
                     <Row label={t("配音引擎")}>
-                      <Segmented size="sm" ariaLabel={t("配音引擎")} value={narrationEngine} onChange={(v) => setNarrationEngine(v as 'kokoro' | 'qwen_clone')}
-                        options={[{ value: 'kokoro', label: t("Kokoro（默认）") }, { value: 'qwen_clone', label: t("我的声音克隆（本机）") }]} />
+                      <Segmented size="sm" ariaLabel={t("配音引擎")} value={narrationEngine} onChange={(v) => {
+                        const engine = v as 'kokoro' | 'qwen_clone' | 'edge'
+                        setNarrationEngine(engine)
+                        // Voice ids are engine-specific: reset when switching engines.
+                        if (engine === 'edge' && !narrationVoice.endsWith('Neural')) setNarrationVoice('en-US-AriaNeural')
+                        if (engine === 'kokoro' && narrationVoice.endsWith('Neural')) setNarrationVoice('af_heart')
+                      }}
+                        options={[{ value: 'kokoro', label: t("Kokoro（默认）") }, { value: 'edge', label: t("Edge TTS（免费多语言）") }, { value: 'qwen_clone', label: t("我的声音克隆（本机）") }]} />
                     </Row>
                     {narrationEngine === 'kokoro' ? (
                       <Row label={t("配音")} hint={t("Kokoro 模型将在首次导出时下载（约 190MB）")}>
                         <select className="ac-input" aria-label={t("配音")} value={narrationVoice} onChange={(e) => setNarrationVoice(e.target.value)}>
                           {['af_heart', 'af_bella', 'af_sarah', 'am_onyx', 'am_adam', 'bm_george'].map((v) => (
+                            <option key={v} value={v}>{v}</option>
+                          ))}
+                        </select>
+                      </Row>
+                    ) : narrationEngine === 'edge' ? (
+                      <Row label={t("配音")} hint={t("Edge TTS 需联网；微软免费语音，支持中英日韩等多语言")}>
+                        <select className="ac-input" aria-label={t("配音")} value={narrationVoice} onChange={(e) => setNarrationVoice(e.target.value)}>
+                          {['en-US-AriaNeural', 'en-US-JennyNeural', 'en-US-GuyNeural', 'en-US-ChristopherNeural', 'en-GB-SoniaNeural', 'en-GB-RyanNeural', 'en-AU-NatashaNeural', 'es-ES-ElviraNeural', 'es-MX-DaliaNeural', 'de-DE-KatjaNeural', 'fr-FR-DeniseNeural', 'ja-JP-NanamiNeural', 'zh-CN-XiaoxiaoNeural', 'zh-CN-YunxiNeural', 'ko-KR-SunHiNeural'].map((v) => (
                             <option key={v} value={v}>{v}</option>
                           ))}
                         </select>

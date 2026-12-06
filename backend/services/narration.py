@@ -13,10 +13,16 @@ Engines:
 - ``qwen_clone``: a local Qwen3-TTS clone server (the anime-pipeline voice
   server on 127.0.0.1:5003 by default). Personal/local use only — the
   server and voice are the user's own.
+- ``edge``: Microsoft Edge TTS (the ``edge-tts`` package, free, no API key,
+  needs internet). Hundreds of voices in many languages — the only engine
+  here that narrates non-English scripts without a local clone server.
+  Returns MP3 + word-boundary timings; prepare_narration transcodes to WAV.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import inspect
 import json
 import logging
 import math
@@ -24,6 +30,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.request
 import wave
@@ -57,6 +64,20 @@ KOKORO_FILES = {
     ),
 }
 DEFAULT_QWEN_BASE_URL = "http://127.0.0.1:5003"
+# Curated subset of the Edge voice catalog (canonical {locale}-{Name}Neural ids).
+# The full live list is edge_tts.list_voices(); a static shortlist keeps the UI
+# small and only names long-stable voices.
+EDGE_VOICES = [
+    "en-US-AriaNeural", "en-US-JennyNeural", "en-US-GuyNeural", "en-US-ChristopherNeural",
+    "en-GB-SoniaNeural", "en-GB-RyanNeural", "en-AU-NatashaNeural",
+    "es-ES-ElviraNeural", "es-MX-DaliaNeural",
+    "de-DE-KatjaNeural", "fr-FR-DeniseNeural",
+    "ja-JP-NanamiNeural", "zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural", "ko-KR-SunHiNeural",
+]
+DEFAULT_EDGE_VOICE = "en-US-AriaNeural"
+_EDGE_IDLE_TIMEOUT = 30.0    # s without any chunk before giving up an attempt
+_EDGE_TOTAL_TIMEOUT = 600.0  # hard cap per attempt regardless of chunk flow
+_EDGE_ATTEMPTS = 3
 _KOKORO_DL_LOCK = threading.Lock()
 
 
@@ -621,14 +642,131 @@ class QwenCloneEngine:
         return content, []
 
 
+def _edge_rate(speed: float) -> str:
+    """Speed multiplier -> edge-tts signed-percent rate (edge-tts rejects '0%')."""
+    try:
+        s = float(speed)
+    except (TypeError, ValueError):
+        s = 1.0
+    if not math.isfinite(s) or s <= 0:
+        s = 1.0
+    pct = round((s - 1.0) * 100)
+    return f"+{pct}%" if pct >= 0 else f"{pct}%"
+
+
+def _edge_voice_id(voice: str | None) -> str:
+    v = re.sub(r"-(female|male)$", "", (voice or "").strip(), flags=re.I)
+    # Empty, or a Kokoro voice saved while another engine was the default.
+    if not v or re.fullmatch(r"[abjz][fm]_.+", v):
+        return DEFAULT_EDGE_VOICE
+    return v
+
+
+def _strip_emoji(text: str) -> str:
+    # Edge reads emoji names aloud and emits spurious word boundaries for them.
+    return re.sub(
+        r"[\U0001F300-\U0001F5FF\U0001F600-\U0001F64F\U0001F680-\U0001F6FF"
+        r"\U0001F900-\U0001F9FF\U0001FA70-\U0001FAFF\u2600-\u26FF\u2700-\u27BF\uFE0F]",
+        "", text)
+
+
+def _run_blocking(coro):
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    # Caller thread already runs an event loop: drive ours on a side thread.
+    box: dict[str, Any] = {}
+
+    def target() -> None:
+        try:
+            box["value"] = asyncio.run(coro)
+        except BaseException as exc:  # noqa: BLE001 - re-raised on the caller thread
+            box["error"] = exc
+
+    thread = threading.Thread(target=target, daemon=True)
+    thread.start()
+    thread.join()
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
+
+class EdgeTTSEngine:
+    """Microsoft Edge TTS via edge-tts: MP3 bytes + word-boundary timings."""
+
+    name = "edge"
+
+    async def _collect(self, edge_tts_mod, text: str, voice_id: str, rate: str):
+        kwargs: dict[str, Any] = {"rate": rate}
+        # boundary= exists in edge-tts >= 7; older versions reject the kwarg.
+        if "boundary" in inspect.signature(edge_tts_mod.Communicate.__init__).parameters:
+            kwargs["boundary"] = "WordBoundary"
+        communicate = edge_tts_mod.Communicate(text, voice=voice_id, **kwargs)
+        audio = bytearray()
+        timings: list[tuple[str, float, float]] = []
+        stream = communicate.stream().__aiter__()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _EDGE_TOTAL_TIMEOUT
+        while True:
+            # Idle timeout resets on every chunk; the total cap never resets.
+            timeout = min(_EDGE_IDLE_TIMEOUT, max(0.1, deadline - loop.time()))
+            try:
+                chunk = await asyncio.wait_for(stream.__anext__(), timeout=timeout)
+            except StopAsyncIteration:
+                break
+            except asyncio.TimeoutError as exc:
+                raise RuntimeError(
+                    "edge-tts stalled (no audio/boundary data within "
+                    f"{_EDGE_IDLE_TIMEOUT:.0f}s); the Microsoft endpoint may be "
+                    "throttling, offline, or the voice may not exist") from exc
+            if chunk.get("type") == "audio":
+                audio.extend(chunk.get("data") or b"")
+            elif chunk.get("type") == "WordBoundary":
+                word = str(chunk.get("text") or "").strip()
+                start = int(chunk.get("offset") or 0) / 1e7  # ticks are 100ns units
+                if word:
+                    timings.append((word, start, start + int(chunk.get("duration") or 0) / 1e7))
+        if not audio:
+            raise RuntimeError("edge-tts returned no audio")
+        return bytes(audio), timings
+
+    def synthesize(self, text: str, voice: str | None = None, speed: float = 1.0,
+                   lang: str | None = None) -> tuple[bytes, list[tuple[str, float, float]]]:
+        try:
+            import edge_tts
+        except ImportError as exc:
+            raise RuntimeError(
+                "edge-tts is not installed (pip install edge-tts), or switch "
+                "the narration engine to Kokoro") from exc
+        clean = _strip_emoji(text).strip() or text
+        voice_id = _edge_voice_id(voice)
+        rate = _edge_rate(speed)
+        last: Exception | None = None
+        for attempt in range(_EDGE_ATTEMPTS):
+            try:
+                return _run_blocking(self._collect(edge_tts, clean, voice_id, rate))
+            except Exception as exc:  # noqa: BLE001 - retry, then surface the last failure
+                last = exc
+                logger.warning(f"edge-tts attempt {attempt + 1}/{_EDGE_ATTEMPTS} failed "
+                               f"(voice={voice_id!r}): {exc}")
+                if attempt + 1 < _EDGE_ATTEMPTS:
+                    time.sleep(float(attempt + 1))
+        raise RuntimeError(
+            f"edge-tts failed after {_EDGE_ATTEMPTS} attempts (voice {voice_id!r}): {last}. "
+            "Check the network connection and voice name, or switch to Kokoro.") from last
+
+
 def get_engine(name: str | None, *, model_dir: Path | None = None,
                qwen_base_url: str | None = None):
     key = (name or "kokoro").strip().lower()
     if key in ("qwen_clone", "qwen", "clone", "local"):
         return QwenCloneEngine(qwen_base_url or DEFAULT_QWEN_BASE_URL)
+    if key in ("edge", "edge_tts", "azure"):
+        return EdgeTTSEngine()
     if key == "kokoro":
         return KokoroEngine(model_dir=model_dir)
-    raise ValueError(f"unknown narration engine: {name!r} (expected 'kokoro' or 'qwen_clone')")
+    raise ValueError(f"unknown narration engine: {name!r} (expected 'kokoro', 'qwen_clone' or 'edge')")
 
 
 # --------------------------------------------------------------------------
@@ -646,6 +784,22 @@ def _atempo_chain(tempo: float) -> str:
         remaining /= 0.5
     parts.append(f"atempo={remaining:.4f}")
     return ",".join(parts)
+
+
+def _transcode_to_wav(ffmpeg: str, path: Path) -> None:
+    """Engines may return non-WAV audio (Edge TTS returns MP3); convert in place
+    so the wave-based probing/fitting below works for every engine."""
+    with path.open("rb") as fh:
+        if fh.read(4) == b"RIFF":
+            return
+    conv = path.with_suffix(".conv.wav")
+    proc = subprocess.run(
+        [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(path),
+         "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", str(conv)],
+        capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=600)
+    if proc.returncode != 0 or not conv.exists():
+        raise RuntimeError(f"narration audio transcode to WAV failed: {(proc.stderr or '')[-300:]}")
+    conv.replace(path)
 
 
 def _first_audible_seconds(path: Path, threshold: float = 0.01) -> float:
@@ -706,12 +860,14 @@ def prepare_narration(*, entries, clip_start: float, clip_end: float, ffmpeg: st
         wav_bytes, timings = eng.synthesize(seg["text"], voice=voice, speed=1.0)
         raw_path = workdir / f"seg{seg['win']}.wav"
         raw_path.write_bytes(wav_bytes)
+        _transcode_to_wav(ffmpeg, raw_path)
         dur = _wav_duration(raw_path)
         ratio = dur / window_dur if window_dur else 1.0
         if ratio > 1.07:
             speed = min(ratio, 1.25)
             wav_bytes, timings = eng.synthesize(seg["text"], voice=voice, speed=speed)
             raw_path.write_bytes(wav_bytes)
+            _transcode_to_wav(ffmpeg, raw_path)
             dur = _wav_duration(raw_path)  # already at the re-synthesized speed
             ratio = dur / window_dur if window_dur else 1.0
         atempo = min(ratio, 1.6) if ratio > 1.03 else 1.0

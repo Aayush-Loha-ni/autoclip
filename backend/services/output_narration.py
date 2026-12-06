@@ -18,7 +18,7 @@ class NarrationSettings(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
     enabled: StrictBool = False
-    engine: Literal['kokoro', 'qwen_clone'] = 'kokoro'
+    engine: Literal['kokoro', 'qwen_clone', 'edge'] = 'kokoro'
     voice_id: str = 'af_heart'
     tone: Literal['explainer', 'recap', 'hype', 'calm'] = 'explainer'
     duck_db: float = Field(default=-12.0, ge=-30.0, le=0.0)
