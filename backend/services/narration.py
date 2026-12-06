@@ -75,6 +75,7 @@ EDGE_VOICES = [
     "ja-JP-NanamiNeural", "zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural", "ko-KR-SunHiNeural",
 ]
 DEFAULT_EDGE_VOICE = "en-US-AriaNeural"
+EDGE_VOICE_RE = re.compile(r"^[A-Za-z]{2,3}-[A-Za-z]{2}-[A-Za-z0-9]+Neural$")
 _EDGE_IDLE_TIMEOUT = 30.0    # s without any chunk before giving up an attempt
 _EDGE_TOTAL_TIMEOUT = 600.0  # hard cap per attempt regardless of chunk flow
 _EDGE_ATTEMPTS = 3
@@ -654,48 +655,67 @@ def _edge_rate(speed: float) -> str:
     return f"+{pct}%" if pct >= 0 else f"{pct}%"
 
 
+def is_edge_voice_id(v) -> bool:
+    if not isinstance(v, str):
+        return False
+    stripped = re.sub(r"-(female|male)$", "", v.strip(), flags=re.I)
+    return bool(EDGE_VOICE_RE.match(stripped))
+
+
 def _edge_voice_id(voice: str | None) -> str:
     v = re.sub(r"-(female|male)$", "", (voice or "").strip(), flags=re.I)
-    # Empty, or a Kokoro voice saved while another engine was the default.
-    if not v or re.fullmatch(r"[abjz][fm]_.+", v):
-        return DEFAULT_EDGE_VOICE
-    return v
+    # Empty, a Kokoro voice saved under another engine, or any non-Edge id.
+    if is_edge_voice_id(v):
+        return v
+    return DEFAULT_EDGE_VOICE
 
 
 def _strip_emoji(text: str) -> str:
     # Edge reads emoji names aloud and emits spurious word boundaries for them.
     return re.sub(
-        r"[\U0001F300-\U0001F5FF\U0001F600-\U0001F64F\U0001F680-\U0001F6FF"
-        r"\U0001F900-\U0001F9FF\U0001FA70-\U0001FAFF\u2600-\u26FF\u2700-\u27BF\uFE0F]",
+        r"[\U0001F000-\U0001FAFF\u200D\u20E3\uFE0F\u2194-\u21AA\u231A-\u23FA"
+        r"\u2600-\u26FF\u2700-\u27BF\u2B00-\u2BFF\u2934-\u2935\u3030\u303D\u3297\u3299]",
         "", text)
-
-
-def _run_blocking(coro):
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return asyncio.run(coro)
-    # Caller thread already runs an event loop: drive ours on a side thread.
-    box: dict[str, Any] = {}
-
-    def target() -> None:
-        try:
-            box["value"] = asyncio.run(coro)
-        except BaseException as exc:  # noqa: BLE001 - re-raised on the caller thread
-            box["error"] = exc
-
-    thread = threading.Thread(target=target, daemon=True)
-    thread.start()
-    thread.join()
-    if "error" in box:
-        raise box["error"]
-    return box.get("value")
 
 
 class EdgeTTSEngine:
     """Microsoft Edge TTS via edge-tts: MP3 bytes + word-boundary timings."""
 
     name = "edge"
+
+    def __init__(self):
+        self._loop = None
+        self._thread = None
+        self._loop_lock = threading.Lock()
+
+    def _ensure_loop(self):
+        with self._loop_lock:
+            if self._loop is None or self._loop.is_closed():
+                loop = asyncio.new_event_loop()
+
+                def runner() -> None:
+                    asyncio.set_event_loop(loop)
+                    loop.run_forever()
+
+                thread = threading.Thread(target=runner, daemon=True, name="edge-tts-loop")
+                thread.start()
+                self._loop, self._thread = loop, thread
+            return self._loop
+
+    def close(self) -> None:
+        loop, thread = self._loop, self._thread
+        if loop is None:
+            return
+        self._loop = None
+        self._thread = None
+        try:
+            loop.call_soon_threadsafe(loop.stop)
+        except RuntimeError:
+            pass
+        if thread is not None:
+            thread.join(timeout=10)
+        if not loop.is_running() and not loop.is_closed():
+            loop.close()
 
     async def _collect(self, edge_tts_mod, text: str, voice_id: str, rate: str):
         kwargs: dict[str, Any] = {"rate": rate}
@@ -708,25 +728,42 @@ class EdgeTTSEngine:
         stream = communicate.stream().__aiter__()
         loop = asyncio.get_running_loop()
         deadline = loop.time() + _EDGE_TOTAL_TIMEOUT
-        while True:
-            # Idle timeout resets on every chunk; the total cap never resets.
-            timeout = min(_EDGE_IDLE_TIMEOUT, max(0.1, deadline - loop.time()))
-            try:
-                chunk = await asyncio.wait_for(stream.__anext__(), timeout=timeout)
-            except StopAsyncIteration:
-                break
-            except asyncio.TimeoutError as exc:
-                raise RuntimeError(
-                    "edge-tts stalled (no audio/boundary data within "
-                    f"{_EDGE_IDLE_TIMEOUT:.0f}s); the Microsoft endpoint may be "
-                    "throttling, offline, or the voice may not exist") from exc
-            if chunk.get("type") == "audio":
-                audio.extend(chunk.get("data") or b"")
-            elif chunk.get("type") == "WordBoundary":
-                word = str(chunk.get("text") or "").strip()
-                start = int(chunk.get("offset") or 0) / 1e7  # ticks are 100ns units
-                if word:
-                    timings.append((word, start, start + int(chunk.get("duration") or 0) / 1e7))
+        try:
+            while True:
+                # Idle timeout resets on every chunk; the total cap never resets.
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    raise RuntimeError(
+                        f"edge-tts exceeded the total timeout ({_EDGE_TOTAL_TIMEOUT:.0f}s cap) "
+                        "for this synthesis attempt")
+                timeout = min(_EDGE_IDLE_TIMEOUT, remaining)
+                try:
+                    chunk = await asyncio.wait_for(stream.__anext__(), timeout=timeout)
+                except StopAsyncIteration:
+                    break
+                except asyncio.TimeoutError as exc:
+                    if loop.time() >= deadline:
+                        raise RuntimeError(
+                            f"edge-tts exceeded the total timeout ({_EDGE_TOTAL_TIMEOUT:.0f}s cap) "
+                            "for this synthesis attempt") from exc
+                    raise RuntimeError(
+                        "edge-tts stalled (no audio/boundary data within "
+                        f"{_EDGE_IDLE_TIMEOUT:.0f}s); the Microsoft endpoint may be "
+                        "throttling, offline, or the voice may not exist") from exc
+                if chunk.get("type") == "audio":
+                    audio.extend(chunk.get("data") or b"")
+                elif chunk.get("type") == "WordBoundary":
+                    word = str(chunk.get("text") or "").strip()
+                    start = int(chunk.get("offset") or 0) / 1e7  # ticks are 100ns units
+                    if word:
+                        timings.append((word, start, start + int(chunk.get("duration") or 0) / 1e7))
+        finally:
+            aclose = getattr(stream, "aclose", None)
+            if callable(aclose):
+                try:
+                    await aclose()
+                except Exception:  # noqa: BLE001 - closing the stream is best-effort
+                    pass
         if not audio:
             raise RuntimeError("edge-tts returned no audio")
         return bytes(audio), timings
@@ -738,14 +775,44 @@ class EdgeTTSEngine:
         except ImportError as exc:
             raise RuntimeError(
                 "edge-tts is not installed (pip install edge-tts), or switch "
-                "the narration engine to Kokoro") from exc
+                "the narration engine to Kokoro (Kokoro may also be absent "
+                "outside desktop installs, e.g. Docker)") from exc
+        # Deterministic edge-tts failures (bad voice / rejected response) must
+        # not retry. Resolve the classes defensively so test fakes can supply
+        # them via an ``exceptions`` attribute/submodule too.
+        fatal: tuple[type[BaseException], ...] = ()
+        try:
+            from edge_tts.exceptions import NoAudioReceived, UnexpectedResponse
+
+            fatal = (NoAudioReceived, UnexpectedResponse)
+        except Exception:  # noqa: BLE001 - fall through to the getattr chain below
+            exc_mod = getattr(edge_tts, "exceptions", None)
+            fatal = tuple(
+                cls for cls in (
+                    getattr(exc_mod, "NoAudioReceived", None),
+                    getattr(exc_mod, "UnexpectedResponse", None),
+                )
+                if isinstance(cls, type) and issubclass(cls, BaseException))
         clean = _strip_emoji(text).strip() or text
         voice_id = _edge_voice_id(voice)
         rate = _edge_rate(speed)
+        loop = self._ensure_loop()
         last: Exception | None = None
         for attempt in range(_EDGE_ATTEMPTS):
             try:
-                return _run_blocking(self._collect(edge_tts, clean, voice_id, rate))
+                fut = asyncio.run_coroutine_threadsafe(
+                    self._collect(edge_tts, clean, voice_id, rate), loop)
+                try:
+                    return fut.result(timeout=_EDGE_TOTAL_TIMEOUT + 120)
+                except TimeoutError as exc:
+                    fut.cancel()
+                    raise RuntimeError(
+                        f"edge-tts timed out after {_EDGE_TOTAL_TIMEOUT + 120:.0f}s "
+                        f"(voice={voice_id!r})") from exc
+            except fatal as exc:
+                raise RuntimeError(
+                    f"edge-tts rejected this synthesis (voice may not exist): {exc} "
+                    f"(voice={voice_id!r})") from exc
             except Exception as exc:  # noqa: BLE001 - retry, then surface the last failure
                 last = exc
                 logger.warning(f"edge-tts attempt {attempt + 1}/{_EDGE_ATTEMPTS} failed "
@@ -793,11 +860,15 @@ def _transcode_to_wav(ffmpeg: str, path: Path) -> None:
         if fh.read(4) == b"RIFF":
             return
     conv = path.with_suffix(".conv.wav")
-    proc = subprocess.run(
-        [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(path),
-         "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", str(conv)],
-        capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=600)
+    try:
+        proc = subprocess.run(
+            [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(path),
+             "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", str(conv)],
+            capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=600)
+    except FileNotFoundError as exc:
+        raise RuntimeError(f"ffmpeg not found ({ffmpeg!r}): cannot transcode narration audio to WAV") from exc
     if proc.returncode != 0 or not conv.exists():
+        conv.unlink(missing_ok=True)
         raise RuntimeError(f"narration audio transcode to WAV failed: {(proc.stderr or '')[-300:]}")
     conv.replace(path)
 
@@ -824,6 +895,28 @@ def _first_audible_seconds(path: Path, threshold: float = 0.01) -> float:
     return 0.0
 
 
+def _last_audible_seconds(path: Path, threshold: float = 0.01) -> float:
+    """Seconds from file start to the last sample above threshold (audible end)."""
+    try:
+        import array
+
+        with wave.open(str(path), "rb") as wf:
+            sr = wf.getframerate() or 1
+            ch = max(1, wf.getnchannels())
+            if wf.getsampwidth() != 2:
+                return 0.0
+            data = wf.readframes(wf.getnframes())
+        arr = array.array("h")
+        arr.frombytes(data[: len(data) // 2 * 2])
+        limit = int(32767 * threshold)
+        for i in range((len(arr) // ch - 1) * ch, -1, -ch):
+            if abs(arr[i]) > limit:
+                return (i // ch) / float(sr)
+    except Exception:  # noqa: BLE001 - timing estimate only
+        return 0.0
+    return 0.0
+
+
 def prepare_narration(*, entries, clip_start: float, clip_end: float, ffmpeg: str,
                       workdir: Path, engine=None, engine_name: str | None = None,
                       voice: str | None = None, tone: str = "explainer",
@@ -840,6 +933,10 @@ def prepare_narration(*, entries, clip_start: float, clip_end: float, ffmpeg: st
         raise ValueError("没有可用的字幕文本来生成解说（no transcript lines in clip range）")
     language = language or detect_language(windows)
     warnings: list[str] = []
+    expected_locale = {"en": "en", "zh": "zh", "ja": "ja", "ko": "ko"}.get(language)
+    if expected_locale and voice and is_edge_voice_id(voice):
+        if str(voice).split("-", 1)[0].lower() != expected_locale:
+            warnings.append(f"voice {voice!r} locale does not match narration language {language!r}")
     segments = generate_script(windows, tone=tone, language=language, warnings=warnings)
     eng = engine or get_engine(engine_name, qwen_base_url=qwen_base_url)
     health_fn = getattr(eng, "health", None)
@@ -855,77 +952,95 @@ def prepare_narration(*, entries, clip_start: float, clip_end: float, ffmpeg: st
 
     fit_paths: list[Path] = []
     caption_entries: list[dict[str, Any]] = []
-    for seg in segments:
-        window_dur = max(0.2, seg["end"] - seg["start"])
-        wav_bytes, timings = eng.synthesize(seg["text"], voice=voice, speed=1.0)
-        raw_path = workdir / f"seg{seg['win']}.wav"
-        raw_path.write_bytes(wav_bytes)
-        _transcode_to_wav(ffmpeg, raw_path)
-        dur = _wav_duration(raw_path)
-        ratio = dur / window_dur if window_dur else 1.0
-        if ratio > 1.07:
-            speed = min(ratio, 1.25)
-            wav_bytes, timings = eng.synthesize(seg["text"], voice=voice, speed=speed)
+    warned_no_timings = False
+    try:
+        for seg in segments:
+            window_dur = max(0.2, seg["end"] - seg["start"])
+            wav_bytes, timings = eng.synthesize(seg["text"], voice=voice, speed=1.0)
+            raw_path = workdir / f"seg{seg['win']}.wav"
             raw_path.write_bytes(wav_bytes)
             _transcode_to_wav(ffmpeg, raw_path)
-            dur = _wav_duration(raw_path)  # already at the re-synthesized speed
-            ratio = dur / window_dur if window_dur else 1.0
-        atempo = min(ratio, 1.6) if ratio > 1.03 else 1.0
-        head_trim = _first_audible_seconds(raw_path)
-        speech_dur = min(window_dur, max(0.1, (dur - head_trim) / atempo))
-        if dur / atempo > window_dur * 1.02:
-            warnings.append(f"win {seg['win']}: narration too long, tail trimmed to fit window")
-        # Fit file: trim head/tail silence, tempo-fit, pad/trim to the window.
-        fit_path = workdir / f"fit{seg['win']}.wav"
-        trim = ("silenceremove=start_periods=1:start_silence=0.1:start_threshold=-40dB:detection=peak,"
-                "areverse,silenceremove=start_periods=1:start_silence=0.1:start_threshold=-40dB:detection=peak,"
-                "areverse")
-        filt = trim + (f",{_atempo_chain(atempo)}" if atempo != 1.0 else "")
-        filt += f",aresample=48000,apad=whole_dur={window_dur:.3f},atrim=end={window_dur:.3f}"
-        proc = subprocess.run(
-            [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(raw_path),
-             "-af", filt, str(fit_path)],
-            capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=600)
-        if proc.returncode != 0 or not fit_path.exists():
-            raise RuntimeError(f"narration segment {seg['win']} fit failed: {(proc.stderr or '')[-300:]}")
-        fit_paths.append(fit_path)
+            dur = _wav_duration(raw_path)
+            head_trim = _first_audible_seconds(raw_path)
+            last_audible = _last_audible_seconds(raw_path)
+            # Silent/degenerate file: no audible sample found, fall back to total span.
+            audible_dur = max(0.1, last_audible - head_trim) if last_audible > 0 else max(0.1, dur - head_trim)
+            ratio = audible_dur / window_dur if window_dur else 1.0
+            if ratio > 1.07:
+                speed = min(ratio, 1.25)
+                wav_bytes, timings = eng.synthesize(seg["text"], voice=voice, speed=speed)
+                raw_path.write_bytes(wav_bytes)
+                _transcode_to_wav(ffmpeg, raw_path)
+                dur = _wav_duration(raw_path)  # already at the re-synthesized speed
+                head_trim = _first_audible_seconds(raw_path)
+                last_audible = _last_audible_seconds(raw_path)
+                audible_dur = max(0.1, last_audible - head_trim) if last_audible > 0 else max(0.1, dur - head_trim)
+                ratio = audible_dur / window_dur if window_dur else 1.0
+            atempo = min(ratio, 1.6) if ratio > 1.03 else 1.0
+            speech_dur = min(window_dur, max(0.1, audible_dur / atempo))
+            if audible_dur / atempo > window_dur * 1.02:
+                warnings.append(f"win {seg['win']}: narration too long, tail trimmed to fit window")
+            if seg["text"].strip() and not timings and not warned_no_timings:
+                warnings.append("engine returned no word timings; captions are estimated")
+                warned_no_timings = True
+            # Fit file: trim head/tail silence, tempo-fit, pad/trim to the window.
+            fit_path = workdir / f"fit{seg['win']}.wav"
+            trim = ("silenceremove=start_periods=1:start_silence=0.1:start_threshold=-40dB:detection=peak,"
+                    "areverse,silenceremove=start_periods=1:start_silence=0.1:start_threshold=-40dB:detection=peak,"
+                    "areverse")
+            filt = trim + (f",{_atempo_chain(atempo)}" if atempo != 1.0 else "")
+            filt += f",aresample=48000,apad=whole_dur={window_dur:.3f},atrim=end={window_dur:.3f}"
+            proc = subprocess.run(
+                [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(raw_path),
+                 "-af", filt, str(fit_path)],
+                capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=600)
+            if proc.returncode != 0 or not fit_path.exists():
+                raise RuntimeError(f"narration segment {seg['win']} fit failed: {(proc.stderr or '')[-300:]}")
+            fit_paths.append(fit_path)
 
-        # Caption words: engine timings if present (scale out the atempo
-        # applied after synthesis), else proportional by characters.
-        words: list[tuple[str, float, float]] = []
-        if timings:
-            for wtext, ws, we in timings:
-                words.append((wtext,
-                              seg["start"] + max(0.0, (ws - head_trim) / atempo),
-                              seg["start"] + max(0.0, (we - head_trim) / atempo)))
-        else:
-            tokens = seg["text"].split()
-            weights = [len(t) + 1 for t in tokens]
-            total_w = sum(weights) or 1
-            cursor = seg["start"]
-            for tok, weight in zip(tokens, weights):
-                span = speech_dur * weight / total_w
-                words.append((tok, cursor, cursor + span))
-                cursor += span
-        # Group into cues of <=3 words / <=24 chars.
-        cue: list[tuple[str, float, float]] = []
-        for word in words:
-            if word[1] >= seg["end"]:
-                continue
-            if cue and (len(cue) >= 3 or sum(len(w[0]) + 1 for w in cue) + len(word[0]) > 24):
+            # Caption words: engine timings if present (scale out the atempo
+            # applied after synthesis), else proportional by characters.
+            words: list[tuple[str, float, float]] = []
+            # The fit filter keeps 0.1s of head silence; match captions to it.
+            eff_head = max(0.0, head_trim - 0.1)
+            if timings:
+                for wtext, ws, we in timings:
+                    words.append((wtext,
+                                  seg["start"] + max(0.0, (ws - eff_head) / atempo),
+                                  seg["start"] + max(0.0, (we - eff_head) / atempo)))
+            else:
+                tokens = seg["text"].split()
+                weights = [len(t) + 1 for t in tokens]
+                total_w = sum(weights) or 1
+                cursor = seg["start"]
+                for tok, weight in zip(tokens, weights):
+                    span = speech_dur * weight / total_w
+                    words.append((tok, cursor, cursor + span))
+                    cursor += span
+            # Group into cues of <=3 words / <=24 chars.
+            joiner = "" if language in ("ja", "zh") else " "
+            cue: list[tuple[str, float, float]] = []
+            for word in words:
+                if word[1] >= seg["end"]:
+                    continue
+                if cue and (len(cue) >= 3 or sum(len(w[0]) + 1 for w in cue) + len(word[0]) > 24):
+                    caption_entries.append({
+                        "start_time": to_srt_time(cue[0][1]),
+                        "end_time": to_srt_time(min(cue[-1][2], seg["end"])),
+                        "text": joiner.join(w[0] for w in cue),
+                    })
+                    cue = []
+                cue.append(word)
+            if cue:
                 caption_entries.append({
                     "start_time": to_srt_time(cue[0][1]),
                     "end_time": to_srt_time(min(cue[-1][2], seg["end"])),
-                    "text": " ".join(w[0] for w in cue),
+                    "text": joiner.join(w[0] for w in cue),
                 })
-                cue = []
-            cue.append(word)
-        if cue:
-            caption_entries.append({
-                "start_time": to_srt_time(cue[0][1]),
-                "end_time": to_srt_time(min(cue[-1][2], seg["end"])),
-                "text": " ".join(w[0] for w in cue),
-            })
+    finally:
+        close_engine = getattr(eng, "close", None)
+        if callable(close_engine):
+            close_engine()
 
     timeline = workdir / "narration_timeline.wav"
     initial_pad = max(0.0, windows[0].start - clip_start)

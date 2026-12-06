@@ -2,6 +2,7 @@
 the caption/branding switches in the data directory."""
 from __future__ import annotations
 
+import json
 import logging
 import os
 import uuid
@@ -41,10 +42,41 @@ def load_settings() -> NarrationSettings:
     if not path.exists():
         return NarrationSettings()
     try:
-        return NarrationSettings.model_validate_json(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+        text = path.read_text(encoding='utf-8')
+    except OSError:
         _warn_unreadable()
         return NarrationSettings()
+    try:
+        return NarrationSettings.model_validate_json(text)
+    except ValueError:
+        pass
+    # Validation failed: salvage any fields that validate on their own instead
+    # of discarding every saved preference. Unreadable JSON keeps all-defaults.
+    try:
+        raw = json.loads(text)
+    except ValueError:
+        _warn_unreadable()
+        return NarrationSettings()
+    if not isinstance(raw, dict):
+        _warn_unreadable()
+        return NarrationSettings()
+    merged = NarrationSettings().model_dump()
+    dropped: list[str] = []
+    for field_name in NarrationSettings.model_fields:
+        if field_name not in raw:
+            continue
+        candidate = {**NarrationSettings().model_dump(), field_name: raw[field_name]}
+        try:
+            NarrationSettings.model_validate(candidate)
+        except ValueError:
+            dropped.append(field_name)
+        else:
+            merged[field_name] = raw[field_name]
+    if dropped:
+        logger.warning(
+            f'output-narration.json: dropped invalid fields {dropped}; '
+            'defaults restored for them')
+    return NarrationSettings.model_validate(merged)
 
 
 def _warn_unreadable() -> None:

@@ -37,6 +37,8 @@ import { uploadPostApi, type PlatformResult, type PublishJobView, type UploadPos
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+const EDGE_VOICE_RE = /^[A-Za-z]{2,3}-[A-Za-z]{2}-[A-Za-z0-9]+Neural$/
+
 type Track = { kind: 'upload-post' | 'bilibili' | 'zernio' | 'bluesky' | 'youtube'; jobId: string; later: boolean }
 type SettledOutcome = {
   failed: boolean
@@ -254,8 +256,12 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
     settingsApi.getOutputNarration().then((s) => {
       if (!s) return
       setNarrationOn(!!s.enabled && !studioJobId)
-      setNarrationEngine(s.engine === 'qwen_clone' || s.engine === 'edge' ? s.engine : 'kokoro')
-      setNarrationVoice(s.voice_id || 'af_heart')
+      const engine = s.engine === 'qwen_clone' || s.engine === 'edge' ? s.engine : 'kokoro'
+      setNarrationEngine(engine)
+      const voice = s.voice_id || ''
+      if (engine === 'edge') setNarrationVoice(EDGE_VOICE_RE.test(voice) ? voice : 'en-US-AriaNeural')
+      else if (engine === 'kokoro') setNarrationVoice(/^[ab][fm]_/.test(voice) ? voice : 'af_heart')
+      else setNarrationVoice(voice || 'af_heart')
       setNarrationTone(s.tone || 'explainer')
     }).catch(() => {})
   }, [])
@@ -1040,8 +1046,8 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
                         const engine = v as 'kokoro' | 'qwen_clone' | 'edge'
                         setNarrationEngine(engine)
                         // Voice ids are engine-specific: reset when switching engines.
-                        if (engine === 'edge' && !narrationVoice.endsWith('Neural')) setNarrationVoice('en-US-AriaNeural')
-                        if (engine === 'kokoro' && narrationVoice.endsWith('Neural')) setNarrationVoice('af_heart')
+                        if (engine === 'edge' && !EDGE_VOICE_RE.test(narrationVoice)) setNarrationVoice('en-US-AriaNeural')
+                        if (engine === 'kokoro' && EDGE_VOICE_RE.test(narrationVoice)) setNarrationVoice('af_heart')
                       }}
                         options={[{ value: 'kokoro', label: t("Kokoro（默认）") }, { value: 'edge', label: t("Edge TTS（免费多语言）") }, { value: 'qwen_clone', label: t("我的声音克隆（本机）") }]} />
                     </Row>
@@ -1054,7 +1060,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
                         </select>
                       </Row>
                     ) : narrationEngine === 'edge' ? (
-                      <Row label={t("配音")} hint={t("Edge TTS 需联网；微软免费语音，支持中英日韩等多语言")}>
+                      <Row label={t("配音")} hint={t("Edge TTS 需联网；微软免费语音，支持中英日韩西德法等多语言")}>
                         <select className="ac-input" aria-label={t("配音")} value={narrationVoice} onChange={(e) => setNarrationVoice(e.target.value)}>
                           {['en-US-AriaNeural', 'en-US-JennyNeural', 'en-US-GuyNeural', 'en-US-ChristopherNeural', 'en-GB-SoniaNeural', 'en-GB-RyanNeural', 'en-AU-NatashaNeural', 'es-ES-ElviraNeural', 'es-MX-DaliaNeural', 'de-DE-KatjaNeural', 'fr-FR-DeniseNeural', 'ja-JP-NanamiNeural', 'zh-CN-XiaoxiaoNeural', 'zh-CN-YunxiNeural', 'ko-KR-SunHiNeural'].map((v) => (
                             <option key={v} value={v}>{v}</option>

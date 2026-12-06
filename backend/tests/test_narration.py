@@ -174,6 +174,13 @@ def test_mix_narration_with_no_source_audio(tmp_path):
     assert video.stat().st_size > 0
 
 
+def test_strip_emoji_widened_ranges():
+    # Flag (regional indicators), watch, left-arrow: all stripped.
+    assert narr._strip_emoji("a\U0001F1FA\U0001F1F8b\u231Ac\u2B05d") == "abcd"
+    # Accents and CJK are preserved.
+    assert narr._strip_emoji("caf\u00e9 \u4f60\u597d") == "caf\u00e9 \u4f60\u597d"
+
+
 def test_edge_rate_conversion():
     assert narr._edge_rate(1.0) == "+0%"
     assert narr._edge_rate(1.2) == "+20%"
@@ -187,6 +194,29 @@ def test_edge_voice_id_normalizes_display_and_other_engine_voices():
     assert narr._edge_voice_id("zh-CN-XiaoxiaoNeural") == "zh-CN-XiaoxiaoNeural"
     assert narr._edge_voice_id("af_heart") == narr.DEFAULT_EDGE_VOICE
     assert narr._edge_voice_id(None) == narr.DEFAULT_EDGE_VOICE
+    assert narr._edge_voice_id("bogusNeural") == narr.DEFAULT_EDGE_VOICE
+    assert narr.is_edge_voice_id("en-US-AriaNeural-Female")
+    assert narr.is_edge_voice_id("zh-CN-XiaoxiaoNeural")
+    assert not narr.is_edge_voice_id("bogusNeural")
+    assert not narr.is_edge_voice_id("af_heart")
+    assert not narr.is_edge_voice_id(None)
+
+
+def test_load_settings_salvages_valid_fields(tmp_path, monkeypatch):
+    import json
+
+    from backend.services import output_narration as onarr
+
+    path = tmp_path / "output-narration.json"
+    path.write_text(json.dumps({
+        "enabled": True, "engine": "bogus_engine", "tone": "hype", "duck_db": -18,
+    }), encoding="utf-8")
+    monkeypatch.setattr(onarr, "settings_path", lambda: path)
+    loaded = onarr.load_settings()
+    assert loaded.enabled is True
+    assert loaded.tone == "hype"
+    assert loaded.duck_db == -18
+    assert loaded.engine == "kokoro"  # bogus value dropped back to the default
 
 
 def test_get_engine_edge_and_settings_accept_edge():
@@ -246,6 +276,46 @@ def test_edge_engine_retries_then_succeeds(monkeypatch):
     assert len(_FakeEdgeCommunicate.calls) == 3
 
 
+def test_edge_engine_fatal_error_fails_fast(monkeypatch):
+    import sys
+    import types
+
+    class FakeNoAudioReceived(Exception):
+        pass
+
+    class FakeUnexpectedResponse(Exception):
+        pass
+
+    class FatalCommunicate:
+        calls: list = []
+
+        def __init__(self, text, voice=None, rate=None, boundary=None):
+            FatalCommunicate.calls.append({"text": text, "voice": voice})
+
+        async def stream(self):
+            raise FakeNoAudioReceived("no audio received")
+            yield {"type": "audio", "data": b""}  # unreachable; makes this an async generator
+
+    exc_mod = types.ModuleType("edge_tts.exceptions")
+    exc_mod.NoAudioReceived = FakeNoAudioReceived
+    exc_mod.UnexpectedResponse = FakeUnexpectedResponse
+    fake = types.ModuleType("edge_tts")
+    fake.Communicate = FatalCommunicate
+    fake.exceptions = exc_mod
+    monkeypatch.setitem(sys.modules, "edge_tts", fake)
+    monkeypatch.setitem(sys.modules, "edge_tts.exceptions", exc_mod)
+    engine = narr.EdgeTTSEngine()
+    try:
+        try:
+            engine.synthesize("hello world", voice="en-US-AriaNeural")
+            raise AssertionError("expected RuntimeError")
+        except RuntimeError as exc:
+            assert "rejected this synthesis" in str(exc)
+    finally:
+        engine.close()
+    assert len(FatalCommunicate.calls) == 1  # deterministic errors must not retry
+
+
 def test_prepare_narration_transcodes_mp3_engine_output(tmp_path):
     import subprocess
 
@@ -268,10 +338,84 @@ def test_prepare_narration_transcodes_mp3_engine_output(tmp_path):
     plan = narr.prepare_narration(
         entries=_entries((0.0, 3.0, "cats sleep a lot every day now")),
         clip_start=0.0, clip_end=3.0, ffmpeg=ffmpeg, workdir=tmp_path / "narr-mp3",
-        engine=Mp3Engine(), tone="explainer", language="en")
+        engine=Mp3Engine(), tone="explainer", language="en", voice="zh-CN-XiaoxiaoNeural")
     assert Path(plan["timeline_wav"]).is_file()
     assert abs(narr._wav_duration(Path(plan["timeline_wav"])) - 3.0) < 0.6
     assert plan["caption_entries"]
+    # A zh Edge voice narrating English text warns about the locale mismatch.
+    assert any("locale does not match" in w for w in plan["warnings"])
+
+
+def test_prepare_narration_fits_audible_span_not_total_duration(tmp_path):
+    # 2s of sine + 1s trailing silence in a 3s window: audible span (2s) fits,
+    # so no needless faster re-synthesis, and captions end at the audible end.
+    import math
+    import struct
+    import subprocess
+
+    ffmpeg = shutil.which("ffmpeg")
+    assert ffmpeg, "ffmpeg required"
+    sr = 22050
+    frames = b"".join(
+        struct.pack("<h", int(12000 * math.sin(2 * math.pi * 440 * i / sr)))
+        for i in range(sr * 2))
+    frames += b"\x00\x00" * sr  # 1s trailing silence
+    src_wav = tmp_path / "src.wav"
+    with wave.open(str(src_wav), "wb") as wf:
+        wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr)
+        wf.writeframes(frames)
+    mp3 = tmp_path / "tone-silence.mp3"
+    proc = subprocess.run(
+        [ffmpeg, "-y", "-i", str(src_wav), "-c:a", "libmp3lame", str(mp3)],
+        capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 0, proc.stderr[-300:]
+    mp3_bytes = mp3.read_bytes()
+
+    class TrailingSilenceEngine:
+        name = "fake-trailing-silence"
+        calls = 0
+
+        def synthesize(self, text, voice=None, speed=1.0, lang=None):
+            TrailingSilenceEngine.calls += 1
+            return mp3_bytes, [("hello", 0.0, 1.0), ("world", 1.0, 2.0)]
+
+    plan = narr.prepare_narration(
+        entries=_entries((0.0, 3.0, "hello world")),
+        clip_start=0.0, clip_end=3.0, ffmpeg=ffmpeg, workdir=tmp_path / "narr-audible",
+        engine=TrailingSilenceEngine(), tone="explainer", language="en")
+    assert TrailingSilenceEngine.calls == 1  # exactly once: no resynth
+    assert abs(narr._wav_duration(Path(plan["timeline_wav"])) - 3.0) < 0.6
+    from backend.pipeline.quality import to_seconds
+
+    ends = [to_seconds(e["end_time"]) for e in plan["caption_entries"]]
+    assert ends and abs(ends[-1] - 2.0) < 0.35
+
+
+def test_prepare_narration_ja_captions_join_without_spaces(tmp_path):
+    ffmpeg = shutil.which("ffmpeg")
+    assert ffmpeg, "ffmpeg required"
+
+    class JaEngine:
+        name = "fake-ja"
+
+        def synthesize(self, text, voice=None, speed=1.0, lang=None):
+            import io
+
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as wf:
+                wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(22050)
+                wf.writeframes(b"\x10\x10" * 22050)  # 1s of quiet tone
+            timings = [("\u3053\u3093", 0.0, 0.3), ("\u306b\u3061", 0.3, 0.6),
+                       ("\u306f", 0.6, 0.9)]
+            return buf.getvalue(), timings
+
+    plan = narr.prepare_narration(
+        entries=_entries((0.0, 3.0, "\u3053\u3093\u306b\u3061\u306f\u4e16\u754c\u3067\u3059")),
+        clip_start=0.0, clip_end=3.0, ffmpeg=ffmpeg, workdir=tmp_path / "narr-ja",
+        engine=JaEngine(), tone="explainer", language="ja")
+    texts = [e["text"] for e in plan["caption_entries"]]
+    assert texts and all(" " not in t for t in texts)
+    assert "".join(texts) == "\u3053\u3093\u306b\u3061\u306f"
 
 
 def test_qwen_clone_engine_posts_text_and_speed(monkeypatch):
