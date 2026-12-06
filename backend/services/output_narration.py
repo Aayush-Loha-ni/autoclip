@@ -31,6 +31,11 @@ def settings_path() -> Path:
     return get_data_directory() / 'output-narration.json'
 
 
+def resolve_enabled(value: bool | None) -> bool:
+    """Explicit on/off wins; None falls back to the saved default."""
+    return bool(value) if value is not None else load_settings().enabled
+
+
 def load_settings() -> NarrationSettings:
     path = settings_path()
     if not path.exists():

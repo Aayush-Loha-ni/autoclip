@@ -253,7 +253,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
   useEffect(() => {
     settingsApi.getOutputNarration().then((s) => {
       if (!s) return
-      setNarrationOn(!!s.enabled)
+      setNarrationOn(!!s.enabled && !studioJobId)
       setNarrationEngine(s.engine === 'qwen_clone' ? 'qwen_clone' : 'kokoro')
       setNarrationVoice(s.voice_id || 'af_heart')
       setNarrationTone(s.tone || 'explainer')
@@ -703,7 +703,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
           title: title.trim() || undefined,
           description: description.trim() || undefined,
           subtitles,
-          title_card: titleCard, narration: narrationOn, narration_engine: narrationEngine, narration_voice: narrationVoice, narration_tone: narrationTone,
+          title_card: titleCard, narration: studioJobId ? false : narrationOn, narration_engine: narrationEngine, narration_voice: narrationVoice, narration_tone: narrationTone,
           scheduled_date: schedule.scheduled_date,
           timezone: schedule.timezone,
           visibility,
@@ -726,7 +726,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
           title: title.trim() || undefined,
           description: description.trim() || undefined,
           subtitles,
-          title_card: titleCard, narration: narrationOn, narration_engine: narrationEngine, narration_voice: narrationVoice, narration_tone: narrationTone,
+          title_card: titleCard, narration: studioJobId ? false : narrationOn, narration_engine: narrationEngine, narration_voice: narrationVoice, narration_tone: narrationTone,
           scheduled_date: schedule.scheduled_date,
           timezone: schedule.timezone,
           extra: privateExtra(upTargets, visibility),
@@ -746,7 +746,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
           title: title.trim() || undefined,
           description: description.trim() || undefined,
           subtitles,
-          title_card: titleCard, narration: narrationOn, narration_engine: narrationEngine, narration_voice: narrationVoice, narration_tone: narrationTone,
+          title_card: titleCard, narration: studioJobId ? false : narrationOn, narration_engine: narrationEngine, narration_voice: narrationVoice, narration_tone: narrationTone,
           visibility,
         })
         if (runId.current !== session) return
@@ -762,7 +762,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
           title: title.trim() || undefined,
           description: description.trim() || undefined,
           subtitles,
-          title_card: titleCard, narration: narrationOn, narration_engine: narrationEngine, narration_voice: narrationVoice, narration_tone: narrationTone,
+          title_card: titleCard, narration: studioJobId ? false : narrationOn, narration_engine: narrationEngine, narration_voice: narrationVoice, narration_tone: narrationTone,
           preset: renderPreset(['youtube']),
           scheduled_date: schedule.scheduled_date,
           timezone: schedule.timezone,
@@ -783,7 +783,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
           title: title.trim() || undefined,
           description: description.trim() || undefined,
           subtitles,
-          title_card: titleCard, narration: narrationOn, narration_engine: narrationEngine, narration_voice: narrationVoice, narration_tone: narrationTone,
+          title_card: titleCard, narration: studioJobId ? false : narrationOn, narration_engine: narrationEngine, narration_voice: narrationVoice, narration_tone: narrationTone,
           scheduled_date: schedule.scheduled_date,
           timezone: schedule.timezone,
           visibility,
@@ -819,9 +819,9 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
       const started = await projectApi.startClipExport(projectId, clipId, {
         preset,
         subtitles,
-        title_card: titleCard, narration: narrationOn, narration_engine: narrationEngine, narration_voice: narrationVoice, narration_tone: narrationTone,
+        title_card: titleCard, narration: studioJobId ? false : narrationOn, narration_engine: narrationEngine, narration_voice: narrationVoice, narration_tone: narrationTone,
       })
-      for (let i = 0; i < 180; i++) {
+      for (let i = 0; i < 1800; i++) {
         await sleep(1000)
         const job = await projectApi.getExportJob(projectId, started.job_id)
         setPercent(job.percent ?? 20)
@@ -1042,7 +1042,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
                     {narrationEngine === 'kokoro' ? (
                       <Row label={t("配音")} hint={t("Kokoro 模型将在首次导出时下载（约 190MB）")}>
                         <select className="ac-input" aria-label={t("配音")} value={narrationVoice} onChange={(e) => setNarrationVoice(e.target.value)}>
-                          {['af_heart', 'af_bella', 'af_sarah', 'am_onyx', 'am_adam', 'bm_george', 'jf_alpha', 'zf_xiaobei'].map((v) => (
+                          {['af_heart', 'af_bella', 'af_sarah', 'am_onyx', 'am_adam', 'bm_george'].map((v) => (
                             <option key={v} value={v}>{v}</option>
                           ))}
                         </select>

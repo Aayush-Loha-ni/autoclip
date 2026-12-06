@@ -421,7 +421,8 @@ def publish_clip(req: PublishRequest, config: UploadPostConfig | None = None,
     if req.output_variant_id:
         from backend.services.platform_strategy import incompatible_transport_platforms
         from backend.services.studio.publishing import output_variant_meta
-        if getattr(req, "narration", None):
+        from backend.services.output_narration import resolve_enabled as _narr_on
+        if _narr_on(getattr(req, "narration", None)):
             raise UploadPostError("Studio variant narration is not supported yet; export the clip first")
         clip = output_variant_meta(req.project_id, req.output_variant_id)
         blocked = incompatible_transport_platforms(clip['strategy_id'], platforms)

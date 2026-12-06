@@ -400,7 +400,8 @@ def publish_clip(
     preset = req.preset or "douyin"
     if req.output_variant_id:
         from backend.services.studio.publishing import output_variant_meta
-        if getattr(req, "narration", None):
+        from backend.services.output_narration import resolve_enabled as _narr_on
+        if _narr_on(getattr(req, "narration", None)):
             raise BlueskyError("Studio variant narration is not supported yet; export the clip first")
         clip = output_variant_meta(req.project_id, req.output_variant_id)
         export = {"ok": True, "path": clip["video_path"], "preset": clip["strategy_id"], "warnings": clip["warnings"]}

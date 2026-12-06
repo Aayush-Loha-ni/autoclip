@@ -402,6 +402,14 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
     narr_engine = req.narration_engine or _ncfg.engine
     narr_voice = req.narration_voice or _ncfg.voice_id
     narr_tone = req.narration_tone or _ncfg.tone
+    if narr_on:
+        from backend.services.narration import KOKORO_VOICES, TONE_PRESETS
+        if narr_engine not in ("kokoro", "qwen_clone"):
+            raise ValueError(f"未知解说引擎: {narr_engine}（可选 kokoro, qwen_clone）")
+        if narr_tone not in TONE_PRESETS:
+            raise ValueError(f"未知解说语气: {narr_tone}（可选 {', '.join(TONE_PRESETS)}）")
+        if narr_engine == "kokoro" and narr_voice not in KOKORO_VOICES:
+            raise ValueError(f"未知 Kokoro 配音: {narr_voice}（可选 {', '.join(KOKORO_VOICES)}）")
     if narr_on and studio:
         raise ValueError("Studio 成片暂不支持解说，请使用普通切片导出或关闭解说")
     if studio and req.preset != '1080p60' and not narr_on:
@@ -441,7 +449,10 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
         slug += "_autoclip-outro-v1"
     slug += "_loudnorm-v1"
     if narr_on:
-        slug += f"_narr-{re.sub(r'[^A-Za-z0-9_-]+', '-', narr_engine)}-{re.sub(r'[^A-Za-z0-9_-]+', '-', narr_voice or 'default')}"
+        slug += (f"_narr-v2-{re.sub(r'[^A-Za-z0-9_-]+', '-', narr_engine)}"
+                 f"-{re.sub(r'[^A-Za-z0-9_-]+', '-', narr_voice or 'default')}"
+                 f"-{re.sub(r'[^A-Za-z0-9_-]+', '-', narr_tone or 'explainer')}"
+                 f"-duck{_ncfg.duck_db:g}")
     out_path = out_dir / f"{slug}.mp4"
     meta_path = out_dir / f"{slug}.json"
 
@@ -474,18 +485,20 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
                 entries=_load_srt_entries(req.project_id),
                 clip_start=start, clip_end=start + duration,
                 ffmpeg=get_ffmpeg_path(), workdir=tmpdir / "narration",
-                engine_name=narr_engine, voice=narr_voice, tone=narr_tone)
+                engine_name=narr_engine, voice=narr_voice, tone=narr_tone,
+                qwen_base_url=_ncfg.qwen_base_url)
             warnings.extend(narration_plan["warnings"])
-            frame = _caption_frame(req, spec, video)
-            narr_srt = tmpdir / "narration.srt"
-            narr_lines = []
-            for _i, _e in enumerate(narration_plan["caption_entries"], 1):
-                _s = to_seconds(_e["start_time"]) - start
-                _e2 = to_seconds(_e["end_time"]) - start
-                narr_lines.append(
-                    f"{_i}\n{to_srt_time(max(0.0, _s))} --> {to_srt_time(max(0.0, _e2))}\n{_e['text']}\n")
-            narr_srt.write_text("\n".join(narr_lines), encoding="utf-8")
-            srt_file = narr_srt
+            if req.subtitles:
+                frame = _caption_frame(req, spec, video)
+                narr_srt = tmpdir / "narration.srt"
+                narr_lines = []
+                for _i, _e in enumerate(narration_plan["caption_entries"], 1):
+                    _s = to_seconds(_e["start_time"]) - start
+                    _e2 = to_seconds(_e["end_time"]) - start
+                    narr_lines.append(
+                        f"{_i}\n{to_srt_time(max(0.0, _s))} --> {to_srt_time(max(0.0, _e2))}\n{_e['text']}\n")
+                narr_srt.write_text("\n".join(narr_lines), encoding="utf-8")
+                srt_file = narr_srt
         if narration_plan is None and req.subtitles and not studio:
             entries = _load_srt_entries(req.project_id)
             # The line budget and the font size must describe the same frame.

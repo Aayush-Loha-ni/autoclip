@@ -347,7 +347,8 @@ def publish_clip(req: YoutubePublishRequest,
     if req.output_variant_id:
         from backend.services.studio.publishing import output_variant_meta
 
-        if req.narration:
+        from backend.services.output_narration import resolve_enabled as _narr_on
+        if _narr_on(req.narration):
             raise ValueError("Studio variant narration is not supported yet; export the clip first")
         variant = output_variant_meta(req.project_id, req.output_variant_id)
 
