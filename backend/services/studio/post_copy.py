@@ -39,7 +39,7 @@ RULES = {
     'kuaishou': PostRules('zh', 30, 300, (3, 5), '快手：标题接地气、直接抛结论或反差；描述简洁明快，结尾可用口语问句引发讨论'),
     'bilibili': PostRules('zh', 80, 250, (5, 10), 'B站：标题信息完整、可带人物与核心观点；描述交代出处与看点，克制不浮夸'),
     'tiktok': PostRules('en', 100, 300, (3, 5), 'TikTok: punchy hook as the title, one-line caption, casual tone'),
-    'instagram_reels': PostRules('en', 100, 400, (5, 10), 'Instagram Reels: hook line plus a short caption with one takeaway'),
+    'instagram_reels': PostRules('en', 100, 400, (3, 5), 'Instagram Reels: hook line plus a short caption with one takeaway'),
     'youtube_shorts': PostRules('en', 100, 300, (3, 5), 'YouTube Shorts: clear searchable title, short description naming the guest and topic'),
     'youtube_long': PostRules('en', 100, 800, (5, 10), 'YouTube: descriptive searchable title; description summarises the segment and credits the source'),
     'x': PostRules('en', 100, 240, (2, 4), 'X: sharp one-line takeaway as the title; concise post body under 240 chars with crisp framing'),

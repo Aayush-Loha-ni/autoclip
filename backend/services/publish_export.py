@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import subprocess
 import tempfile
@@ -312,6 +313,41 @@ def _build_filter(req: ExportRequest, spec: Dict[str, Any], srt_path: Optional[P
     return ";".join(parts), last
 
 
+def _loudnorm_pass(ffmpeg: str, path: Path) -> bool:
+    """Two-pass loudnorm to -14 LUFS / TP -2 (matches the studio path).
+
+    Best-effort: returns False (file untouched) when there is no audio
+    stream, measurement parsing fails, or the apply pass errors.
+    """
+    try:
+        measure = subprocess.run(
+            [ffmpeg, "-hide_banner", "-nostats", "-i", str(path), "-map", "0:a:0",
+             "-af", "loudnorm=I=-14:TP=-2:LRA=11:print_format=json", "-f", "null", "-"],
+            capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=600)
+        stderr = measure.stderr or ""
+        start_i, end_i = stderr.rfind("{"), stderr.rfind("}")
+        if start_i < 0 or end_i <= start_i:
+            return False
+        measured = json.loads(stderr[start_i:end_i + 1])
+        filt = (f"loudnorm=I=-14:TP=-2:LRA=11:measured_I={measured['input_i']}:"
+                f"measured_TP={measured['input_tp']}:measured_LRA={measured['input_lra']}:"
+                f"measured_thresh={measured['input_thresh']}:offset={measured['target_offset']}:linear=true")
+        tmp = path.with_name(path.stem + ".loudnorm.mp4")
+        proc = subprocess.run(
+            [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(path),
+             "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-af", filt,
+             "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-y", str(tmp)],
+            capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=600)
+        if proc.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
+            tmp.unlink(missing_ok=True)
+            return False
+        os.replace(tmp, path)
+        return True
+    except Exception as exc:  # noqa: BLE001 - loudness is best-effort, never block export
+        logger.warning(f"loudnorm pass skipped for {path}: {exc}")
+        return False
+
+
 def export_clip(req: ExportRequest) -> Dict[str, Any]:
     """同步导出一条切片。幂等：同参数已存在直接返回。"""
     if req.preset not in PRESETS:
@@ -415,6 +451,8 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="ignore", **priority)
         if proc.returncode != 0 or not temp_output.exists() or temp_output.stat().st_size == 0:
             raise RuntimeError((proc.stderr or proc.stdout or "ffmpeg 失败")[-800:])
+        if not _loudnorm_pass(ffmpeg, temp_output):
+            warnings.append("响度归一化跳过（无可用音轨或测量失败）")
         from backend.services.output_branding import append_outro
         info = _probe(temp_output)
         append_outro(temp_output, out_path, width=int(info.get('width') or 0), height=int(info.get('height') or 0), enabled=req.brand_outro)

@@ -160,7 +160,7 @@ class CanvasSpec(BaseModel):
     model_config = ConfigDict(extra='forbid')
     aspects: list[Literal['portrait']] = Field(min_length=1, max_length=1)
     overlay_px: tuple[int, int]
-    fps: Literal[30]
+    fps: Literal[30, 60]
 
     @field_validator('overlay_px')
     @classmethod

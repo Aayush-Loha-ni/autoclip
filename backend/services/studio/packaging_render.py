@@ -140,7 +140,7 @@ Style: Title,{FONT},112,{WHITE},{WHITE},{INK},{INK},1,0,0,0,100,100,3,0,1,0,0,8,
 Style: TitleAccent,{FONT},112,{ACCENT},{ACCENT},{INK},{INK},1,0,0,0,100,100,3,0,1,0,0,8,40,40,0,1
 Style: Caption,{FONT},62,{WHITE},{WHITE},&H00000000,&H80000000,1,0,0,0,100,100,1,0,1,5,1,2,48,48,0,1
 Style: Original,{FONT},36,{SUB},{SUB},{INK},{INK},0,0,0,0,100,100,0,0,1,0,0,8,64,64,0,1
-Style: Words,{FONT},82,{WHITE},{WHITE},&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,6,2,2,60,60,0,1
+Style: Words,{FONT},92,{WHITE},{WHITE},&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,10,2,2,60,60,0,1
 Style: Hook,{FONT},66,{WHITE},{WHITE},{INK},{INK},1,0,0,0,100,100,0,0,3,22,0,8,60,60,0,1
 Style: Tag,{FONT},60,{ACCENT},{ACCENT},&H00000000,&H80000000,1,1,0,0,100,100,2,0,1,5,2,5,40,40,0,1
 Style: PlateName,{FONT},46,{WHITE},{WHITE},{INK_SOFT},{INK_SOFT},1,0,0,0,100,100,0,0,3,14,0,7,0,0,0,1
@@ -176,8 +176,8 @@ class _Scene:
 def _words(cue_text: str, start: float, end: float, timed: list[dict] | None):
     """(start, end, word) on the cue's own clock; ASR word times when present, else by length."""
     if timed:
-        return [(w['start'], w['end'], w['text'].strip()) for w in timed if w.get('text', '').strip()]
-    tokens = cue_text.split()
+        return [(w['start'], w['end'], w['text'].strip().upper()) for w in timed if w.get('text', '').strip()]
+    tokens = cue_text.upper().split()
     weights = [len(t) + 1 for t in tokens]
     total, cursor, out = sum(weights) or 1, start, []
     for token, weight in zip(tokens, weights):
@@ -323,7 +323,7 @@ def scene_ass(packaging: Packaging, scenes: list[Scene], index: int, word_timing
                 add_caption(1, p0, max(p1, p0 + .4), 'CineGlow', f'{{\\an2\\fs{size}\\pos({cx},{cine_y})\\blur8\\alpha&H70&\\fad(160,120)}}{text}')
                 add_caption(2, p0, max(p1, p0 + .4), 'Cine', f'{{\\an2\\fs{size}\\pos({cx},{cine_y})\\fad(160,120)}}{text}')
             continue
-        words_cap = max(12, round(64 * scale)) if non_portrait else 82
+        words_cap = max(12, round(64 * scale)) if non_portrait else 92
         words_y = round(height * 0.89) if non_portrait else 1400
         for chunk in _chunks(words):
             chunk_end = chunk[-1][1] + .05

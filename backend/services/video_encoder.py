@@ -212,8 +212,10 @@ def _bitrate(width: int, height: int, fps: int = 30) -> int:
 
 # Vertical Street and the interview packs that use it. 720p with a sub-megabit rate
 # looked soft on a two-minute clip; production packs held up at 1080×1920 around 2 Mbps.
+# Raised to 8 Mbps: matches YouTube's 1080p SDR guidance and the generic talking-head
+# rate; the old 2 Mbps cap read soft on motion (see viral-parameter audit).
 STREET_INTERVIEW_SIZE = (1080, 1920)
-STREET_INTERVIEW_BITRATE = 2_000_000
+STREET_INTERVIEW_BITRATE = 8_000_000
 _HTML_NOT_STREET = frozenset({'editorial', 'news', 'cinema'})
 
 
