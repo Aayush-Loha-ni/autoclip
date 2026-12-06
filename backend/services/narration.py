@@ -20,6 +20,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import re
 import subprocess
 import urllib.error
@@ -175,6 +176,75 @@ def _fallback_text(window: NarrationWindow, budget: int, language: str) -> str:
     return " ".join(words[:budget])
 
 
+def _direct_llm_json(prompt: str, data: Any):
+    """Fallback: call the configured analysis connection directly.
+
+    text_json goes through llm_manager/settings.json; when that path is
+    misconfigured (e.g. the local server now serves a different model id
+    than settings expect), call the ai-model-settings analysis endpoint
+    directly, resolving the model id against the server's /models list.
+    """
+    from backend.services import ai_model_settings as ams
+    from backend.services.studio.intelligence import decode_json
+
+    settings = ams.for_editing()
+    assignment = ams.require_analysis(settings)
+    connection = ams.connection_for(settings, assignment)
+    endpoint = ams.chat_endpoint(connection, assignment.model)
+    base = str(endpoint["base_url"]).rstrip("/")
+    model = str(endpoint["model"])
+    api_key = str(endpoint.get("api_key") or "EMPTY")
+    # Prefer the saved ai-model-settings.json document verbatim: for_editing()
+    # can synthesize a cloud default (dashscope) that is not what the user
+    # configured locally, which 401s without a cloud key.
+    try:
+        candidates = [ams.path()]
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            candidates.append(Path(appdata) / "AutoClip" / "ai-model-settings.json")
+        candidates.append(Path.home() / "AppData" / "Roaming" / "AutoClip" / "ai-model-settings.json")
+        doc = None
+        for candidate in candidates:
+            try:
+                doc = json.loads(candidate.read_text(encoding="utf-8"))
+                break
+            except (OSError, ValueError):
+                continue
+        if doc is None:
+            raise ValueError("ai-model-settings.json not found in any known location")
+        by_id = {c.get("id"): c for c in doc.get("connections") or [] if isinstance(c, dict)}
+        file_assignment = doc.get("analysis") or {}
+        file_conn = by_id.get(file_assignment.get("connection_id"))
+        if file_conn and file_assignment.get("model"):
+            base = str(file_conn.get("base_url") or base).rstrip("/")
+            model = str(file_assignment["model"])
+            api_key = str(file_conn.get("api_key") or "EMPTY")
+    except Exception:  # noqa: BLE001 - fall through to the synthesized endpoint
+        pass
+    try:
+        with urllib.request.urlopen(f"{base}/models", timeout=5) as resp:  # noqa: S310 - user-configured endpoint
+            listed = json.loads(resp.read().decode("utf-8"))
+        ids = [m.get("id") for m in (listed.get("data") or []) if isinstance(m, dict) and m.get("id")]
+        if ids and model not in ids:
+            model = ids[0]
+    except Exception:  # noqa: BLE001 - keep configured model and let the call fail/succeed on its own
+        pass
+    body = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
+        ],
+        "temperature": 0.3,
+    }
+    req = urllib.request.Request(
+        f"{base}/chat/completions", data=json.dumps(body).encode("utf-8"), method="POST",
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"})
+    with urllib.request.urlopen(req, timeout=300) as resp:  # noqa: S310 - user-configured endpoint
+        payload = json.loads(resp.read().decode("utf-8"))
+    return decode_json(payload["choices"][0]["message"]["content"])
+
+
 def generate_script(windows, tone: str = "explainer", language: str | None = None,
                     warnings: list[str] | None = None) -> list[dict[str, Any]]:
     """One narration text per window via the configured local LLM (text_json).
@@ -232,9 +302,14 @@ def generate_script(windows, tone: str = "explainer", language: str | None = Non
             prompt, data = build_prompt(violation)
             try:
                 result = text_json(prompt, data)
-            except Exception as exc:  # noqa: BLE001 - caller decides; surface as fallback below
-                violation = f"model call failed: {exc}"
-                result = None
+            except Exception as exc:  # noqa: BLE001 - try the direct endpoint before falling back
+                try:
+                    result = _direct_llm_json(prompt, data)
+                    if warnings is not None:
+                        warnings.append(f"narration via direct endpoint fallback ({exc.__class__.__name__})")
+                except Exception as exc2:  # noqa: BLE001
+                    violation = f"model call failed: {exc2}"
+                    result = None
             parsed: dict[int, str] = {}
             if isinstance(result, dict):
                 for item in result.get("segments") or []:

@@ -318,43 +318,68 @@ def _build_filter(req: ExportRequest, spec: Dict[str, Any], srt_path: Optional[P
     return ";".join(parts), last
 
 
-def _loudnorm_pass(ffmpeg: str, path: Path) -> bool:
-    """Two-pass loudnorm to -14 LUFS / TP -2 (matches the studio path).
-
-    Best-effort: returns False (file untouched) when there is no audio
-    stream, measurement parsing fails, or the apply pass errors.
-    """
+def _measure_loudnorm(ffmpeg: str, path: Path) -> dict | None:
     try:
         measure = subprocess.run(
             [ffmpeg, "-hide_banner", "-nostats", "-i", str(path), "-map", "0:a:0",
              "-af", "loudnorm=I=-14:TP=-2:LRA=11:print_format=json", "-f", "null", "-"],
             capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=600)
-        stderr = measure.stderr or ""
-        if measure.returncode != 0:
-            return False
-        start_i, end_i = stderr.rfind("{"), stderr.rfind("}")
-        if start_i < 0 or end_i <= start_i:
-            return False
+    except Exception:  # noqa: BLE001
+        return None
+    if measure.returncode != 0:
+        return None
+    stderr = measure.stderr or ""
+    start_i, end_i = stderr.rfind("{"), stderr.rfind("}")
+    if start_i < 0 or end_i <= start_i:
+        return None
+    try:
         measured = json.loads(stderr[start_i:end_i + 1])
-        # Guard like studio/audio.py: never amplify near-silence/hiss by +50dB.
-        input_i = float(measured["input_i"])
-        input_tp = float(measured["input_tp"])
-        if not math.isfinite(input_i) or not math.isfinite(input_tp) or input_i <= -60:
-            return False
-        filt = (f"loudnorm=I=-14:TP=-2:LRA=11:measured_I={measured['input_i']}:"
-                f"measured_TP={measured['input_tp']}:measured_LRA={measured['input_lra']}:"
-                f"measured_thresh={measured['input_thresh']}:offset={measured['target_offset']}:linear=true,"
-                f"aresample=48000")
-        tmp = path.with_name(path.stem + ".loudnorm.mp4")
-        proc = subprocess.run(
-            [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(path),
-             "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-af", filt,
-             "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-y", str(tmp)],
-            capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=600)
-        if proc.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
-            tmp.unlink(missing_ok=True)
-            return False
-        os.replace(tmp, path)
+        if not math.isfinite(float(measured["input_i"])) or float(measured["input_i"]) <= -60:
+            return None
+        if not math.isfinite(float(measured["input_tp"])):
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    return measured
+
+
+def _apply_loudnorm(ffmpeg: str, path: Path, measured: dict) -> bool:
+    filt = (f"loudnorm=I=-14:TP=-2:LRA=11:measured_I={measured['input_i']}:"
+            f"measured_TP={measured['input_tp']}:measured_LRA={measured['input_lra']}:"
+            f"measured_thresh={measured['input_thresh']}:offset={measured['target_offset']}:linear=true,"
+            f"aresample=48000")
+    tmp = path.with_name(path.stem + ".loudnorm.mp4")
+    proc = subprocess.run(
+        [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(path),
+         "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-af", filt,
+         "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-y", str(tmp)],
+        capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=600)
+    if proc.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
+        tmp.unlink(missing_ok=True)
+        return False
+    os.replace(tmp, path)
+    return True
+
+
+def _loudnorm_pass(ffmpeg: str, path: Path) -> bool:
+    """Two-pass loudnorm to -14 LUFS / TP -2 (matches the studio path).
+
+    Best-effort: returns False (file untouched) when there is no audio
+    stream, the measurement is near-silence/non-finite, or applying fails.
+    One re-measure/apply iteration corrects dynamic-mode undershoot.
+    """
+    try:
+        for _attempt in range(2):
+            measured = _measure_loudnorm(ffmpeg, path)
+            if measured is None:
+                return False
+            if not _apply_loudnorm(ffmpeg, path, measured):
+                return False
+            after = _measure_loudnorm(ffmpeg, path)
+            if after is None:
+                return True  # applied once; a failed re-measure is not fatal
+            if abs(float(after["input_i"]) - (-14.0)) <= 1.0:
+                return True
         return True
     except Exception as exc:  # noqa: BLE001 - loudness is best-effort, never block export
         logger.warning(f"loudnorm pass skipped for {path}: {exc}")
