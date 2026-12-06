@@ -94,6 +94,10 @@ class BilibiliPublishRequest:
     description: str | None = None
     subtitles: bool = True
     title_card: bool = True
+    narration: bool | None = None
+    narration_engine: str | None = None
+    narration_voice: str | None = None
+    narration_tone: str | None = None
     scheduled_date: str | None = None
     timezone: str | None = None
     visibility: str = "private"
@@ -756,6 +760,8 @@ def publish_clip(req: BilibiliPublishRequest, session: requests.Session | None =
     if req.output_variant_id:
         from backend.services.studio import publish_kit
         from backend.services.studio.publishing import output_variant_meta
+        if getattr(req, "narration", None):
+            raise BilibiliError("Studio variant narration is not supported yet; export the clip first")
         clip = output_variant_meta(req.project_id, req.output_variant_id)
         if clip.get('strategy_id') != 'bilibili':
             raise BilibiliError('请选择 B站横版成片版本后再投稿')
@@ -768,7 +774,7 @@ def publish_clip(req: BilibiliPublishRequest, session: requests.Session | None =
             clip_id=req.clip_id,
             preset="bilibili",
             subtitles=req.subtitles,
-            title_card=req.title_card,
+            title_card=req.title_card, narration=req.narration, narration_engine=req.narration_engine, narration_voice=req.narration_voice, narration_tone=req.narration_tone, 
         ))
     post = clip.get("post") or {}
     title = (req.title or post.get("title") or clip.get("generated_title") or clip.get("title") or clip.get("outline") or f"切片 {req.clip_id}").strip()

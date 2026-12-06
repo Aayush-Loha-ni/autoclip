@@ -23,7 +23,7 @@ from pathlib import Path
 router = APIRouter(prefix="/settings", tags=["settings"])
 
 from backend.services import ai_model_settings as ai_models
-from backend.services import output_branding, output_captions
+from backend.services import output_branding, output_captions, output_narration
 
 
 @router.get('/output-branding')
@@ -44,6 +44,16 @@ def get_output_captions():
 @router.put('/output-captions')
 def set_output_captions(body: output_captions.CaptionSettings):
     return output_captions.save_settings(body)
+
+
+@router.get('/output-narration')
+def get_output_narration():
+    return output_narration.load_settings()
+
+
+@router.put('/output-narration')
+def set_output_narration(body: output_narration.NarrationSettings):
+    return output_narration.save_settings(body)
 
 
 @router.get('/ai-models')

@@ -46,6 +46,10 @@ class ExportRequest:
     title_card: bool = True
     layout: Optional[str] = None  # 覆盖预设：blur / crop / fit / none
     brand_outro: bool = False
+    narration: Optional[bool] = None  # None = output-narration.json default
+    narration_engine: Optional[str] = None
+    narration_voice: Optional[str] = None
+    narration_tone: Optional[str] = None
 
 
 # ---------------------------------------------------------------- resolve ---
@@ -366,7 +370,16 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
         raise ValueError("1080p60 使用固定横屏等比适配，不支持覆盖画幅")
     clip = load_clip_meta(req.project_id, req.clip_id)
     studio = clip.get('source_type') == 'studio'
-    if studio and req.preset != '1080p60':
+    from backend.services import output_narration as _narr_cfg
+
+    _ncfg = _narr_cfg.load_settings()
+    narr_on = req.narration if req.narration is not None else _ncfg.enabled
+    narr_engine = req.narration_engine or _ncfg.engine
+    narr_voice = req.narration_voice or _ncfg.voice_id
+    narr_tone = req.narration_tone or _ncfg.tone
+    if narr_on and studio:
+        raise ValueError("Studio 成片暂不支持解说，请使用普通切片导出或关闭解说")
+    if studio and req.preset != '1080p60' and not narr_on:
         duration = float(clip['duration_sec'])
         if spec.get('max_sec') and duration > spec['max_sec']:
             raise ValueError(f"成片超过 {req.preset} 的 {spec['max_sec']} 秒限制，请回编辑器调整后重新导出")
@@ -402,6 +415,8 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
     if req.brand_outro:
         slug += "_autoclip-outro-v1"
     slug += "_loudnorm-v1"
+    if narr_on:
+        slug += f"_narr-{re.sub(r'[^A-Za-z0-9_-]+', '-', narr_engine)}-{re.sub(r'[^A-Za-z0-9_-]+', '-', narr_voice or 'default')}"
     out_path = out_dir / f"{slug}.mp4"
     meta_path = out_dir / f"{slug}.json"
 
@@ -426,7 +441,27 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
         srt_file = None
         title_file = None
         frame = None
-        if req.subtitles and not studio:
+        narration_plan = None
+        if narr_on:
+            from backend.services import narration as narr_svc
+
+            narration_plan = narr_svc.prepare_narration(
+                entries=_load_srt_entries(req.project_id),
+                clip_start=start, clip_end=start + duration,
+                ffmpeg=get_ffmpeg_path(), workdir=tmpdir / "narration",
+                engine_name=narr_engine, voice=narr_voice, tone=narr_tone)
+            warnings.extend(narration_plan["warnings"])
+            frame = _caption_frame(req, spec, video)
+            narr_srt = tmpdir / "narration.srt"
+            narr_lines = []
+            for _i, _e in enumerate(narration_plan["caption_entries"], 1):
+                _s = to_seconds(_e["start_time"]) - start
+                _e2 = to_seconds(_e["end_time"]) - start
+                narr_lines.append(
+                    f"{_i}\n{to_srt_time(max(0.0, _s))} --> {to_srt_time(max(0.0, _e2))}\n{_e['text']}\n")
+            narr_srt.write_text("\n".join(narr_lines), encoding="utf-8")
+            srt_file = narr_srt
+        if narration_plan is None and req.subtitles and not studio:
             entries = _load_srt_entries(req.project_id)
             # The line budget and the font size must describe the same frame.
             frame = _caption_frame(req, spec, video)
@@ -461,6 +496,12 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="ignore", **priority)
         if proc.returncode != 0 or not temp_output.exists() or temp_output.stat().st_size == 0:
             raise RuntimeError((proc.stderr or proc.stdout or "ffmpeg 失败")[-800:])
+        if narration_plan:
+            from backend.services import narration as narr_svc
+
+            if not narr_svc.mix_narration(ffmpeg, temp_output, narration_plan["timeline_wav"],
+                                          duration, duck_db=_ncfg.duck_db):
+                raise RuntimeError("解说混音失败（narration mix failed）")
         if not _loudnorm_pass(ffmpeg, temp_output):
             warnings.append("响度归一化跳过（无可用音轨或测量失败）")
         from backend.services.output_branding import append_outro

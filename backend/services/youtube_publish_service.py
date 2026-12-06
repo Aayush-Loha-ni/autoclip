@@ -88,6 +88,10 @@ class YoutubePublishRequest:
     timezone: str | None = None
     visibility: str = "public"
     category: str = "22"
+    narration: bool | None = None
+    narration_engine: str | None = None
+    narration_voice: str | None = None
+    narration_tone: str | None = None
     output_variant_id: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -343,6 +347,8 @@ def publish_clip(req: YoutubePublishRequest,
     if req.output_variant_id:
         from backend.services.studio.publishing import output_variant_meta
 
+        if req.narration:
+            raise ValueError("Studio variant narration is not supported yet; export the clip first")
         variant = output_variant_meta(req.project_id, req.output_variant_id)
 
     post = (variant if variant is not None else clip).get("post") or {}
@@ -370,7 +376,7 @@ def publish_clip(req: YoutubePublishRequest,
         export = export_clip(ExportRequest(
             project_id=req.project_id, clip_id=req.clip_id,
             preset=req.preset or "shorts",
-            subtitles=req.subtitles, title_card=req.title_card,
+            subtitles=req.subtitles, title_card=req.title_card, narration=req.narration, narration_engine=req.narration_engine, narration_voice=req.narration_voice, narration_tone=req.narration_tone, 
         ))
     video_path = Path(export["path"])
     if not video_path.exists() or video_path.stat().st_size == 0:

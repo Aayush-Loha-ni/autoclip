@@ -351,7 +351,7 @@
   "更新时间": "Updated",
   "错误信息": "Error details",
   "投稿失败": "Publishing failed",
-  "关闭": "Close",
+  "关闭": "Off",
   "动画": "Animation",
   "游戏": "Gaming",
   "鬼畜": "Remixes",
@@ -2915,5 +2915,18 @@
   "链接已复制到剪贴板。": "Links copied to clipboard.",
   "已同步频道视频，共 {{count}} 条链接": "Channel videos synced: {{count}} links.",
   "共 {{count}} 条链接": "{{count}} links",
-  "复制失败，请长按文本手动复制。": "Copy failed — long-press the text to copy manually."
+  "复制失败，请长按文本手动复制。": "Copy failed — long-press the text to copy manually.",
+  "解说配音": "AI narration",
+  "AI 生成解说词并配音，盖过原声讲解": "AI writes and voices an explanation over the original audio",
+  "配音引擎": "Voice engine",
+  "Kokoro（默认）": "Kokoro (default)",
+  "我的声音克隆（本机）": "My voice clone (local)",
+  "配音": "Voice",
+  "Kokoro 模型将在首次导出时下载（约 190MB）": "Kokoro model downloads on first export (~190MB)",
+  "使用本机克隆声音服务器（127.0.0.1:5003）": "Uses the local voice-clone server (127.0.0.1:5003)",
+  "解说语气": "Narration tone",
+  "讲解": "Explainer",
+  "回顾": "Recap",
+  "热血": "Hype",
+  "平静": "Calm"
 }

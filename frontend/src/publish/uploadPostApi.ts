@@ -47,6 +47,10 @@ export interface PublishClipBody {
   description?: string
   subtitles: boolean
   title_card: boolean
+  narration?: boolean
+  narration_engine?: string
+  narration_voice?: string
+  narration_tone?: string
   scheduled_date?: string
   timezone?: string
   extra?: Record<string, string>

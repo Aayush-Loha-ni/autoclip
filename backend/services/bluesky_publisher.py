@@ -364,6 +364,10 @@ class BlueskyPublishRequest:
     description: str | None = None
     subtitles: bool = True
     title_card: bool = True
+    narration: bool | None = None
+    narration_engine: str | None = None
+    narration_voice: str | None = None
+    narration_tone: str | None = None
     scheduled_date: str | None = None
     timezone: str | None = None
     visibility: str = "public"
@@ -396,13 +400,15 @@ def publish_clip(
     preset = req.preset or "douyin"
     if req.output_variant_id:
         from backend.services.studio.publishing import output_variant_meta
+        if getattr(req, "narration", None):
+            raise BlueskyError("Studio variant narration is not supported yet; export the clip first")
         clip = output_variant_meta(req.project_id, req.output_variant_id)
         export = {"ok": True, "path": clip["video_path"], "preset": clip["strategy_id"], "warnings": clip["warnings"]}
     else:
         clip = load_clip_meta(req.project_id, req.clip_id)
         export = export_clip(ExportRequest(
             project_id=req.project_id, clip_id=req.clip_id, preset=preset,
-            subtitles=req.subtitles, title_card=req.title_card,
+            subtitles=req.subtitles, title_card=req.title_card, narration=req.narration, narration_engine=req.narration_engine, narration_voice=req.narration_voice, narration_tone=req.narration_tone, 
         ))
 
     post_meta = clip.get("post") or {}

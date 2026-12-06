@@ -276,6 +276,10 @@ export const settingsApi = {
   setOutputBranding: (enabled: boolean): Promise<{ enabled: boolean }> => api.put('/settings/output-branding', { enabled }),
   getOutputCaptions: (): Promise<{ enabled: boolean }> => api.get('/settings/output-captions'),
   setOutputCaptions: (enabled: boolean): Promise<{ enabled: boolean }> => api.put('/settings/output-captions', { enabled }),
+  getOutputNarration: (): Promise<{ enabled: boolean; engine: string; voice_id: string; tone: string; duck_db: number; qwen_base_url: string }> =>
+    api.get('/settings/output-narration'),
+  setOutputNarration: (body: { enabled: boolean; engine: string; voice_id: string; tone: string; duck_db: number; qwen_base_url: string }) =>
+    api.put('/settings/output-narration', body),
   // 获取系统配置
   getSettings: (): Promise<any> => {
     return api.get('/settings')
@@ -760,7 +764,7 @@ export const projectApi = {
   startClipExport: async (
     projectId: string,
     clipId: string,
-    body: { preset: string; subtitles?: boolean; title_card?: boolean }
+    body: { preset: string; subtitles?: boolean; title_card?: boolean; narration?: boolean; narration_engine?: string; narration_voice?: string; narration_tone?: string }
   ): Promise<{ ok: boolean; job_id: string; status: string }> => {
     return observeOperation('publish_export', { project_id: projectId, preset: body.preset, subtitles: body.subtitles, title_card: body.title_card },
       () => api.post<unknown, { ok: boolean; job_id: string; status: string }>(`/projects/${projectId}/clips/${clipId}/export`, body),

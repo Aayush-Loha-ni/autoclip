@@ -42,6 +42,10 @@ export interface YoutubePublishBody {
   visibility: 'private' | 'public' | 'unlisted'
   category?: string
   output_variant_id?: string
+  narration?: boolean
+  narration_engine?: string
+  narration_voice?: string
+  narration_tone?: string
   extra?: Record<string, string>
 }
 

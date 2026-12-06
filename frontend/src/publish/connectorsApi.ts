@@ -160,6 +160,10 @@ export const connectorsApi = {
       description?: string
       subtitles?: boolean
       title_card?: boolean
+      narration?: boolean
+      narration_engine?: string
+      narration_voice?: string
+      narration_tone?: string
       scheduled_date?: string
       timezone?: string
       visibility?: 'private' | 'public'
@@ -202,6 +206,10 @@ export const connectorsApi = {
       description?: string
       subtitles?: boolean
       title_card?: boolean
+      narration?: boolean
+      narration_engine?: string
+      narration_voice?: string
+      narration_tone?: string
       visibility?: 'private' | 'public'
     },
   ): Promise<{ ok: boolean; job_id: string; status: string }> =>

@@ -1,0 +1,588 @@
+"""AI narration for exported clips: local-LLM script + local TTS voice-over.
+
+Pipeline (researched 2026-12): the transcript is split into 4-8s windows
+(code owns the timestamps), the configured local LLM writes one narration
+line per window under a word budget, a local TTS engine synthesizes each
+segment, durations are measured and fit to their windows, and the segments
+are assembled onto one timeline that publish_export duck-mixes under the
+original audio (before the loudnorm pass).
+
+Engines:
+- ``kokoro`` (default): Kokoro-82M via kokoro-onnx, weights downloaded on
+  first use to the data dir. Apache-2.0, CPU-only, native word timings.
+- ``qwen_clone``: a local Qwen3-TTS clone server (the anime-pipeline voice
+  server on 127.0.0.1:5003 by default). Personal/local use only — the
+  server and voice are the user's own.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import math
+import re
+import subprocess
+import urllib.error
+import urllib.request
+import wave
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+TONE_PRESETS = {
+    "explainer": {"wpm": 150, "zh_cps": 3.3, "style": "clear, steady explainer"},
+    "recap": {"wpm": 160, "zh_cps": 3.5, "style": "lively recap"},
+    "hype": {"wpm": 175, "zh_cps": 3.8, "style": "energetic, punchy"},
+    "calm": {"wpm": 135, "zh_cps": 3.0, "style": "calm documentary"},
+}
+
+KOKORO_VOICES = [
+    "af_heart", "af_bella", "af_sarah", "am_onyx", "am_adam",
+    "bf_emma", "bm_george", "jf_alpha", "zf_xiaobei", "zm_yunjian",
+]
+KOKORO_FILES = {
+    "kokoro-v1.0.fp16.onnx": (
+        "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.fp16.onnx",
+        163527961,
+        "f3a290d384fbb27966d462905c71a46cef9e5fd00516b40df32a0b4afe77ac96",
+    ),
+    "voices-v1.0.bin": (
+        "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin",
+        28214398,
+        "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
+    ),
+}
+DEFAULT_QWEN_BASE_URL = "http://127.0.0.1:5003"
+
+
+# --------------------------------------------------------------------------
+# Windows + budgets
+# --------------------------------------------------------------------------
+
+@dataclass
+class NarrationWindow:
+    win: int
+    start: float
+    end: float
+    src: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _entry_times(entry: dict[str, Any]) -> tuple[float, float]:
+    def conv(v):
+        if isinstance(v, str):
+            from backend.pipeline.quality import to_seconds
+
+            return to_seconds(v)
+        return float(v)
+
+    start = entry.get("start_time", entry.get("start"))
+    end = entry.get("end_time", entry.get("end"))
+    return conv(start), conv(end)
+
+
+def build_windows(entries, clip_start: float, clip_end: float,
+                  target_dur: float = 6.0, min_dur: float = 3.0, max_dur: float = 12.0) -> list[NarrationWindow]:
+    """Group transcript entries into contiguous narration windows.
+
+    Breaks on long pauses (>=0.8s), at >=target_dur after a >=0.3s gap, or at
+    max_dur. Windows are contiguous from the first entry to clip_end.
+    """
+    norm: list[tuple[float, float, str]] = []
+    for e in entries or []:
+        try:
+            s, en = _entry_times(e)
+        except Exception:  # noqa: BLE001 - bad rows are skipped, not fatal
+            continue
+        text = str(e.get("text") or "").strip()
+        if not text or en <= s:
+            continue
+        s, en = max(s, clip_start), min(en, clip_end)
+        if en <= s:
+            continue
+        norm.append((s, en, text))
+    if not norm:
+        return []
+    norm.sort()
+
+    groups: list[list[tuple[float, float, str]]] = []
+    current: list[tuple[float, float, str]] = []
+    for item in norm:
+        if current:
+            gap = item[0] - current[-1][1]
+            dur = current[-1][1] - current[0][0]
+            if gap >= 0.8 or (dur >= target_dur and gap >= 0.3) or dur >= max_dur:
+                groups.append(current)
+                current = []
+        current.append(item)
+    if current:
+        groups.append(current)
+
+    # Merge tiny windows forward (never exceed max_dur by much).
+    merged: list[list[tuple[float, float, str]]] = []
+    for g in groups:
+        if merged and (g[-1][1] - merged[-1][0][0]) <= max_dur and (merged[-1][-1][1] - merged[-1][0][0]) < min_dur:
+            merged[-1].extend(g)
+        else:
+            merged.append(list(g))
+
+    windows: list[NarrationWindow] = []
+    first_start = merged[0][0][0]
+    prev_end = first_start
+    for i, g in enumerate(merged):
+        start = prev_end
+        end = merged[i + 1][0][0] if i + 1 < len(merged) else clip_end
+        if end <= start:
+            end = g[-1][1]
+        windows.append(NarrationWindow(
+            win=i, start=start, end=end,
+            src=[{"id": j, "text": t} for j, (_s, _e, t) in enumerate(g)],
+        ))
+        prev_end = end
+    return windows
+
+
+def detect_language(windows: list[NarrationWindow]) -> str:
+    total = cjk = 0
+    for w in windows:
+        for s in w.src:
+            for ch in s["text"]:
+                if not ch.isspace():
+                    total += 1
+                    if "\u4e00" <= ch <= "\u9fff":
+                        cjk += 1
+    return "zh" if total and cjk / total > 0.3 else "en"
+
+
+def window_budget(window: NarrationWindow, tone: str, language: str) -> int:
+    preset = TONE_PRESETS.get(tone, TONE_PRESETS["explainer"])
+    dur = max(0.5, window.end - window.start)
+    if language == "zh":
+        return max(4, round(preset["zh_cps"] * dur * 0.88))
+    return max(3, round(preset["wpm"] * dur / 60 * 0.88))
+
+
+def _numbers(text: str) -> set[str]:
+    return {n.replace(",", "") for n in re.findall(r"\d[\d,./%]*", text)}
+
+
+def _fallback_text(window: NarrationWindow, budget: int, language: str) -> str:
+    joined = " ".join(s["text"] for s in window.src).strip()
+    if language == "zh":
+        return joined[:budget]
+    words = joined.split()
+    return " ".join(words[:budget])
+
+
+def generate_script(windows, tone: str = "explainer", language: str | None = None,
+                    warnings: list[str] | None = None) -> list[dict[str, Any]]:
+    """One narration text per window via the configured local LLM (text_json).
+
+    The model returns window ids + text only; code owns all timestamps.
+    Invalid batches get one repair retry, then per-window source fallback.
+    """
+    from backend.services.studio.intelligence import text_json
+
+    language = language or detect_language(windows)
+    preset = TONE_PRESETS.get(tone, TONE_PRESETS["explainer"])
+    unit = "characters (Chinese)" if language == "zh" else "words"
+    segments: dict[int, str] = {}
+    prev_text = ""
+
+    for batch_start in range(0, len(windows), 4):
+        batch = windows[batch_start:batch_start + 4]
+        lookahead = windows[batch_start + 4] if batch_start + 4 < len(windows) else None
+
+        def build_prompt(violation: str = "") -> tuple[str, dict[str, Any]]:
+            data = {
+                "target_language": language,
+                "tone": preset["style"],
+                "previous_narration": prev_text,
+                "lookahead_do_not_narrate": (
+                    {"win": lookahead.win, "src": [s["text"] for s in lookahead.src]} if lookahead else None
+                ),
+                "windows": [
+                    {
+                        "win": w.win,
+                        "budget": window_budget(w, tone, language),
+                        "unit": unit,
+                        "src": w.src,
+                    }
+                    for w in batch
+                ],
+            }
+            prompt = (
+                "You write narration for a short explainer video. Rules:\n"
+                "- Use ONLY the source segments given for each window. Add no facts, names, or numbers not in them.\n"
+                "- Copy every name and number EXACTLY as written in the source.\n"
+                "- Remove filler (um, uh, repetitions) and false starts. Write for the ear: one idea per segment.\n"
+                f"- Narrate in language '{language}'. Tone: {preset['style']}.\n"
+                "- Stay within each window's budget (counted in " + unit + ").\n"
+                "- Do NOT narrate the lookahead window.\n"
+                'Output JSON only, shape: {"segments":[{"win":<int>,"text":"..."}]}. Do not invent timestamps.'
+            )
+            if violation:
+                prompt += f"\nPrevious attempt failed: {violation}. Fix it."
+            return prompt, data
+
+        accepted: dict[int, str] = {}
+        violation = ""
+        for _attempt in range(2):
+            prompt, data = build_prompt(violation)
+            try:
+                result = text_json(prompt, data)
+            except Exception as exc:  # noqa: BLE001 - caller decides; surface as fallback below
+                violation = f"model call failed: {exc}"
+                result = None
+            parsed: dict[int, str] = {}
+            if isinstance(result, dict):
+                for item in result.get("segments") or []:
+                    if isinstance(item, dict) and isinstance(item.get("win"), int) and str(item.get("text") or "").strip():
+                        parsed[item["win"]] = str(item["text"]).strip()
+            problems = []
+            for w in batch:
+                text = parsed.get(w.win, "")
+                budget = window_budget(w, tone, language)
+                if not text:
+                    problems.append(f"win {w.win} missing or empty")
+                    continue
+                count = len(re.sub(r"\s", "", text)) if language == "zh" else len(text.split())
+                if count > budget * 1.3:
+                    problems.append(f"win {w.win} over budget ({count}>{budget})")
+                    continue
+                src_numbers = _numbers(" ".join(s["text"] for s in w.src))
+                extra = _numbers(text) - src_numbers
+                if extra:
+                    problems.append(f"win {w.win} invented numbers {sorted(extra)}")
+                    continue
+                accepted[w.win] = text
+            if not problems and len(accepted) == len(batch):
+                break
+            violation = "; ".join(problems) or "incomplete output"
+            if warnings is not None:
+                warnings.append(f"narration script retry (batch @{batch[0].win}): {violation}")
+
+        for w in batch:
+            text = accepted.get(w.win)
+            if not text:
+                text = _fallback_text(w, window_budget(w, tone, language), language)
+                if warnings is not None:
+                    warnings.append(f"win {w.win}: using source transcript as narration")
+            segments[w.win] = text
+            prev_text = text
+
+    return [
+        {"win": w.win, "start": w.start, "end": w.end, "text": segments[w.win]}
+        for w in windows
+    ]
+
+
+# --------------------------------------------------------------------------
+# TTS engines
+# --------------------------------------------------------------------------
+
+def _wav_duration(path: Path) -> float:
+    with wave.open(str(path), "rb") as wf:
+        return wf.getnframes() / float(wf.getframerate() or 1)
+
+
+def _pcm16_bytes(samples: Any, sample_rate: int) -> bytes:
+    import array
+    import io as _io
+
+    if hasattr(samples, "tolist"):
+        values = samples.tolist()
+    else:
+        values = list(samples)
+    ints = array.array("h", [max(-32767, min(32767, int(float(x) * 32767))) for x in values])
+    buf = _io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(ints.tobytes())
+    return buf.getvalue()
+
+
+class KokoroEngine:
+    """Kokoro-82M via kokoro-onnx; weights downloaded on first use."""
+
+    name = "kokoro"
+
+    def __init__(self, model_dir: Path | None = None):
+        self.model_dir = model_dir
+        self._model = None
+
+    def _dir(self) -> Path:
+        if self.model_dir is None:
+            from backend.core.path_utils import get_data_directory
+
+            self.model_dir = Path(get_data_directory()) / "tts-models" / "kokoro"
+        return Path(self.model_dir)
+
+    def ensure_files(self) -> tuple[Path, Path]:
+        directory = self._dir()
+        directory.mkdir(parents=True, exist_ok=True)
+        paths = {}
+        for filename, (url, size, sha) in KOKORO_FILES.items():
+            dest = directory / filename
+            if dest.exists() and dest.stat().st_size == size and hashlib.sha256(dest.read_bytes()).hexdigest() == sha:
+                paths[filename] = dest
+                continue
+            tmp = dest.with_suffix(dest.suffix + ".part")
+            logger.info(f"downloading Kokoro model file {filename} from {url}")
+            urllib.request.urlretrieve(url, tmp)  # noqa: S310 - fixed release URL above
+            digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
+            if digest != sha:
+                tmp.unlink(missing_ok=True)
+                raise RuntimeError(f"Kokoro download checksum mismatch for {filename}")
+            tmp.replace(dest)
+            paths[filename] = dest
+        return paths["kokoro-v1.0.fp16.onnx"], paths["voices-v1.0.bin"]
+
+    def _load(self):
+        if self._model is None:
+            from kokoro_onnx import Kokoro
+
+            model_path, voices_path = self.ensure_files()
+            self._model = Kokoro(str(model_path), str(voices_path))
+        return self._model
+
+    @staticmethod
+    def lang_for_voice(voice: str) -> str:
+        return {"a": "en-us", "b": "en-gb", "j": "ja", "z": "zh"}.get((voice or "a")[:1], "en-us")
+
+    def synthesize(self, text: str, voice: str | None = None, speed: float = 1.0,
+                   lang: str | None = None) -> tuple[bytes, list[tuple[str, float, float]]]:
+        model = self._load()
+        voice = voice or "af_heart"
+        lang = lang or self.lang_for_voice(voice)
+        timings: list[tuple[str, float, float]] = []
+        samples = None
+        sample_rate = 24000
+        create_timed = getattr(model, "create_timed", None)
+        if callable(create_timed):
+            try:
+                samples, sample_rate, phoneme_timings = create_timed(text, voice=voice, lang=lang, speed=speed)
+                word, ws, we = "", None, 0.0
+                for ph in phoneme_timings or []:
+                    ptext = getattr(ph, "phoneme", None) or (ph.get("phoneme") if isinstance(ph, dict) else str(ph[0]))
+                    ps = float(getattr(ph, "start_ts", None) or (ph.get("start_ts") if isinstance(ph, dict) else ph[1]))
+                    pe = float(getattr(ph, "end_ts", None) or (ph.get("end_ts") if isinstance(ph, dict) else ph[2]))
+                    if ws is None:
+                        ws = ps
+                    word += ptext
+                    we = pe
+                    if ptext.endswith(" ") or ptext == " ":
+                        if word.strip():
+                            timings.append((word.strip(), ws, we))
+                        word, ws = "", None
+                if word.strip() and ws is not None:
+                    timings.append((word.strip(), ws, we))
+            except Exception:  # noqa: BLE001 - fall back to untimed synthesis
+                logger.debug("kokoro create_timed failed; falling back to create()", exc_info=True)
+                samples = None
+        if samples is None:
+            samples, sample_rate = model.create(text, voice=voice, lang=lang, speed=speed)
+        return _pcm16_bytes(samples, int(sample_rate)), timings
+
+
+class QwenCloneEngine:
+    """User's local Qwen3-TTS clone server (anime pipeline), HTTP WAV in/out."""
+
+    name = "qwen_clone"
+
+    def __init__(self, base_url: str = DEFAULT_QWEN_BASE_URL):
+        self.base_url = (base_url or DEFAULT_QWEN_BASE_URL).rstrip("/")
+
+    def health(self) -> dict[str, Any]:
+        with urllib.request.urlopen(f"{self.base_url}/health", timeout=5) as resp:  # noqa: S310 - local server
+            return json.loads(resp.read().decode("utf-8"))
+
+    def synthesize(self, text: str, voice: str | None = None, speed: float = 1.0,
+                   lang: str | None = None) -> tuple[bytes, list[tuple[str, float, float]]]:
+        import requests
+
+        try:
+            resp = requests.post(f"{self.base_url}/cosy", json={"text": text, "speed": speed}, timeout=300)
+        except requests.RequestException as exc:
+            raise RuntimeError(
+                f"local voice server unreachable at {self.base_url} ({exc}). "
+                "Start your anime-pipeline TTS server (port 5003) or switch the narration engine to Kokoro."
+            ) from exc
+        if resp.status_code != 200:
+            raise RuntimeError(
+                f"local voice server error {resp.status_code}: {resp.text[:200]}")
+        return resp.content, []
+
+
+def get_engine(name: str | None, *, model_dir: Path | None = None,
+               qwen_base_url: str | None = None):
+    key = (name or "kokoro").strip().lower()
+    if key in ("qwen_clone", "qwen", "clone", "local"):
+        return QwenCloneEngine(qwen_base_url or DEFAULT_QWEN_BASE_URL)
+    return KokoroEngine(model_dir=model_dir)
+
+
+# --------------------------------------------------------------------------
+# Prepare narration timeline + mixing
+# --------------------------------------------------------------------------
+
+def _atempo_chain(tempo: float) -> str:
+    parts = []
+    remaining = float(tempo)
+    while remaining > 2.0:
+        parts.append("atempo=2.0")
+        remaining /= 2.0
+    while remaining < 0.5:
+        parts.append("atempo=0.5")
+        remaining /= 0.5
+    parts.append(f"atempo={remaining:.4f}")
+    return ",".join(parts)
+
+
+def prepare_narration(*, entries, clip_start: float, clip_end: float, ffmpeg: str,
+                      workdir: Path, engine=None, engine_name: str | None = None,
+                      voice: str | None = None, tone: str = "explainer",
+                      language: str | None = None) -> dict[str, Any]:
+    """Script + TTS + fit per window; returns timeline wav path + caption entries.
+
+    Caption entries use source-clock string times (same shape as SRT rows) so
+    publish_export's slice_srt can consume them unchanged.
+    """
+    from backend.pipeline.quality import to_srt_time
+
+    windows = build_windows(entries, clip_start, clip_end)
+    if not windows:
+        raise ValueError("没有可用的字幕文本来生成解说（no transcript lines in clip range）")
+    language = language or detect_language(windows)
+    warnings: list[str] = []
+    segments = generate_script(windows, tone=tone, language=language, warnings=warnings)
+    eng = engine or get_engine(engine_name)
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+
+    fit_paths: list[Path] = []
+    caption_entries: list[dict[str, Any]] = []
+    for seg in segments:
+        window_dur = max(0.2, seg["end"] - seg["start"])
+        wav_bytes, timings = eng.synthesize(seg["text"], voice=voice, speed=1.0)
+        raw_path = workdir / f"seg{seg['win']}.wav"
+        raw_path.write_bytes(wav_bytes)
+        dur = _wav_duration(raw_path)
+        total_factor = 1.0
+        ratio = dur / window_dur if window_dur else 1.0
+        if ratio > 1.07:
+            speed = min(ratio, 1.25)
+            wav_bytes, timings = eng.synthesize(seg["text"], voice=voice, speed=speed)
+            raw_path.write_bytes(wav_bytes)
+            dur = _wav_duration(raw_path)
+            total_factor = speed
+            ratio = dur / window_dur if window_dur else 1.0
+        atempo = 1.0
+        if ratio > 1.03:
+            atempo = min(ratio, 1.6)
+        speech_dur = dur / (total_factor * atempo) if total_factor * atempo else dur
+        # Fit file: trim head/tail silence, tempo-fit, pad/trim to the window.
+        fit_path = workdir / f"fit{seg['win']}.wav"
+        trim = ("silenceremove=start_periods=1:start_silence=0.1:start_threshold=-40dB:detection=peak,"
+                "areverse,silenceremove=start_periods=1:start_silence=0.1:start_threshold=-40dB:detection=peak,"
+                "areverse")
+        filt = trim + (f",{_atempo_chain(atempo)}" if atempo != 1.0 else "")
+        filt += f",aresample=48000,apad=whole_dur={window_dur:.3f},atrim=end={window_dur:.3f}"
+        proc = subprocess.run(
+            [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(raw_path),
+             "-af", filt, str(fit_path)],
+            capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=600)
+        if proc.returncode != 0 or not fit_path.exists():
+            raise RuntimeError(f"narration segment {seg['win']} fit failed: {(proc.stderr or '')[-300:]}")
+        fit_paths.append(fit_path)
+
+        # Caption words: engine timings if present (scale out the atempo
+        # applied after synthesis), else proportional by characters.
+        words: list[tuple[str, float, float]] = []
+        if timings:
+            for wtext, ws, we in timings:
+                words.append((wtext, seg["start"] + ws / atempo, seg["start"] + we / atempo))
+        else:
+            tokens = seg["text"].split()
+            weights = [len(t) + 1 for t in tokens]
+            total_w = sum(weights) or 1
+            cursor = seg["start"]
+            for tok, weight in zip(tokens, weights):
+                span = speech_dur * weight / total_w
+                words.append((tok, cursor, cursor + span))
+                cursor += span
+        # Group into cues of <=3 words / <=24 chars.
+        cue: list[tuple[str, float, float]] = []
+        for word in words:
+            if cue and (len(cue) >= 3 or sum(len(w[0]) + 1 for w in cue) + len(word[0]) > 24):
+                caption_entries.append({
+                    "start_time": to_srt_time(cue[0][1]),
+                    "end_time": to_srt_time(min(cue[-1][2], seg["end"])),
+                    "text": " ".join(w[0] for w in cue),
+                })
+                cue = []
+            cue.append(word)
+        if cue:
+            caption_entries.append({
+                "start_time": to_srt_time(cue[0][1]),
+                "end_time": to_srt_time(min(cue[-1][2], seg["end"])),
+                "text": " ".join(w[0] for w in cue),
+            })
+
+    timeline = workdir / "narration_timeline.wav"
+    initial_pad = max(0.0, windows[0].start - clip_start)
+    inputs: list[str] = []
+    filters: list[str] = []
+    labels: list[str] = []
+    if initial_pad > 0.05:
+        inputs += ["-f", "lavfi", "-i", f"anullsrc=channel_layouts=stereo:sample_rate=48000:d={initial_pad:.3f}"]
+        labels.append("[0:a]")
+    offset = len(inputs) // 2
+    for i, fp in enumerate(fit_paths):
+        inputs += ["-i", str(fp)]
+        filters.append(f"[{offset + i}:a]aformat=sample_rates=48000:channel_layouts=stereo[p{i}]")
+        labels.append(f"[p{i}]")
+    graph = ";".join(filters + ["".join(labels) + f"concat=n={len(labels)}:v=0:a=1[out]"])
+    proc = subprocess.run(
+        [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *inputs,
+         "-filter_complex", graph, "-map", "[out]", str(timeline)],
+        capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=600)
+    if proc.returncode != 0 or not timeline.exists():
+        raise RuntimeError(f"narration timeline assembly failed: {(proc.stderr or '')[-300:]}")
+
+    return {
+        "timeline_wav": timeline,
+        "caption_entries": caption_entries,
+        "warnings": warnings,
+        "segments": segments,
+        "language": language,
+    }
+
+
+def mix_narration(ffmpeg: str, video_path: Path, timeline_wav: Path, duration: float,
+                  duck_db: float = -12.0) -> bool:
+    """Duck original audio under narration (constant pre-cut + sidechain), video copied."""
+    tmp = video_path.with_name(video_path.stem + ".narrated.mp4")
+    graph = (
+        f"[0:a]aformat=sample_rates=48000:channel_layouts=stereo,aresample=48000,volume={duck_db}dB[bed];"
+        "[1:a]aformat=sample_rates=48000:channel_layouts=stereo,aresample=48000,asplit=2[narr][key];"
+        "[bed][key]sidechaincompress=threshold=0.04:ratio=5:attack=12:release=500:"
+        "detection=rms:makeup=1[ducked];"
+        f"[narr][ducked]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+        f"atrim=end={duration:.3f},asetpts=PTS-STARTPTS[aout]"
+    )
+    proc = subprocess.run(
+        [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(video_path), "-i", str(timeline_wav),
+         "-filter_complex", graph, "-map", "0:v", "-map", "[aout]",
+         "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ar", "48000",
+         "-movflags", "+faststart", str(tmp)],
+        capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=900)
+    if proc.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
+        tmp.unlink(missing_ok=True)
+        logger.warning(f"narration mix failed: {(proc.stderr or '')[-300:]}")
+        return False
+    tmp.replace(video_path)
+    return True

@@ -44,6 +44,10 @@ class BilibiliConfigBody(BaseModel):
 
 
 class BilibiliPublishBody(BaseModel):
+    narration: bool | None = None
+    narration_engine: str | None = None
+    narration_voice: str | None = None
+    narration_tone: str | None = None
     output_variant_id: str | None = Field(None, pattern=r'^[a-zA-Z0-9_-]{1,100}$', description="已完成的 B站自动成片版本；传入时不重新导出")
     title: str | None = None
     description: str | None = None
@@ -60,6 +64,10 @@ class ZernioConfigBody(BaseModel):
 
 
 class ZernioPublishBody(BaseModel):
+    narration: bool | None = None
+    narration_engine: str | None = None
+    narration_voice: str | None = None
+    narration_tone: str | None = None
     platforms: list[str] = Field(..., description="youtube / tiktok / instagram / x / linkedin / threads / bluesky …")
     preset: str | None = None
     output_variant_id: str | None = Field(None, pattern=r'^[a-zA-Z0-9_-]{1,100}$')
@@ -80,6 +88,10 @@ class BlueskyConfigBody(BaseModel):
 
 
 class BlueskyPublishBody(BaseModel):
+    narration: bool | None = None
+    narration_engine: str | None = None
+    narration_voice: str | None = None
+    narration_tone: str | None = None
     preset: str | None = None
     output_variant_id: str | None = Field(None, pattern=r'^[a-zA-Z0-9_-]{1,100}$')
     title: str | None = None
@@ -92,6 +104,10 @@ class BlueskyPublishBody(BaseModel):
 
 
 class PublishBody(BaseModel):
+    narration: bool | None = None
+    narration_engine: str | None = None
+    narration_voice: str | None = None
+    narration_tone: str | None = None
     platforms: list[str] = Field(..., description="tiktok / instagram / youtube / facebook / linkedin / x / threads / pinterest / bluesky …")
     user: str | None = Field(None, description="Upload-Post profile；不填用配置里的默认值")
     preset: str | None = Field(None, description="发布导出预设；不填按平台自动选（竖屏平台 shorts，否则 original）")
@@ -109,6 +125,10 @@ class YoutubeClientBody(BaseModel):
     client_json: str = Field(..., description="粘贴 Google Cloud 下载的 Desktop app OAuth client JSON")
 
 class YoutubePublishBody(BaseModel):
+    narration: bool | None = None
+    narration_engine: str | None = None
+    narration_voice: str | None = None
+    narration_tone: str | None = None
     title: str | None = None
     description: str | None = None
     subtitles: bool = True
@@ -261,7 +281,7 @@ async def start_upload_post_publish(project_id: str, clip_id: str, body: Publish
         raise HTTPException(status_code=400, detail="没有指定 Upload-Post profile（user）")
     return up.start_publish(up.PublishRequest(
         project_id=project_id, clip_id=clip_id, platforms=platforms, user=body.user, preset=body.preset, output_variant_id=body.output_variant_id,
-        title=body.title, description=body.description, subtitles=body.subtitles, title_card=body.title_card,
+        title=body.title, description=body.description, subtitles=body.subtitles, narration=body.narration, narration_engine=body.narration_engine, narration_voice=body.narration_voice, narration_tone=body.narration_tone, title_card=body.title_card,
         scheduled_date=body.scheduled_date, timezone=body.timezone, extra=body.extra,
     ))
 
@@ -369,7 +389,7 @@ async def start_bilibili_publish(project_id: str, clip_id: str, body: BilibiliPu
         output_variant_id=body.output_variant_id,
         title=body.title,
         description=body.description,
-        subtitles=body.subtitles,
+        subtitles=body.subtitles, narration=body.narration, narration_engine=body.narration_engine, narration_voice=body.narration_voice, narration_tone=body.narration_tone,
         title_card=body.title_card,
         scheduled_date=body.scheduled_date,
         timezone=body.timezone,
@@ -471,7 +491,7 @@ async def start_zernio_publish(project_id: str, clip_id: str, body: ZernioPublis
         output_variant_id=body.output_variant_id,
         title=body.title,
         description=body.description,
-        subtitles=body.subtitles,
+        subtitles=body.subtitles, narration=body.narration, narration_engine=body.narration_engine, narration_voice=body.narration_voice, narration_tone=body.narration_tone,
         title_card=body.title_card,
         scheduled_date=body.scheduled_date,
         timezone=body.timezone,
@@ -544,7 +564,7 @@ async def start_bluesky_publish(project_id: str, clip_id: str, body: BlueskyPubl
         output_variant_id=body.output_variant_id,
         title=body.title,
         description=body.description,
-        subtitles=body.subtitles,
+        subtitles=body.subtitles, narration=body.narration, narration_engine=body.narration_engine, narration_voice=body.narration_voice, narration_tone=body.narration_tone,
         title_card=body.title_card,
         scheduled_date=body.scheduled_date,
         timezone=body.timezone,
@@ -685,7 +705,7 @@ async def start_youtube_publish(project_id: str, clip_id: str, body: YoutubePubl
     return yt.start_publish(yt.YoutubePublishRequest(
         project_id=project_id, clip_id=clip_id,
         title=body.title, description=body.description,
-        subtitles=body.subtitles, title_card=body.title_card,
+        subtitles=body.subtitles, narration=body.narration, narration_engine=body.narration_engine, narration_voice=body.narration_voice, narration_tone=body.narration_tone, title_card=body.title_card,
         preset=body.preset, scheduled_date=body.scheduled_date,
         timezone=body.timezone, visibility=body.visibility,
         category=body.category, output_variant_id=body.output_variant_id, extra=body.extra,

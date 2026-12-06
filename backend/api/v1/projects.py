@@ -1425,6 +1425,10 @@ class ClipExportRequest(BaseModel):
     preset: str = Field("douyin", description="douyin / xiaohongshu / shorts / bilibili / original / 1080p60")
     subtitles: bool = True
     title_card: bool = True
+    narration: Optional[bool] = None
+    narration_engine: Optional[str] = None
+    narration_voice: Optional[str] = None
+    narration_tone: Optional[str] = None
     layout: Optional[str] = Field(None, description="覆盖预设画幅：blur / crop / fit / none")
 
 
@@ -1444,6 +1448,8 @@ async def start_clip_export(project_id: str, clip_id: str, body: ClipExportReque
     return start_export(ExportRequest(
         project_id=project_id, clip_id=clip_id, preset=body.preset,
         subtitles=body.subtitles, title_card=body.title_card, layout=body.layout,
+        narration=body.narration, narration_engine=body.narration_engine,
+        narration_voice=body.narration_voice, narration_tone=body.narration_tone,
     ))
 
 

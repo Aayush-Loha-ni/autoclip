@@ -8,7 +8,7 @@ import type { PostCopy } from '../features/studio/types'
 import './publish-clip.css'
 import { studioApi } from '../features/studio/api'
 import { outputVariantPublishTarget, studioPublishPreviewPath } from '../features/studio/outputVariantPublish'
-import { mediaUrl, projectApi } from '../services/api'
+import { mediaUrl, projectApi, settingsApi } from '../services/api'
 import { Btn, Icon, ProgressLine, Row, Segmented, StatusDot } from '../ui'
 import { openExternalLink } from '../utils/externalLinks'
 import { publishGuideHref } from '../publish/guide'
@@ -222,6 +222,10 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
   const description = preparedPost ? [preparedPost.description, preparedPost.tags.map(tag => `#${tag}`).join(' ')].filter(Boolean).join('\n\n') : inputDescription
   const [subtitles, setSubtitles] = useState(true)
   const [titleCard, setTitleCard] = useState(true)
+  const [narrationOn, setNarrationOn] = useState(false)
+  const [narrationEngine, setNarrationEngine] = useState<'kokoro' | 'qwen_clone'>('kokoro')
+  const [narrationVoice, setNarrationVoice] = useState('af_heart')
+  const [narrationTone, setNarrationTone] = useState('explainer')
   const [savingFile, setSavingFile] = useState(false)
   const [phase, setPhase] = useState<'idle' | 'running' | 'waiting' | 'done' | 'partial' | 'failed' | 'scheduled'>('idle')
   const [percent, setPercent] = useState(0)
@@ -245,6 +249,16 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
   const startupErrorsRef = useRef<string[]>([])
   const overviewReqRef = useRef(0)
   const coverJob = useRef(0)
+
+  useEffect(() => {
+    settingsApi.getOutputNarration().then((s) => {
+      if (!s) return
+      setNarrationOn(!!s.enabled)
+      setNarrationEngine(s.engine === 'qwen_clone' ? 'qwen_clone' : 'kokoro')
+      setNarrationVoice(s.voice_id || 'af_heart')
+      setNarrationTone(s.tone || 'explainer')
+    }).catch(() => {})
+  }, [])
 
   const applyOverview = useCallback((data: ConnectorsOverview, autoSelectPlatform?: string) => {
     overviewReqRef.current += 1
@@ -689,7 +703,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
           title: title.trim() || undefined,
           description: description.trim() || undefined,
           subtitles,
-          title_card: titleCard,
+          title_card: titleCard, narration: narrationOn, narration_engine: narrationEngine, narration_voice: narrationVoice, narration_tone: narrationTone,
           scheduled_date: schedule.scheduled_date,
           timezone: schedule.timezone,
           visibility,
@@ -712,7 +726,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
           title: title.trim() || undefined,
           description: description.trim() || undefined,
           subtitles,
-          title_card: titleCard,
+          title_card: titleCard, narration: narrationOn, narration_engine: narrationEngine, narration_voice: narrationVoice, narration_tone: narrationTone,
           scheduled_date: schedule.scheduled_date,
           timezone: schedule.timezone,
           extra: privateExtra(upTargets, visibility),
@@ -732,7 +746,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
           title: title.trim() || undefined,
           description: description.trim() || undefined,
           subtitles,
-          title_card: titleCard,
+          title_card: titleCard, narration: narrationOn, narration_engine: narrationEngine, narration_voice: narrationVoice, narration_tone: narrationTone,
           visibility,
         })
         if (runId.current !== session) return
@@ -748,7 +762,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
           title: title.trim() || undefined,
           description: description.trim() || undefined,
           subtitles,
-          title_card: titleCard,
+          title_card: titleCard, narration: narrationOn, narration_engine: narrationEngine, narration_voice: narrationVoice, narration_tone: narrationTone,
           preset: renderPreset(['youtube']),
           scheduled_date: schedule.scheduled_date,
           timezone: schedule.timezone,
@@ -769,7 +783,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
           title: title.trim() || undefined,
           description: description.trim() || undefined,
           subtitles,
-          title_card: titleCard,
+          title_card: titleCard, narration: narrationOn, narration_engine: narrationEngine, narration_voice: narrationVoice, narration_tone: narrationTone,
           scheduled_date: schedule.scheduled_date,
           timezone: schedule.timezone,
           visibility,
@@ -805,7 +819,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
       const started = await projectApi.startClipExport(projectId, clipId, {
         preset,
         subtitles,
-        title_card: titleCard,
+        title_card: titleCard, narration: narrationOn, narration_engine: narrationEngine, narration_voice: narrationVoice, narration_tone: narrationTone,
       })
       for (let i = 0; i < 180; i++) {
         await sleep(1000)
@@ -1015,6 +1029,40 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
                   <Segmented size="sm" ariaLabel={t("片头标题")} value={titleCard ? 'on' : 'off'} onChange={(v) => setTitleCard(v === 'on')}
                     options={[{ value: 'on', label: t("显示") }, { value: 'off', label: t("不显示") }]} />
                 </Row>
+                <Row label={t("解说配音")} hint={t("AI 生成解说词并配音，盖过原声讲解")}>
+                  <Segmented size="sm" ariaLabel={t("解说配音")} value={narrationOn ? 'on' : 'off'} onChange={(v) => setNarrationOn(v === 'on')}
+                    options={[{ value: 'on', label: t("开启") }, { value: 'off', label: t("关闭") }]} />
+                </Row>
+                {narrationOn && (
+                  <>
+                    <Row label={t("配音引擎")}>
+                      <Segmented size="sm" ariaLabel={t("配音引擎")} value={narrationEngine} onChange={(v) => setNarrationEngine(v as 'kokoro' | 'qwen_clone')}
+                        options={[{ value: 'kokoro', label: t("Kokoro（默认）") }, { value: 'qwen_clone', label: t("我的声音克隆（本机）") }]} />
+                    </Row>
+                    {narrationEngine === 'kokoro' ? (
+                      <Row label={t("配音")} hint={t("Kokoro 模型将在首次导出时下载（约 190MB）")}>
+                        <select className="ac-input" aria-label={t("配音")} value={narrationVoice} onChange={(e) => setNarrationVoice(e.target.value)}>
+                          {['af_heart', 'af_bella', 'af_sarah', 'am_onyx', 'am_adam', 'bm_george', 'jf_alpha', 'zf_xiaobei'].map((v) => (
+                            <option key={v} value={v}>{v}</option>
+                          ))}
+                        </select>
+                      </Row>
+                    ) : (
+                      <Row label={t("配音")} hint={t("使用本机克隆声音服务器（127.0.0.1:5003）")}>
+                        <span style={{ color: 'var(--ac-sub)', fontSize: 13 }}>{t("使用本机克隆声音服务器（127.0.0.1:5003）")}</span>
+                      </Row>
+                    )}
+                    <Row label={t("解说语气")}>
+                      <Segmented size="sm" ariaLabel={t("解说语气")} value={narrationTone} onChange={setNarrationTone}
+                        options={[
+                          { value: 'explainer', label: t("讲解") },
+                          { value: 'recap', label: t("回顾") },
+                          { value: 'hype', label: t("热血") },
+                          { value: 'calm', label: t("平静") },
+                        ]} />
+                    </Row>
+                  </>
+                )}
               </>
             )}
           </div>
