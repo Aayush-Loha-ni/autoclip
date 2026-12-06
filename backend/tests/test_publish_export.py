@@ -208,3 +208,45 @@ def test_export_finalizes_atomically_on_project_volume(data_dir, tmp_path, monke
     assert result["ok"] and output.is_file() and output.stat().st_size > 0
     assert not list(output.parent.glob(".ac-export-*"))
     assert export.export_clip(request)["cached"]
+
+
+def _loudnorm_cp(cmd, stderr, returncode=0):
+    return subprocess.CompletedProcess(cmd, returncode, stdout="", stderr=stderr)
+
+
+def test_loudnorm_pass_rejects_near_silence(tmp_path, monkeypatch):
+    from backend.services import publish_export as pe
+
+    calls = []
+
+    def fake_run(cmd, **_kw):
+        calls.append(cmd)
+        return _loudnorm_cp(cmd, '{"input_i":"-70.0","input_tp":"-60.0","input_lra":"0.0",'
+                                  '"input_thresh":"-80.0","target_offset":"0.0"}')
+
+    monkeypatch.setattr(pe.subprocess, "run", fake_run)
+    target = tmp_path / "x.mp4"
+    target.write_bytes(b"x")
+    assert pe._loudnorm_pass("ffmpeg", target) is False
+    assert len(calls) == 1 and target.read_bytes() == b"x"
+
+
+def test_loudnorm_pass_resamples_to_48k(tmp_path, monkeypatch):
+    from backend.services import publish_export as pe
+
+    calls = []
+
+    def fake_run(cmd, **_kw):
+        calls.append(cmd)
+        if len(calls) == 1:
+            return _loudnorm_cp(cmd, '{"input_i":"-20.0","input_tp":"-3.0","input_lra":"5.0",'
+                                      '"input_thresh":"-30.0","target_offset":"5.0"}')
+        Path(cmd[-1]).write_bytes(b"normalized")
+        return _loudnorm_cp(cmd, "")
+
+    monkeypatch.setattr(pe.subprocess, "run", fake_run)
+    target = tmp_path / "x.mp4"
+    target.write_bytes(b"x")
+    assert pe._loudnorm_pass("ffmpeg", target) is True
+    assert "aresample=48000" in calls[1][calls[1].index("-af") + 1]
+    assert target.read_bytes() == b"normalized"

@@ -123,3 +123,10 @@ def test_a_stalled_hardware_encoder_falls_back_and_a_bad_input_does_not_disable_
     monkeypatch.setattr(v, '_broken', set())
     assert v.run_with_fallback(lambda name: [name], lambda cmd: subprocess.CompletedProcess(cmd, 1)).returncode == 1
     assert v.encoder() == 'h264_videotoolbox', 'a source that fails both encoders keeps hardware encoding on'
+
+
+def test_street_bitrate_caps_at_12mbps_for_60fps():
+    args60 = v.packaging_h264_args(1080, 1920, visual='street', name='libx264', fps=60)
+    assert args60[args60.index('-b:v') + 1] == '12000000'
+    args30 = v.packaging_h264_args(1080, 1920, visual='street', name='libx264', fps=30)
+    assert args30[args30.index('-b:v') + 1] == '8000000'
