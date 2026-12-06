@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import subprocess
@@ -325,13 +326,21 @@ def _loudnorm_pass(ffmpeg: str, path: Path) -> bool:
              "-af", "loudnorm=I=-14:TP=-2:LRA=11:print_format=json", "-f", "null", "-"],
             capture_output=True, text=True, encoding="utf-8", errors="ignore", timeout=600)
         stderr = measure.stderr or ""
+        if measure.returncode != 0:
+            return False
         start_i, end_i = stderr.rfind("{"), stderr.rfind("}")
         if start_i < 0 or end_i <= start_i:
             return False
         measured = json.loads(stderr[start_i:end_i + 1])
+        # Guard like studio/audio.py: never amplify near-silence/hiss by +50dB.
+        input_i = float(measured["input_i"])
+        input_tp = float(measured["input_tp"])
+        if not math.isfinite(input_i) or not math.isfinite(input_tp) or input_i <= -60:
+            return False
         filt = (f"loudnorm=I=-14:TP=-2:LRA=11:measured_I={measured['input_i']}:"
                 f"measured_TP={measured['input_tp']}:measured_LRA={measured['input_lra']}:"
-                f"measured_thresh={measured['input_thresh']}:offset={measured['target_offset']}:linear=true")
+                f"measured_thresh={measured['input_thresh']}:offset={measured['target_offset']}:linear=true,"
+                f"aresample=48000")
         tmp = path.with_name(path.stem + ".loudnorm.mp4")
         proc = subprocess.run(
             [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(path),
@@ -392,6 +401,7 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
         slug += '_captions-v3'
     if req.brand_outro:
         slug += "_autoclip-outro-v1"
+    slug += "_loudnorm-v1"
     out_path = out_dir / f"{slug}.mp4"
     meta_path = out_dir / f"{slug}.json"
 

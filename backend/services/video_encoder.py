@@ -263,7 +263,7 @@ def packaging_h264_args(
 ) -> list[str]:
     """Shared talking-head rate, or the Street / interview 1080×1920 profile scaled for >30fps."""
     if (width, height) == STREET_INTERVIEW_SIZE and _street_interview(visual, packaging):
-        scaled = max(STREET_INTERVIEW_BITRATE, int(round(STREET_INTERVIEW_BITRATE * (fps / DEFAULT_FPS))))
+        scaled = min(12_000_000, max(STREET_INTERVIEW_BITRATE, int(round(STREET_INTERVIEW_BITRATE * (fps / DEFAULT_FPS)))))
         return _args(name or encoder(), width, height, rate=scaled, fps=fps)
     return h264_args(width, height, name, fps=fps)
 

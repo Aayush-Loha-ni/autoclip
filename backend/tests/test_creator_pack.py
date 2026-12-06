@@ -161,7 +161,7 @@ def test_viral_layouts_double_host_exclusion_and_fallback():
         theme_id='vice-city-sunset', layout_id='viral_pip', camera_mode='separate',
     )
     pip_graph, _ = cp.build_base_video_graph(pip_plan, 1920, 1080, scene_start=0.0, scene_end=3.2, camera_input_index=2)
-    assert 'geq=lum=' in pip_graph and '[with_game][cam]overlay=676:128:shortest=1[base]' in pip_graph
+    assert 'geq=lum=' in pip_graph and '[with_game][cam]overlay=44:210:shortest=1[base]' in pip_graph
 
     # viral_split with no camera falls back to full-bleed 1080x1920 game (never an empty top half)
     no_cam = cp.resolve_render_plan(theme_id='vice-city-sunset', layout_id='viral_split', camera_mode='none')

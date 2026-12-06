@@ -173,11 +173,11 @@ class _Scene:
         self.lines.append(f'Dialogue: {layer},{_ts(s - self.offset)},{_ts(e - self.offset)},{style},,0,0,0,,{text}')
 
 
-def _words(cue_text: str, start: float, end: float, timed: list[dict] | None):
+def _words(cue_text: str, start: float, end: float, timed: list[dict] | None, *, upper: bool = False):
     """(start, end, word) on the cue's own clock; ASR word times when present, else by length."""
     if timed:
-        return [(w['start'], w['end'], w['text'].strip().upper()) for w in timed if w.get('text', '').strip()]
-    tokens = cue_text.upper().split()
+        return [(w['start'], w['end'], (w['text'].strip().upper() if upper else w['text'].strip())) for w in timed if w.get('text', '').strip()]
+    tokens = cue_text.upper().split() if upper else cue_text.split()
     weights = [len(t) + 1 for t in tokens]
     total, cursor, out = sum(weights) or 1, start, []
     for token, weight in zip(tokens, weights):
@@ -299,7 +299,7 @@ def scene_ass(packaging: Packaging, scenes: list[Scene], index: int, word_timing
                 size = max(12, round(base_size * scale))
                 y = round(height * 0.89)
             else:
-                caption_style, size = {'boxed': ('CaptionBox', 58), 'cinematic': ('Cine', 64)}.get(style, ('Words', 82))
+                caption_style, size = {'boxed': ('CaptionBox', 58), 'cinematic': ('Cine', 64)}.get(style, ('Words', 92))
                 y = 1420
             for s, e, text, _ in timed_screens(spoken, start, end, _limit(size, usable_w) / 0.95):
                 body = _esc_lines(text)
@@ -309,7 +309,7 @@ def scene_ass(packaging: Packaging, scenes: list[Scene], index: int, word_timing
                     body = re.sub(rf'(?i)\b({re.escape(_esc(word))})\b', lambda m: f'{{\\c{accent}}}{m.group(1)}{{\\c{WHITE}}}', body, count=1)
                 add_caption(2, s, e, caption_style, f'{{\\an2\\pos({cx},{y})\\fad(90,90)}}{body}')
             continue
-        words = _words(spoken, start, end, None)
+        words = _words(spoken, start, end, None, upper=(style != 'cinematic'))
         if style == 'cinematic':
             # One calm line of 2–5 words at a time; single-word flashes read as jittery.
             phrases = _chunks(words, max_words=5, max_chars=26)

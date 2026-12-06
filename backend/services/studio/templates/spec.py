@@ -160,6 +160,8 @@ class CanvasSpec(BaseModel):
     model_config = ConfigDict(extra='forbid')
     aspects: list[Literal['portrait']] = Field(min_length=1, max_length=1)
     overlay_px: tuple[int, int]
+    # Declared/validated only: the HTML overlay clock remains 30fps
+    # (packaging_html); output fps comes from the source probe in render.py.
     fps: Literal[30, 60]
 
     @field_validator('overlay_px')
