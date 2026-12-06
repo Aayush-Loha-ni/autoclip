@@ -1,0 +1,327 @@
+name: Fork Upstream Sync
+
+# Keeps the youtube-graft-main fork branch in sync with upstream
+# zhouxiaoka/autoclip main and publishes a signed fork release (Windows
+# installer + latest.json) that installed fork apps auto-update from via
+# tauri-plugin-updater (endpoint/pubkey live in src-tauri/tauri.conf.json).
+#
+# Runs daily and on manual dispatch (Actions -> Fork Upstream Sync).
+# - Clean merge  -> test gate -> version bump -> push -> build + release.
+# - Merge conflict -> abort, open an issue listing the conflicted files.
+# Fork version scheme: upstream X.Y.Z -> fork X.Y.(Z+1)-fork.N (N increments
+# per release), so every fork release is semver-greater than the last one and
+# the in-app updater offers it.
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+    inputs:
+      force_release:
+        description: "Build and release a new fork version even if upstream has no new commits"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: fork-upstream-sync
+  cancel-in-progress: false
+
+env:
+  PIP_INDEX_URL: https://pypi.org/simple
+  PYTHONUTF8: "1"
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    outputs:
+      synced: ${{ steps.decide.outputs.synced }}
+      fork_version: ${{ steps.version.outputs.version }}
+      upstream_sha: ${{ steps.decide.outputs.upstream_sha }}
+    steps:
+      - name: Checkout fork branch
+        uses: actions/checkout@v4
+        with:
+          ref: youtube-graft-main
+          fetch-depth: 0
+
+      - name: Configure bot identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Merge upstream main
+        id: decide
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE_RELEASE: ${{ inputs.force_release }}
+        run: |
+          set -uo pipefail
+          git remote add upstream https://github.com/zhouxiaoka/autoclip.git
+          git fetch --no-tags upstream main
+          UP="$(git rev-parse upstream/main)"
+          echo "upstream_sha=$UP" >> "$GITHUB_OUTPUT"
+          echo "Upstream main is at $UP"
+          if git merge-base --is-ancestor "$UP" HEAD; then
+            echo "Upstream already contained in the fork branch; nothing to merge."
+            if [ "${FORCE_RELEASE:-false}" = "true" ]; then
+              echo "synced=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "synced=false" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+          if ! git merge --no-edit "$UP"; then
+            CONFLICTS="$(git diff --name-only --diff-filter=U)"
+            git merge --abort || true
+            gh issue create \
+              --title "Fork upstream-sync conflict (${UP:0:8})" \
+              --body "The automated upstream sync could not merge zhouxiaoka/autoclip@${UP:0:8} into youtube-graft-main.
+
+          Conflicted files:
+          \`\`\`
+          $CONFLICTS
+          \`\`\`
+
+          Resolve manually on the branch, then re-run the Fork Upstream Sync workflow." || true
+            echo "::error::Upstream merge conflicts in: $CONFLICTS"
+            exit 1
+          fi
+          echo "synced=true" >> "$GITHUB_OUTPUT"
+          echo "Merged upstream $UP cleanly."
+
+      - name: Set up Python for test gate
+        if: steps.decide.outputs.synced == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install test runtime
+        if: steps.decide.outputs.synced == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements/requirements-test.txt
+
+      - name: Test gate (fork + upstream regression suites)
+        if: steps.decide.outputs.synced == 'true'
+        env:
+          DASHSCOPE_API_KEY: test_api_key
+        run: |
+          set -euo pipefail
+          TESTS=""
+          for f in \
+            backend/tests/test_sentry_169_incident_regressions.py \
+            backend/tests/test_sentry_round2_regressions.py \
+            backend/tests/test_narration.py \
+            backend/tests/test_publish_export.py \
+            backend/tests/test_video_encoder.py; do
+            if [ -f "$f" ]; then TESTS="$TESTS $f"; fi
+          done
+          python -m pytest $TESTS -q -p no:cacheprovider
+
+      - name: Compute and set fork version
+        id: version
+        if: steps.decide.outputs.synced == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, pathlib, re, subprocess
+
+          up = json.loads(subprocess.run(
+              ["git", "show", "upstream/main:src-tauri/tauri.conf.json"],
+              capture_output=True, text=True, check=True).stdout)
+          m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", up["version"])
+          assert m, f"unexpected upstream version: {up['version']}"
+          base = f"{m.group(1)}.{m.group(2)}.{int(m.group(3)) + 1}"
+
+          conf_path = pathlib.Path("src-tauri/tauri.conf.json")
+          conf = json.loads(conf_path.read_text(encoding="utf-8"))
+          n = 0
+          cm = re.fullmatch(r"(\d+\.\d+\.\d+)-fork\.(\d+)", conf.get("version", ""))
+          if cm and cm.group(1) == base:
+              n = max(n, int(cm.group(2)))
+          out = subprocess.run(
+              ["gh", "release", "list", "--repo", "${{ github.repository }}",
+               "--limit", "100", "--json", "tagName"],
+              capture_output=True, text=True)
+          try:
+              tags = [r["tagName"] for r in json.loads(out.stdout)]
+          except Exception:
+              tags = []
+          for t in tags:
+              tm = re.fullmatch(r"v(\d+\.\d+\.\d+)-fork\.(\d+)", t or "")
+              if tm and tm.group(1) == base:
+                  n = max(n, int(tm.group(2)))
+          version = f"{base}-fork.{n + 1}"
+          conf["version"] = version
+          conf_path.write_text(json.dumps(conf, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          print(f"fork version: {version}")
+          with open("fork-version.txt", "w", encoding="utf-8") as fh:
+              fh.write(version)
+          PY
+          V="$(cat fork-version.txt)"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          git add src-tauri/tauri.conf.json
+          if git diff --cached --quiet; then
+            echo "Version file unchanged."
+          else
+            git commit -m "Set fork version $V (auto-sync)"
+          fi
+
+      - name: Push synced branch
+        if: steps.decide.outputs.synced == 'true'
+        run: git push origin HEAD:youtube-graft-main
+
+  release:
+    needs: sync
+    if: needs.sync.outputs.synced == 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      FORK_VERSION: ${{ needs.sync.outputs.fork_version }}
+      UPSTREAM_SHA: ${{ needs.sync.outputs.upstream_sha }}
+    steps:
+      - name: Force LF line endings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Checkout synced fork branch
+        uses: actions/checkout@v4
+        with:
+          ref: youtube-graft-main
+          fetch-depth: 1
+
+      - name: Read pinned desktop toolchain
+        id: pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/lib/desktop_pins.sh
+          load_desktop_pins "$PWD"
+          {
+            echo "rust=$RUST_TOOLCHAIN"
+            echo "node=$NODE_VERSION"
+            echo "tauri_cli=$TAURI_CLI_VERSION"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: ${{ steps.pins.outputs.rust }}
+          targets: x86_64-pc-windows-msvc
+
+      - name: Setup Python (manifest tools)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: false
+          cache-bin: false
+
+      - name: Remove restored installers from the Rust cache
+        shell: bash
+        run: rm -rf src-tauri/target/release/bundle
+
+      - name: Cache portable Python + ffmpeg downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/pbs-cache
+            build/ffmpeg-cache
+          key: desktop-download-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/lib/desktop_download_pins.env', 'scripts/ffmpeg-win64.env') }}
+
+      - name: Cache pinned Tauri CLI
+        uses: actions/cache@v4
+        with:
+          path: build/tool-cache/tauri-cli
+          key: desktop-tool-tauri-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.tauri_cli }}
+
+      - name: Install pinned Tauri CLI
+        shell: bash
+        run: bash scripts/install_tauri_cli.sh
+
+      - name: Assert fork version in config
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="$(python -c "import json; print(json.load(open('src-tauri/tauri.conf.json', encoding='utf-8'))['version'])")"
+          echo "config version: $V (expected $FORK_VERSION)"
+          test "$V" = "$FORK_VERSION"
+
+      - name: Build signed Windows installer
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY secret is not set on this repo"
+            exit 1
+          fi
+          bash scripts/build_windows_x64.sh
+
+      - name: Verify signature and write updater manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install -q cryptography
+          INSTALLER="$(ls src-tauri/target/release/bundle/nsis/*-setup.exe | head -1)"
+          test -f "${INSTALLER}.sig"
+          python scripts/verify_updater_signatures.py "$INSTALLER"
+          mkdir -p dist
+          cp "$INSTALLER" "dist/AutoClip-Desktop-${FORK_VERSION}-x64-setup.exe"
+          cp "${INSTALLER}.sig" "dist/AutoClip-Desktop-${FORK_VERSION}-x64-setup.exe.sig"
+          python scripts/write_updater_manifest.py \
+            --version "$FORK_VERSION" \
+            --tag "v${FORK_VERSION}" \
+            --repo "${{ github.repository }}" \
+            --out dist/latest.json \
+            --windows-x86_64 "dist/AutoClip-Desktop-${FORK_VERSION}-x64-setup.exe" \
+            --notes "Fork build ${FORK_VERSION}, synced with upstream ${UPSTREAM_SHA}. Includes all fork features (direct YouTube upload, AI narration, viral-clip parameters) on top of the latest upstream fixes."
+          cat dist/latest.json
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="v${FORK_VERSION}"
+          ASSETS=(
+            "dist/AutoClip-Desktop-${FORK_VERSION}-x64-setup.exe"
+            "dist/AutoClip-Desktop-${FORK_VERSION}-x64-setup.exe.sig"
+            "dist/latest.json"
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "AutoClip Desktop ${TAG} (fork)" \
+              --notes "Fork release ${FORK_VERSION}, automatically synced with upstream zhouxiaoka/autoclip@${UPSTREAM_SHA:0:8}.
+
+          Installed fork apps update to this release automatically. If your copy predates the in-app updater (v1.6.9-fork.1), download the installer here once."
+          fi
