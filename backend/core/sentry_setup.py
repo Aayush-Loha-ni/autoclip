@@ -44,11 +44,12 @@ POSTHOG_ONLY_STUDIO_ERROR_CODES = frozenset({
     "subtitle_setup",
     "timeline_empty",
     "connection",
+    "source_unsupported",
 })
 # Provider answers PostHog already records. They are not crashes.
 # 500 is not in this set: a local model-download failure is tagged 500 and must still
 # be reported. A provider 500 carries upstream_unavailable and is dropped by that tag.
-EXPECTED_PROVIDER_HTTP = frozenset({401, 402, 403, 404, 408, 409, 429, 502, 503, 504})
+EXPECTED_PROVIDER_HTTP = frozenset({400, 401, 402, 403, 404, 408, 409, 429, 502, 503, 504})
 EXPECTED_PROVIDER_UPSTREAM = frozenset({
     "invalid_key", "insufficient_quota", "permission_denied", "model_not_found",
     "bad_endpoint", "rate_limited", "upstream_unavailable", "output_truncated",
@@ -593,6 +594,8 @@ def before_send(event: dict, hint: Optional[dict] = None) -> Optional[dict]:
     tags_preview = event.get("tags") or {}
     if tags_preview.get("error_code") in POSTHOG_ONLY_STUDIO_ERROR_CODES:
         return None
+    if tags_preview.get("error_code") == "disk" and tags_preview.get("phase") == "render":
+        return None  # pre-render local low-disk guard: already shown in UI and recorded in PostHog
     if tags_preview.get("error_code") in UNREPORTED_STUDIO_ERROR_CODES:
         # 1.5.9 1E: one synthetic crash-recovery event per dead instance is allowed through.
         if not (tags_preview.get("crash_recovery") == "true" and tags_preview.get("restart_reason") == "crash"):
@@ -716,9 +719,17 @@ POLLING_FUNCTIONS = frozenset({
     "get_ai_models",
     "workspace",
     "get_projects",
+    "get_project",
     "import_readiness",
     "template_clone_readiness",
     "nle_destinations",
+    "rendered_video",
+    "list_replays",
+})
+_POLLING_QUALIFIED = frozenset({
+    ("backend.api.v1.obs", "status"),
+    ("backend.services.obs.worker", "latest"),
+    ("backend.services.obs.worker", "replays"),
 })
 _volume_lock = threading.Lock()
 _volume_sent: "OrderedDict[tuple, deque]" = OrderedDict()
@@ -734,8 +745,12 @@ def _exception_frames(event: dict):
 
 def _polling_endpoint(event: dict) -> Optional[str]:
     for _value, frame in _exception_frames(event):
-        if frame.get("function") in POLLING_FUNCTIONS and str(frame.get("module") or "").startswith("backend."):
-            return frame["function"]
+        fn = frame.get("function")
+        mod = str(frame.get("module") or "")
+        if fn in POLLING_FUNCTIONS and mod.startswith("backend."):
+            return fn
+        if (mod, fn) in _POLLING_QUALIFIED:
+            return f"{mod}.{fn}"
     return None
 
 
@@ -1014,9 +1029,9 @@ def capture_studio_exception(error: Exception, phase: str, *, analysis_mode=None
     """
     if not _initialized or not crash_reports_enabled():
         return None
-    from backend.core.project_cancellation import ProjectDeleted
-    if isinstance(error, ProjectDeleted):
-        return None  # the user deleted the project mid-run: expected, not a crash (RC156 #12)
+    from backend.core.project_cancellation import JobStopped, ProjectDeleted
+    if isinstance(error, (ProjectDeleted, JobStopped)):
+        return None  # user deleted or stopped the job mid-run: expected, not a crash
     if type(error).__name__ == "JobDurationExceeded":
         return None  # wall-clock cap: PostHog only (quota guard)
     try:

@@ -23,7 +23,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from backend.core.project_cancellation import ProjectDeleted
+from backend.core.project_cancellation import JobStopped, ProjectDeleted, ServiceRestarted
 from backend.services.studio.features import flag_enabled
 from backend.services.studio.template_telemetry import host_facts, render_event
 from backend.services.video_encoder import SOFTWARE
@@ -658,7 +658,10 @@ async def _playwright_frames(template: str, fill: dict, frame_count: int, fps: i
 
             return await capture_changed(frame_count, fps, render, shoot, out_dir=out_dir)
         finally:
-            await browser.close()
+            try:
+                await browser.close()
+            except Exception:  # noqa: BLE001 - browser may have exited cleanly or crashed already
+                pass
 
 
 async def _bounded_capture(template: str, fill: dict, frames: int, fps: int, capture, *, entry: str = 'index.html'):
@@ -770,7 +773,7 @@ def prepare_overlay(project_id: str, template: str, packaging, duration: float, 
             # budget) so slow Windows CPUs do not abort right before the finish line (PYTHON-FASTAPI-62).
             encode_timeout = min(budget, max(left, min(60.0, budget)))
             encode_ffv1(holds, dest, fps=fps, timeout=encode_timeout)
-    except ProjectDeleted:
+    except (ProjectDeleted, JobStopped, ServiceRestarted):
         raise
     except (TimeoutError, asyncio.TimeoutError):
         return finish(_downgrade('over_budget', requested=template))
@@ -783,6 +786,9 @@ def prepare_overlay(project_id: str, template: str, packaging, duration: float, 
         # Playwright's TimeoutError inherits from playwright.Error, not builtin TimeoutError.
         if type(error).__name__ == 'TimeoutError' or remaining() <= 0:
             return finish(_downgrade('over_budget', requested=template))
+        if type(error).__name__ == 'TargetClosedError':
+            logger.warning('HTML overlay browser target closed unexpectedly; downgrading to classic')
+            return finish(_downgrade('none', failure='capture', requested=template))
         report_overlay_failure(error)
         return finish(_downgrade('none', failure='capture', requested=template))
     if not _cached_overlay_fits(dest, frames, fps):
