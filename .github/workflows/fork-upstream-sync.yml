@@ -5,7 +5,7 @@ name: Fork Upstream Sync
 # installer + latest.json) that installed fork apps auto-update from via
 # tauri-plugin-updater (endpoint/pubkey live in src-tauri/tauri.conf.json).
 #
-# Runs daily and on manual dispatch (Actions -> Fork Upstream Sync).
+# Runs every 6 hours and on manual dispatch (Actions -> Fork Upstream Sync).
 # - Clean merge  -> test gate -> version bump -> push -> build + release.
 # - Merge conflict -> abort, open an issue listing the conflicted files.
 # Fork version scheme: upstream X.Y.Z -> fork X.Y.(Z+1)-fork.N (N increments
@@ -14,7 +14,7 @@ name: Fork Upstream Sync
 
 on:
   schedule:
-    - cron: "23 3 * * *"
+    - cron: "23 */6 * * *"
   workflow_dispatch:
     inputs:
       force_release:
