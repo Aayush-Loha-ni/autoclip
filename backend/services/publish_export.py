@@ -232,8 +232,9 @@ def _layout_filters(layout: str, w: Optional[int], h: Optional[int]) -> List[str
 
 # Whole-clip subtitle looks, expressed as libass force_style (colours are &HAABBGGRR).
 SUBTITLE_STYLES: Dict[str, str] = {
-    # White with a thin dark outline: reads on any footage.
-    "clean": "Fontsize=16,Bold=0,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=0,MarginV=48,Alignment=2",
+    # Shorts standard (playbook §5): bold 80px-class text, thick outline, raised
+    # into the lower-middle safe band (MarginV 215 -> lowest line ~1248px on 1920).
+    "clean": "Fontsize=26,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=3,Shadow=0,MarginV=215,Alignment=2",
     # Large bold white with a heavy outline for phone screens.
     "bold": "Fontsize=22,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=3,Shadow=1,MarginV=56,Alignment=2",
     # White on a translucent dark card.
@@ -241,6 +242,136 @@ SUBTITLE_STYLES: Dict[str, str] = {
     # Bold yellow with a dark outline, the classic short-video caption.
     "accent": "Fontsize=20,Bold=1,PrimaryColour=&H0000E5FF,OutlineColour=&H00000000,BorderStyle=1,Outline=3,Shadow=0,MarginV=56,Alignment=2",
 }
+
+# Hardcoded karaoke caption standard for every publish export (playbook §5,
+# BBC 75-86px @1080x1920): bundled Montserrat ExtraBold (assets/fonts), white
+# phrase text with the spoken word highlighted yellow (#FFD93D). Studio
+# template renders keep their own SRT styles; this is the clip-export look.
+KARAOKE_FONT = "Montserrat"
+KARAOKE_PRIMARY = "&H00FFFFFF"   # white
+KARAOKE_ACTIVE = "&H003DD9FF"    # #FFD93D yellow (ASS stores BBGGRR)
+
+
+def _clip_words(project_id: str, entries, start: float, end: float,
+                use_word_timings: bool = True):
+    """[(text, s, e)] relative to clip start. Real word timings from
+    input.words.json when available; else words evenly split over each entry
+    (narration text has no alignments, so this is also the narration path)."""
+    words = []
+    if use_word_timings:
+        try:
+            from backend.core.path_utils import get_project_directory
+            wp = get_project_directory(project_id) / "metadata" / "input.words.json"
+            if wp.exists():
+                data = json.loads(wp.read_text(encoding="utf-8"))
+                for seg in data.get("segments") or []:
+                    for w in seg.get("words") or []:
+                        s, e = float(w["start"]), float(w["end"])
+                        if e <= start or s >= end:
+                            continue
+                        text = str(w.get("text") or "").strip()
+                        if text:
+                            words.append((text, max(s, start) - start, min(e, end) - start))
+        except Exception:  # noqa: BLE001 - fall back to entry-timed words below
+            words = []
+    if not words:
+        for ent in entries or []:
+            try:
+                s, t = to_seconds(ent["start_time"]), to_seconds(ent["end_time"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            s, t = max(s, start), min(t, end)
+            if t <= s:
+                continue
+            toks = str(ent.get("text") or "").replace("\n", " ").split()
+            if not toks:
+                continue
+            step = (t - s) / len(toks)
+            for i, tok in enumerate(toks):
+                words.append((tok, s - start + i * step, s - start + (i + 1) * step))
+    return [(t, round(s, 3), round(e, 3)) for t, s, e in words if e > s]
+
+
+def _karaoke_screens(words):
+    """Glanceable screens: <=5 words / <=44 chars, break on pauses, merge
+    sub-0.65s screens forward when the gap is tiny."""
+    screens, cur = [], []
+    for w in words:
+        if cur:
+            chars = sum(len(x[0]) + 1 for x in cur) + len(w[0])
+            if w[1] - cur[-1][2] >= 0.35 or len(cur) >= 5 or chars > 44:
+                screens.append(cur)
+                cur = []
+        cur.append(w)
+    if cur:
+        screens.append(cur)
+    merged = []
+    for sc in screens:
+        if (merged and sc[-1][2] - merged[-1][0][1] < 0.65
+                and sc[0][1] - merged[-1][-1][2] < 0.25
+                and sum(len(x[0]) + 1 for x in merged[-1] + sc) <= 44):
+            merged[-1] = merged[-1] + sc
+        else:
+            merged.append(sc)
+    return merged
+
+
+def _ass_time(sec: float) -> str:
+    cs = max(0, int(round(sec * 100)))
+    h, cs = divmod(cs, 360000)
+    m, cs = divmod(cs, 6000)
+    s, cs = divmod(cs, 100)
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def build_karaoke_ass(words, width: int, height: int, duration: float) -> str:
+    """ASS with the spoken word highlighted yellow, one step event per word."""
+    portrait = height > width
+    size = max(24, round(height * 0.0417))          # ~80px at 1920
+    outline = max(2, round(height * 0.0031))        # ~6px at 1920
+    margin_v = round(height * 0.35) if portrait else round(height * 0.06)
+    margin_lr = max(24, round(width * 0.05))
+    lines = [
+        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {width}",
+        f"PlayResY: {height}", "WrapStyle: 2", "ScaledBorderAndShadow: yes", "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
+        "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
+        "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+        "Alignment, MarginL, MarginR, MarginV, Encoding",
+        f"Style: Karaoke,{KARAOKE_FONT},{size},{KARAOKE_PRIMARY},{KARAOKE_ACTIVE},"
+        f"&H00000000,&H64000000,1,0,0,0,100,100,0,0,1,{outline},0,2,"
+        f"{margin_lr},{margin_lr},{margin_v},1",
+        "", "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+    for sc in _karaoke_screens(words):
+        total = sum(len(w[0]) + 1 for w in sc)
+        break_at = None
+        if total > 26:  # two lines: break at the word nearest the middle
+            acc, best_dist = 0, None
+            for i, w in enumerate(sc[:-1]):
+                acc += len(w[0]) + 1
+                if best_dist is None or abs(acc - total / 2) < best_dist:
+                    best_dist, break_at = abs(acc - total / 2), i + 1
+        for i, w in enumerate(sc):
+            ev_start = w[1]
+            ev_end = sc[i + 1][1] if i + 1 < len(sc) else sc[-1][2]
+            if ev_end <= ev_start:
+                ev_end = ev_start + 0.08
+            parts = []
+            for j, (text, _, _) in enumerate(sc):
+                text = text.replace("\\", "").replace("{", "").replace("}", "")
+                if j == break_at:
+                    parts.append("\\N")
+                parts.append(
+                    f"{{\\1c{KARAOKE_ACTIVE}&}}{text}{{\\1c{KARAOKE_PRIMARY}&}}"
+                    if j == i else text)
+            body = " ".join(parts).replace(" \\N ", "\\N")
+            lines.append(
+                f"Dialogue: 0,{_ass_time(ev_start)},"
+                f"{_ass_time(min(ev_end, duration))},Karaoke,,0,0,0,,{body}")
+    return "\n".join(lines) + "\n"
 
 
 def subtitle_line_limit(w: int, h: int, subtitle_style: str = 'clean') -> int:
@@ -286,11 +417,19 @@ def _caption_frame(req: ExportRequest, spec: Dict[str, Any], video: Path) -> tup
 
 def _build_filter(req: ExportRequest, spec: Dict[str, Any], srt_path: Optional[Path],
                   title_path: Optional[Path], font: Optional[Path], subtitle_style: str = "clean",
-                  frame: Optional[tuple[int, int]] = None) -> Optional[str]:
+                  frame: Optional[tuple[int, int]] = None,
+                  ass_path: Optional[Path] = None) -> Optional[str]:
     layout = req.layout or spec["layout"]
     parts = _layout_filters(layout, spec.get("w"), spec.get("h"))
     last = "base" if parts else "0:v"
-    if srt_path is not None:
+    if ass_path is not None:
+        from backend.services.studio.packaging_render import FONT_DIR
+        nxt = "sub"
+        parts.append(
+            f"[{last}]ass={_escape_filter_path(ass_path)}:fontsdir={_escape_filter_path(FONT_DIR)}[{nxt}]"
+        )
+        last = nxt
+    elif srt_path is not None:
         style = SUBTITLE_STYLES.get(subtitle_style, SUBTITLE_STYLES["clean"])
         width, height = frame or (spec.get("w"), spec.get("h"))
         if width and height and height > width:
@@ -418,6 +557,12 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
             # Edge default instead of failing the whole export.
             edge_voice_note = f"Edge 配音 {narr_voice!r} 不可用，已改用默认配音 {DEFAULT_EDGE_VOICE}"
             narr_voice = DEFAULT_EDGE_VOICE
+    auto_skip_note = None
+    if narr_on and studio and req.narration is None:
+        # Default-on narration is automatic; studio renders keep original audio.
+        # An explicit toggle on a studio clip still errors below (unsupported).
+        narr_on = False
+        auto_skip_note = "auto-narration skipped: studio clips keep original audio"
     if narr_on and studio:
         raise ValueError("Studio 成片暂不支持解说，请使用普通切片导出或关闭解说")
     if studio and req.preset != '1080p60' and not narr_on:
@@ -428,7 +573,7 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
                 'clip_id': req.clip_id, 'title': clip['title'], 'duration_sec': duration,
                 'studio_job_id': clip['studio_job_id'], 'revision': clip['revision'],
                 'width': clip['width'], 'height': clip['height'],
-                'warnings': [*clip['warnings'], '使用已导出的成片，保留原有画幅、文字和声音，不重复渲染']}
+                'warnings': [*clip['warnings'], *([auto_skip_note] if auto_skip_note else []), '使用已导出的成片，保留原有画幅、文字和声音，不重复渲染']}
     video = Path(clip['video_path']) if studio else find_source_video(req.project_id)
     start = 0 if studio else to_seconds(clip["start_time"])
     end = float(clip['duration_sec']) if studio else to_seconds(clip["end_time"])
@@ -436,33 +581,51 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
     warnings: List[str] = []
     if edge_voice_note:
         warnings.append(edge_voice_note)
+    if auto_skip_note:
+        warnings.append(auto_skip_note)
     if studio:
         warnings.append("Studio 成片按 1080p60 重编码，保留已渲染的文字与声音，不重复烧录字幕和标题卡")
     if spec.get("max_sec") and duration > spec["max_sec"]:
         duration = float(spec["max_sec"])
         warnings.append(f"按时长上限截到 {spec['max_sec']}s（{req.preset}）")
-
     title = str(clip.get("generated_title") or clip.get("title") or clip.get("outline") or f"切片{req.clip_id}")
     from backend.core.path_utils import get_project_directory
     out_dir = get_project_directory(req.project_id) / "output" / "exports"
     out_dir.mkdir(parents=True, exist_ok=True)
-    slug = f"{req.clip_id}_{req.preset}"
+    slug_base = f"{req.clip_id}_{req.preset}"
     if not req.subtitles:
-        slug += "_nosub"
+        slug_base += "_nosub"
     if not req.title_card:
-        slug += "_notitle"
+        slug_base += "_notitle"
     if req.layout:
-        slug += f"_{req.layout}"
+        slug_base += f"_{req.layout}"
     if req.subtitles and not studio:
-        slug += '_captions-v3'
+        slug_base += '_captions-v5'
     if req.brand_outro:
-        slug += "_autoclip-outro-v1"
-    slug += "_loudnorm-v1"
-    if narr_on:
-        slug += (f"_narr-v2-{re.sub(r'[^A-Za-z0-9_-]+', '-', narr_engine)}"
-                 f"-{re.sub(r'[^A-Za-z0-9_-]+', '-', narr_voice or 'default')}"
-                 f"-{re.sub(r'[^A-Za-z0-9_-]+', '-', narr_tone or 'explainer')}"
-                 f"-duck{_ncfg.duck_db:g}")
+        slug_base += "_autoclip-outro-v1"
+    slug_base += "_loudnorm-v1"
+    narr_suffix = (f"_narr-v2-{re.sub(r'[^A-Za-z0-9_-]+', '-', narr_engine)}"
+                   f"-{re.sub(r'[^A-Za-z0-9_-]+', '-', narr_voice or 'default')}"
+                   f"-{re.sub(r'[^A-Za-z0-9_-]+', '-', narr_tone or 'explainer')}"
+                   f"-duck{_ncfg.duck_db:g}") if narr_on else ""
+    if narr_on and req.narration is None and not studio:
+        # Default-on narration is automatic: the local AI chooses per clip,
+        # unless a previous export already decided (cache hit = no LLM call,
+        # and the variant stays stable). An explicit per-clip toggle
+        # (Publish page) forces the user's choice and skips the AI.
+        narr_path = out_dir / f"{slug_base}{narr_suffix}.mp4"
+        clean_path = out_dir / f"{slug_base}.mp4"
+        if narr_path.exists() and narr_path.stat().st_size > 0:
+            warnings.append("auto-narration: cached narrated export")
+        elif clean_path.exists() and clean_path.stat().st_size > 0:
+            narr_on = False
+            warnings.append("auto-narration: cached clean export")
+        else:
+            from backend.services.narration import narration_suits
+            narr_on, why = narration_suits(
+                _load_srt_entries(req.project_id), start, start + duration)
+            warnings.append(why)
+    slug = slug_base + (narr_suffix if narr_on else "")
     out_path = out_dir / f"{slug}.mp4"
     meta_path = out_dir / f"{slug}.json"
 
@@ -485,6 +648,7 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
     ):
         tmpdir = Path(scratch)
         srt_file = None
+        ass_file = None
         title_file = None
         frame = None
         narration_plan = None
@@ -500,30 +664,33 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
             warnings.extend(narration_plan["warnings"])
             if req.subtitles:
                 frame = _caption_frame(req, spec, video)
-                narr_srt = tmpdir / "narration.srt"
-                narr_lines = []
-                for _i, _e in enumerate(narration_plan["caption_entries"], 1):
-                    _s = to_seconds(_e["start_time"]) - start
-                    _e2 = to_seconds(_e["end_time"]) - start
-                    narr_lines.append(
-                        f"{_i}\n{to_srt_time(max(0.0, _s))} --> {to_srt_time(max(0.0, _e2))}\n{_e['text']}\n")
-                narr_srt.write_text("\n".join(narr_lines), encoding="utf-8")
-                srt_file = narr_srt
+                narr_words = _clip_words(req.project_id, narration_plan["caption_entries"],
+                                         start, start + duration, use_word_timings=False)
+                if not narr_words:
+                    # No narration text to caption: caption the original speech.
+                    narr_words = _clip_words(req.project_id, _load_srt_entries(req.project_id),
+                                             start, start + duration)
+                if narr_words:
+                    ass_file = tmpdir / "narration.ass"
+                    ass_file.write_text(
+                        build_karaoke_ass(narr_words, frame[0], frame[1], duration),
+                        encoding="utf-8")
         if narration_plan is None and req.subtitles and not studio:
             entries = _load_srt_entries(req.project_id)
-            # The line budget and the font size must describe the same frame.
             frame = _caption_frame(req, spec, video)
-            body = slice_srt(entries, start, start + duration, subtitle_line_limit(*frame))
-            if body:
-                srt_file = tmpdir / "clip.srt"
-                srt_file.write_text(body, encoding="utf-8")
+            words = _clip_words(req.project_id, entries, start, start + duration)
+            if words:
+                ass_file = tmpdir / "clip.ass"
+                ass_file.write_text(
+                    build_karaoke_ass(words, frame[0], frame[1], duration),
+                    encoding="utf-8")
             else:
                 warnings.append("没有可用字幕，成片不烧字")
         if req.title_card and not studio and font:
             title_file = tmpdir / "title.txt"
             title_file.write_text(title[:40], encoding="utf-8")
 
-        built = _build_filter(req, spec, srt_file, title_file if req.title_card else None, font, frame=frame)
+        built = _build_filter(req, spec, srt_file, title_file if req.title_card else None, font, frame=frame, ass_path=ass_file)
         ffmpeg = get_ffmpeg_path()
         temp_output = Path(staged) / 'content.mp4'
         from backend.services import render_limits

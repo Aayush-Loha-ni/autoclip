@@ -1,0 +1,4 @@
+Montserrat-ExtraBold.ttf is a static instance (wght pinned to 800) of the
+Montserrat variable font, licensed under the SIL Open Font License 1.1.
+The maintained family is by Julieta Ulanovsky and Pablo Impallari.
+Bundled for the hardcoded karaoke caption style in publish_export.py.

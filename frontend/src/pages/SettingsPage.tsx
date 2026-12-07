@@ -8,6 +8,7 @@ import { diagnosticsApi, settingsApi } from '../services/api'
 import AIModelSettings from '../features/settings/AIModelSettings'
 import OutputBrandingSetting from '../features/settings/OutputBrandingSetting'
 import OutputCaptionsSetting from '../features/settings/OutputCaptionsSetting'
+import OutputNarrationSetting from '../features/settings/OutputNarrationSetting'
 import ExportDirectorySetting from '../features/settings/ExportDirectorySetting'
 import FeedbackDialog from '../components/FeedbackDialog'
 import PublishSettings from '../components/PublishSettings'
@@ -294,6 +295,7 @@ const AppSection: React.FC<{ analyticsOn: boolean; onAnalyticsChange: (on: boole
         </Row>
         <OutputBrandingSetting />
         <OutputCaptionsSetting />
+        <OutputNarrationSetting />
         <ExportDirectorySetting desktop={desktop} />
         {(desktop || appUpdate.preview) && (
           <>

@@ -934,6 +934,70 @@ def _last_audible_seconds(path: Path, threshold: float = 0.01) -> float:
     return 0.0
 
 
+_DECIDE_PROMPT = (
+    "You decide whether adding AI voice-over narration (ducked under the original "
+    "audio) would improve this short clip. Narration helps when the clip is mostly "
+    "visual, sparse or confusing without context, has dead air, or needs setup. "
+    "It hurts when the value is fast banter, punchlines, timing, or dense dialogue "
+    "talking over it would destroy. Judge from transcript density and content. "
+    'Output JSON only: {"use_narration": true/false, "reason": "<=10 words>"}'
+)
+
+
+def narration_suits(entries, clip_start: float, clip_end: float) -> tuple[bool, str]:
+    """Local-AI decision (+ heuristic fallback): should this clip be narrated?
+
+    Returns (use_narration, reason). The reason is export metadata, phrased for
+    the manifest/QA trail rather than end viewers.
+    """
+    lines: list[str] = []
+    words = 0
+    speech = 0.0
+    for e in entries or []:
+        try:
+            s, t = _entry_times(e)
+        except Exception:  # noqa: BLE001 - bad rows are skipped
+            continue
+        if t <= clip_start or s >= clip_end:
+            continue
+        text = str(e.get("text") or "").strip()
+        if not text:
+            continue
+        lines.append(text)
+        words += len(text.split())
+        speech += min(t, clip_end) - max(s, clip_start)
+    dur = max(0.1, clip_end - clip_start)
+    if not lines:
+        return False, "auto-narration: no dialogue in clip"
+    wps = words / dur
+    coverage = min(1.0, speech / dur)
+    data = {
+        "duration_sec": round(dur, 1),
+        "words": words,
+        "words_per_sec": round(wps, 2),
+        "speech_coverage": round(coverage, 2),
+        "transcript": lines[:40],
+    }
+    try:
+        from backend.services.studio.intelligence import text_json
+        try:
+            result = text_json(_DECIDE_PROMPT, data)
+        except Exception:  # noqa: BLE001 - direct endpoint, same as generate_script
+            result = _direct_llm_json(_DECIDE_PROMPT, data)
+        if isinstance(result, dict) and "use_narration" in result:
+            raw = result["use_narration"]
+            use = raw if isinstance(raw, bool) else (
+                str(raw).strip().lower() in ("true", "yes", "1")
+                if isinstance(raw, str) else bool(raw))
+            reason = str(result.get("reason") or "")[:80]
+            return use, f"auto-narration {'yes' if use else 'no'}: {reason}".rstrip(": ")
+    except Exception:  # noqa: BLE001 - heuristic fallback below
+        pass
+    use = wps < 2.4 or coverage < 0.55
+    return use, (f"auto-narration heuristic {'yes' if use else 'no'} "
+                 f"({wps:.1f} wps, coverage {coverage:.0%})")
+
+
 def prepare_narration(*, entries, clip_start: float, clip_end: float, ffmpeg: str,
                       workdir: Path, engine=None, engine_name: str | None = None,
                       voice: str | None = None, tone: str = "explainer",

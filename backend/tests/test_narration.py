@@ -45,6 +45,30 @@ def test_generate_script_falls_back_to_source_when_llm_fails(monkeypatch):
     assert warnings
 
 
+def test_narration_suits_uses_local_ai(monkeypatch):
+    import backend.services.studio.intelligence as intel
+    monkeypatch.setattr(intel, "text_json",
+                        lambda p, d: {"use_narration": False, "reason": "dense banter"})
+    use, why = narr.narration_suits(_entries((0.0, 3.0, "fast banter here now")), 0.0, 3.0)
+    assert use is False and "dense banter" in why
+
+
+def test_narration_suits_heuristic_fallback(monkeypatch):
+    import backend.services.studio.intelligence as intel
+
+    def boom(p, d):
+        raise RuntimeError("llm down")
+
+    monkeypatch.setattr(intel, "text_json", boom)
+    monkeypatch.setattr(narr, "_direct_llm_json", boom)
+    dense = _entries((0.0, 2.0, "one two three four five six seven eight nine ten eleven twelve"))
+    use, why = narr.narration_suits(dense, 0.0, 2.0)
+    assert use is False and "heuristic" in why
+    sparse = _entries((0.0, 1.0, "just two words"))
+    use, why = narr.narration_suits(sparse, 0.0, 10.0)
+    assert use is True and "heuristic" in why
+
+
 class FakeEngine:
     name = "fake"
 

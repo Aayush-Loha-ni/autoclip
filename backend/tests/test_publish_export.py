@@ -126,26 +126,48 @@ def test_captions_are_sized_for_the_frame_they_are_burned_on(data_dir, tmp_path,
     monkeypatch.setattr(export, 'load_clip_meta', lambda *_: {'id': '1', 'title': 't', 'start_time': '00:00:00,000', 'end_time': '00:00:01,000'})
     monkeypatch.setattr(export, '_load_srt_entries', lambda _: [{'start_time': '00:00:00,000', 'end_time': '00:00:01,000', 'text': '字幕'}])
     seen = {}
-    slice_srt, build_filter = export.slice_srt, export._build_filter
+    build_karaoke, build_filter = export.build_karaoke_ass, export._build_filter
 
-    def record_limit(entries, start, end, line_limit=None):
-        seen['limit'] = line_limit
-        return slice_srt(entries, start, end, line_limit)
+    def record_ass(words, width, height, duration):
+        seen['size'] = (width, height)
+        seen['ass'] = build_karaoke(words, width, height, duration)
+        return seen['ass']
 
     def record_graph(*args, **kwargs):
         built = build_filter(*args, **kwargs)
         seen['graph'] = built[0]
         return built
 
-    monkeypatch.setattr(export, 'slice_srt', record_limit)
+    monkeypatch.setattr(export, 'build_karaoke_ass', record_ass)
     monkeypatch.setattr(export, '_build_filter', record_graph)
     result = export.export_clip(export.ExportRequest('frame', '1', preset=preset, subtitles=True, title_card=False, layout=layout))
 
     assert (result['height'] > result['width']) == portrait
-    assert seen['limit'] == export.subtitle_line_limit(result['width'], result['height'])
-    # `clean` is Fontsize=16; a portrait frame burns it at 0.47 of that.
-    assert ('Fontsize=7.5,' in seen['graph']) == portrait
-    assert ('Fontsize=16,' in seen['graph']) != portrait
+    # Karaoke ASS is authored at the burned frame's own resolution.
+    assert seen['size'] == (result['width'], result['height'])
+    assert 'ass=' in seen['graph']
+    assert f"PlayResX: {result['width']}" in seen['ass']
+    assert 'Karaoke,Montserrat,' in seen['ass']
+    assert '\\1c&H003DD9FF&' in seen['ass']  # yellow active word
+
+
+def test_karaoke_ass_highlights_spoken_word():
+    from backend.services import publish_export as export
+    words = [("Hello", 0.0, 0.4), ("wide", 0.4, 0.8), ("world", 0.8, 1.3)]
+    ass = export.build_karaoke_ass(words, 1080, 1920, 1.3)
+    assert 'Karaoke,Montserrat,80,' in ass
+    assert ',672,1' in ass  # MarginV lifts the lowest line to ~1248px
+    assert ass.count('&H003DD9FF&') >= 3  # one highlight step per word
+    starts = [l.split(',')[1] for l in ass.splitlines() if l.startswith('Dialogue:')]
+    assert starts == sorted(starts) and len(starts) == 3
+
+
+def test_clip_words_even_split_without_timings():
+    from backend.services import publish_export as export
+    entries = [{"start_time": "00:00:10,000", "end_time": "00:00:12,000", "text": "one two three four"}]
+    words = export._clip_words("no-such-project", entries, 10.0, 12.0, use_word_timings=False)
+    assert [w[0] for w in words] == ["one", "two", "three", "four"]
+    assert words[0][1] == 0.0 and words[-1][2] == 2.0
 
 
 @pytest.mark.skipif(not shutil.which('ffmpeg'), reason='本机没有 ffmpeg')
@@ -162,6 +184,21 @@ def test_studio_1080p60_reencodes_final_file_without_double_text(data_dir, tmp_p
     output=export.export_clip(export.ExportRequest('spec','studio-1','1080p60'))
     assert (output['width'],output['height'],output['fps']) == (1920,1080,60)
     assert '不重复烧录' in output['warnings'][0]
+
+
+@pytest.mark.skipif(not shutil.which('ffmpeg'), reason='本机没有 ffmpeg')
+def test_studio_export_default_narration_skips_instead_of_raising(data_dir, tmp_path, monkeypatch):
+    from backend.services import output_narration as narr_cfg
+    from backend.services import publish_export as export
+    monkeypatch.setattr(narr_cfg, 'load_settings',
+                        lambda: narr_cfg.NarrationSettings(enabled=True, engine='kokoro'))
+    video = tmp_path / 'studio final.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x180:rate=30:duration=1',
+                    '-c:v', 'libx264', str(video)], check=True)
+    monkeypatch.setattr(export, 'load_clip_meta', lambda *_: {'source_type': 'studio', 'video_path': str(video), 'title': 'finished', 'duration_sec': 1, 'warnings': [], 'studio_job_id': 'job-1', 'revision': 1, 'width': 320, 'height': 180, 'fps': 30})
+    output = export.export_clip(export.ExportRequest('spec', 'studio-1', preset='original'))
+    assert output['path'] == str(video)
+    assert any('auto-narration skipped' in w for w in output['warnings'])
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="本机没有 ffmpeg")

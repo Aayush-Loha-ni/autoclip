@@ -16,6 +16,7 @@ import {
   type TemplateCatalogItem,
 } from './templateCatalogClient'
 import TemplateCloneModal from './TemplateCloneModal'
+import OutputNarrationSetting from '../settings/OutputNarrationSetting'
 
 type InputKind = 'mouse' | 'keyboard'
 type Trigger = 'hover' | 'focus' | 'keyboard' | 'button' | 'select'
@@ -905,5 +906,8 @@ export default function EditingStylePicker({
       </div>
     )}
     {intelMac && <p className="studio-muted studio-style-intel">{t('editing_style.intel_mac')}</p>}
+    <div className="ac-rows">
+      <OutputNarrationSetting />
+    </div>
   </fieldset>
 }
