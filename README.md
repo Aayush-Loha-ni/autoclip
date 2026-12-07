@@ -1,7 +1,8 @@
-> **Fork with direct YouTube upload** — This fork adds a native YouTube Data API connector on top of upstream AutoClip: **Connect YouTube** in Settings → Publish (paste your own free Google OAuth client JSON, authorize in browser), direct uploads with scheduling, audio-evidence scoring, a post-upload stats learning loop, and a batch published-links collector (app history + optional channel sync, copy-all).
+> **Fork with direct YouTube upload + automatic updates** — This fork adds a native YouTube Data API connector on top of upstream AutoClip: **Connect YouTube** in Settings → Publish (paste your own free Google OAuth client JSON, authorize in browser), direct uploads with scheduling, audio-evidence scoring, a post-upload stats learning loop, and a batch published-links collector (app history + optional channel sync, copy-all).
 >
-> **Download:** grab the Windows installer from [Releases](https://github.com/Aayush-Loha-ni/autoclip/releases) (`AutoClip-Desktop-*-x64-setup.exe`, unsigned).
-> **Details:** see [README_YOUTUBE.md](README_YOUTUBE.md) and credits in [NOTICE-GRAFTS.md](NOTICE-GRAFTS.md). The app's built-in updater is disabled in this fork so it never overwrites the graft with a stock build.
+> **Latest fork release: [v1.7.1-fork.1](https://github.com/Aayush-Loha-ni/autoclip/releases/tag/v1.7.1-fork.1)** — signed Windows installer (`AutoClip-Desktop-1.7.1-fork.1-x64-setup.exe`), based on **upstream v1.7.0** plus this fork's karaoke captions and AI-chosen narration (see [Fork additions](#fork-additions-youtube-graft-main) below).
+> **Download:** grab the Windows installer from [Releases](https://github.com/Aayush-Loha-ni/autoclip/releases). Installed fork apps **auto-update from this fork's releases** (automatic check once a day at startup, or manually in Settings → Check for updates) — never from stock upstream builds, so fork features are preserved.
+> **Details:** see [README_YOUTUBE.md](README_YOUTUBE.md) and credits in [NOTICE-GRAFTS.md](NOTICE-GRAFTS.md).
 
 ---
 
@@ -310,6 +311,8 @@ Browse 16+ clips, covers, and post copy in the **[Showcase →](https://autoclip
 2. Open **Settings**, pick a cloud provider (or start Ollama / LM Studio), test the connection, and save — or click **Try the built-in example** with no API key.
 3. Paste a video link, drop a file, or switch to **Live Replay** to connect OBS or import a stream recording. Pick your platforms and click **Generate**.
 
+> **This fork:** use the signed Windows installer from [fork Releases](https://github.com/Aayush-Loha-ni/autoclip/releases/latest) (latest: v1.7.1-fork.1). It auto-updates to future fork releases; stock upstream installers do not include the fork features below. Manual check anytime: **Settings → Check for updates**.
+
 > **New to AutoClip?** Follow the **[2-Minute Desktop Quickstart (with UI GIFs) →](docs/QUICKSTART.en.md)** — step-by-step setup with zero paid configuration needed.
 
 > Installers are built publicly on GitHub Actions (`Desktop Build`) with `build-provenance.json` SHA-256 verification. First launch on an unsigned build: on **macOS** run `xattr -dr com.apple.quarantine "/Applications/AutoClip Desktop.app"` (or *System Settings → Privacy &amp; Security → Open Anyway*); on **Windows** click **More info → Run anyway** on SmartScreen. See **[Code Signing &amp; Verification Policy](CODE_SIGNING.md)** (notarization tracked in [#119](https://github.com/zhouxiaoka/autoclip/issues/119)).
@@ -419,6 +422,8 @@ Measured on an Apple Silicon Mac (LLM cost estimated with `qwen-plus`; excludes 
 
 This fork builds on upstream AutoClip with:
 
+- **Up to date with upstream v1.7.0** (merged Dec 7, 2026; shipped in fork release **v1.7.1-fork.1**) — upstream's reliability release: multi-candidate provider failover with cross-provider escape and pause-and-resume checkpoints, 2-second save-time JSON/vision probes with one-click model autofix, a "never come home empty-handed" fallback chain (platform auto-captions, cloud↔local ASR mutual fallback, deterministic local quick-cut fallback), and desktop/download/render hardening (wake locks, disk prechecks, YouTube client ladder with rollback, per-clip retry with partial delivery).
+- **Automatic fork sync & signed releases** — an hourly external timer (Cloudflare Worker cron in `fork-sync-worker/`) dispatches the **Fork Upstream Sync** workflow, which merges upstream `main`, runs a test gate, bumps the fork version (`<upstream+1>-fork.N`), and publishes a signed Windows installer + `latest.json`. In-fork schedules are kept as a 6-hour backup. Merge conflicts stop the run safely for manual resolution instead of guessing. Installed apps auto-update from these fork releases.
 - **Direct YouTube upload** — connect your own channel (OAuth client you create yourself) and publish or schedule Shorts without Upload-Post.
 - **Karaoke captions** — every standard export burns word-timed captions in a bundled Montserrat ExtraBold (~80px at 1080×1920): white phrase text with the spoken word highlighted yellow, placed in the Shorts-safe band. Studio template renders keep their template captions.
 - **AI-chosen narration** — optional AI voice-over (Kokoro, Edge TTS, or a local voice-clone server) applied only where the local model judges it helps the clip; dense dialogue and punchline-timed moments are skipped automatically. Controls live under the editing-style picker and in Settings → Application; the per-clip Publish page can force on/off. Narrated publishes need YouTube's "Altered content" disclosure.
