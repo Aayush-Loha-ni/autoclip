@@ -22,6 +22,20 @@ projects. Your installed AutoClip app was not modified.
    in one batch (from app history, optionally merged with the channel's
    current uploads) and copy them to the clipboard.
 
+4. **Karaoke captions, built in** — every standard export now burns
+   word-by-word captions into the picture: bundled Montserrat ExtraBold
+   (~80px on a 1080×1920 Short), white phrase text with the spoken word
+   highlighted yellow, sitting in YouTube's safe band above the UI. No
+   settings page to configure — it is simply the export look. Studio
+   template renders keep their own designed captions.
+5. **AI-chosen narration** — turn narration on (under the editing-style
+   picker, or Settings → Application) and the local AI decides per clip
+   whether voice-over helps; dense dialogue and punchline timing are
+   skipped automatically. Engines: Kokoro, Edge TTS, or your own local
+   voice-clone server. The per-clip Publish page can still force it on
+   or off. If you publish a narrated clip, set YouTube Studio's
+   "Altered content" AI disclosure.
+
 ## Before first use: your own free Google connection
 
 YouTube requires every app to identify itself with a free "client" key that
@@ -43,6 +57,10 @@ a personal channel.
 - Backend code for all three additions is in place and covered by 42
   automated tests (all passing, using fake YouTube responses — no real
   upload was made to your channel).
+- Karaoke captions and AI-chosen narration (items 4–5) are in place and
+  covered by backend tests in `backend/tests/test_publish_export.py` and
+  `backend/tests/test_narration.py`. Like the YouTube button, they reach
+  the installed app after the next packaged build.
 - The **Connect YouTube button is built** (Publish Settings → YouTube card,
   plus a "Post to YouTube" button on the publish page). The desktop
   installer is not rebuilt yet, so the button appears after the next

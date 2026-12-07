@@ -2890,5 +2890,6 @@
   "已保留当前进度，充值或切换 Key 后点击「继续」即可断点续跑": "Fortschritt gespeichert. Guthaben aufladen oder API-Key wechseln und auf Weiter klicken, um ab dem Checkpoint fortzufahren.",
   "字幕识别暂不可用，已自动切换为画面分析继续制作。": "Untertiteltranskription ist vorübergehend nicht verfügbar; automatisch auf visuelle Analyse umgeschaltet, um fortzufahren.",
   "settings.certified.badge": "Empfohlen · Bewährt",
-  "settings.certified.weak_model_hint": "Dieses Modell neigt bei strukturierter Clip-Analyse eher zu Timeouts oder Formatfehlern. Für höhere Zuverlässigkeit wählen Sie ein als Empfohlen · Bewährt markiertes Modell."
+  "settings.certified.weak_model_hint": "Dieses Modell neigt bei strukturierter Clip-Analyse eher zu Timeouts oder Formatfehlern. Für höhere Zuverlässigkeit wählen Sie ein als Empfohlen · Bewährt markiertes Modell.",
+  "开启后由本地 AI 按条判断是否需要解说：对白稠密、笑点靠时机的片段自动跳过。单条成片仍可在发布页强制开关。": "Wenn aktiviert, entscheidet die lokale KI pro Clip, ob Narration passt – dichter Dialog und Pointe-Timing werden automatisch übersprungen. Einzelne Clips lassen sich auf der Publish-Seite erzwingen."
 }

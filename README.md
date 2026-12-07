@@ -407,6 +407,19 @@ Measured on an Apple Silicon Mac (LLM cost estimated with `qwen-plus`; excludes 
 
 ---
 
+## Fork additions (youtube-graft-main)
+
+This fork builds on upstream AutoClip with:
+
+- **Direct YouTube upload** — connect your own channel (OAuth client you create yourself) and publish or schedule Shorts without Upload-Post.
+- **Karaoke captions** — every standard export burns word-timed captions in a bundled Montserrat ExtraBold (~80px at 1080×1920): white phrase text with the spoken word highlighted yellow, placed in the Shorts-safe band. Studio template renders keep their template captions.
+- **AI-chosen narration** — optional AI voice-over (Kokoro, Edge TTS, or a local voice-clone server) applied only where the local model judges it helps the clip; dense dialogue and punchline-timed moments are skipped automatically. Controls live under the editing-style picker and in Settings → Application; the per-clip Publish page can force on/off. Narrated publishes need YouTube's "Altered content" disclosure.
+- **Audio-aware scoring & view feedback** — loudness/onset/dialogue-density evidence feeds clip scoring, and post-upload view stats can suggest scoring tweaks (suggestions only; nothing changes automatically).
+
+Plain-English details and setup: [README_YOUTUBE.md](README_YOUTUBE.md).
+
+---
+
 ## FAQ
 
 <details>

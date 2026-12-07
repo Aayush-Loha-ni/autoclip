@@ -2890,5 +2890,6 @@
   "已保留当前进度，充值或切换 Key 后点击「继续」即可断点续跑": "Progreso guardado. Recarga o cambia tu clave API y haz clic en Continuar para reanudar desde el punto guardado.",
   "字幕识别暂不可用，已自动切换为画面分析继续制作。": "La transcripción de subtítulos no está disponible temporalmente; se cambió automáticamente al análisis visual para continuar.",
   "settings.certified.badge": "Recomendado · Probado",
-  "settings.certified.weak_model_hint": "Este modelo tiende más a agotarse o devolver salida inválida en análisis estructurado. Para mayor fiabilidad, elige un modelo marcado como Recomendado · Probado."
+  "settings.certified.weak_model_hint": "Este modelo tiende más a agotarse o devolver salida inválida en análisis estructurado. Para mayor fiabilidad, elige un modelo marcado como Recomendado · Probado.",
+  "开启后由本地 AI 按条判断是否需要解说：对白稠密、笑点靠时机的片段自动跳过。单条成片仍可在发布页强制开关。": "Al activarlo, la IA local decide por clip si la narración encaja: el diálogo denso y los remates quedan fuera automáticamente. Un clip suelto se puede forzar desde su página de publicación."
 }

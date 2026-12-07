@@ -2890,5 +2890,6 @@
   "已保留当前进度，充值或切换 Key 后点击「继续」即可断点续跑": "Đã lưu tiến trình. Nạp tiền hoặc đổi API key rồi nhấn Tiếp tục để chạy tiếp từ điểm dừng.",
   "字幕识别暂不可用，已自动切换为画面分析继续制作。": "Nhận dạng phụ đề tạm thời không khả dụng; đã tự động chuyển sang phân tích hình ảnh để tiếp tục.",
   "settings.certified.badge": "Khuyên dùng · Ổn định",
-  "settings.certified.weak_model_hint": "Mô hình này dễ gặp quá thời gian hoặc lỗi định dạng khi cắt video có cấu trúc. Để ổn định hơn, hãy ưu tiên mô hình có nhãn Khuyên dùng · Ổn định."
+  "settings.certified.weak_model_hint": "Mô hình này dễ gặp quá thời gian hoặc lỗi định dạng khi cắt video có cấu trúc. Để ổn định hơn, hãy ưu tiên mô hình có nhãn Khuyên dùng · Ổn định.",
+  "开启后由本地 AI 按条判断是否需要解说：对白稠密、笑点靠时机的片段自动跳过。单条成片仍可在发布页强制开关。": "Khi bật, AI cục bộ quyết định theo từng clip xem lời thuyết minh có phù hợp không — hội thoại dày và nhịp câu đùa tự động bị bỏ qua. Một clip có thể ép bật/tắt ở trang Publish."
 }

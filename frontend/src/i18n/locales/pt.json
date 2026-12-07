@@ -2890,5 +2890,6 @@
   "已保留当前进度，充值或切换 Key 后点击「继续」即可断点续跑": "Progresso salvo. Recarregue ou troque sua chave de API e clique em Continuar para retomar do ponto salvo.",
   "字幕识别暂不可用，已自动切换为画面分析继续制作。": "A transcrição de legendas está temporariamente indisponível; alternamos automaticamente para análise visual para continuar.",
   "settings.certified.badge": "Recomendado · Comprovado",
-  "settings.certified.weak_model_hint": "Este modelo tem maior chance de expirar ou falhar em análises estruturadas. Para mais estabilidade, prefira um modelo marcado como Recomendado · Comprovado."
+  "settings.certified.weak_model_hint": "Este modelo tem maior chance de expirar ou falhar em análises estruturadas. Para mais estabilidade, prefira um modelo marcado como Recomendado · Comprovado.",
+  "开启后由本地 AI 按条判断是否需要解说：对白稠密、笑点靠时机的片段自动跳过。单条成片仍可在发布页强制开关。": "Quando ativado, a IA local decide por clipe se a narração cabe — diálogos densos e momentos de punchline são ignorados automaticamente. Um clipe pode ser forçado na sua página de publicação."
 }

@@ -2890,5 +2890,6 @@
   "已保留当前进度，充值或切换 Key 后点击「继续」即可断点续跑": "İlerleme kaydedildi. Bakiye yükleyin veya API anahtarınızı değiştirin, ardından kaldığınız yerden devam etmek için Devam Et'e tıklayın.",
   "字幕识别暂不可用，已自动切换为画面分析继续制作。": "Altyazı tanıma geçici olarak kullanılamıyor; devam etmek için otomatik olarak görsel analize geçildi.",
   "settings.certified.badge": "Önerilen · Kanıtlanmış",
-  "settings.certified.weak_model_hint": "Bu model yapılandırılmış klip analizinde zaman aşımına veya biçim hatasına daha yatkındır. Daha kararlı sonuç için Önerilen · Kanıtlanmış bir model seçin."
+  "settings.certified.weak_model_hint": "Bu model yapılandırılmış klip analizinde zaman aşımına veya biçim hatasına daha yatkındır. Daha kararlı sonuç için Önerilen · Kanıtlanmış bir model seçin.",
+  "开启后由本地 AI 按条判断是否需要解说：对白稠密、笑点靠时机的片段自动跳过。单条成片仍可在发布页强制开关。": "Açıldığında, yerel yapay zeka her klip için anlatımın uygun olup olmadığına karar verir — yoğun diyaloglar ve espri zamanlaması otomatik atlanır. Tek bir klip Yayın sayfasından zorla açılıp kapatılabilir."
 }
