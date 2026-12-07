@@ -71,9 +71,11 @@ PIPELINE_STAGES = {"INGEST", "SUBTITLE", "ANALYZE", "HIGHLIGHT", "EXPORT", "DONE
 
 
 def studio_error_code(error: Exception) -> str:
-    from backend.core.project_cancellation import ServiceRestarted
+    from backend.core.project_cancellation import JobStopped, ServiceRestarted
     if type(error).__name__ == "JobDurationExceeded":
         return "job_budget"
+    if isinstance(error, JobStopped):
+        return 'cancelled'
     if isinstance(error, ServiceRestarted):
         return 'service_restarted'
     if type(error).__name__ == "QuotaExhausted":
@@ -83,8 +85,13 @@ def studio_error_code(error: Exception) -> str:
         return code if isinstance(code, str) and code in STUDIO_ERROR_CODES else "provider_error"
     from backend.services.studio.intelligence import VisionRequestError
     from backend.pipeline.failures import PipelineFailure
-    if isinstance(error, (VisionRequestError, PipelineFailure)) and error.code in STUDIO_ERROR_CODES:
-        return error.code
+    if isinstance(error, (VisionRequestError, PipelineFailure)):
+        if error.code in STUDIO_ERROR_CODES:
+            return error.code
+        if error.code == "vision_unsupported":
+            return "validation"
+        if error.code == "insufficient_quota":
+            return "provider_error"
     from backend.core.failure_attribution import frozen_error_code
     frozen = frozen_error_code(error)  # the code a redaction boundary froze (timeout/connection)
     if frozen in STUDIO_ERROR_CODES:
@@ -132,8 +139,22 @@ def studio_error_code(error: Exception) -> str:
         PydanticValidationError = ()
     if PydanticValidationError and isinstance(error, PydanticValidationError):
         return "invalid_response"
+    if type(error).__name__ in ("DownloadError", "ExtractorError"):
+        from backend.utils import download_recovery
+        text = str(error or "")
+        mapped = download_recovery._link_failure(text) or download_recovery.classify_download_error_text(text)
+        if mapped and mapped[0] in STUDIO_ERROR_CODES:
+            return mapped[0]
+        lowered = text.lower()
+        if any(tok in lowered for tok in ("http error 403", "http error 412", "http error 429", "sign in", "cookies", "login", "captcha", "bot", "private", "age-restricted", "confirm your age")):
+            return "source_blocked"
+        if any(tok in lowered for tok in ("http error 404", "http error 410", "not found", "unavailable", "removed", "deleted")):
+            return "source_not_found"
+        return "source_unreadable"
     if isinstance(error, ValueError):
         return "validation"
+    if type(error) is RuntimeError and str(error).startswith("渲染镜头失败"):
+        return "frame_extract_failed"
     io_code = _local_io_code(error)
     if io_code:
         return io_code
@@ -236,6 +257,8 @@ def studio_failure_context(error: Exception, phase: str) -> dict:
         out["upstream_error_type"] = "insufficient_quota"
         out["quota_precheck"] = getattr(error, "quota_precheck", "exhausted") or "exhausted"
         out["billable_calls_before_failure"] = 0
+    elif getattr(error, "code", None) == "insufficient_quota" and "upstream_error_type" not in out:
+        out["upstream_error_type"] = "insufficient_quota"
     return out
 
 
