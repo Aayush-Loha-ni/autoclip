@@ -1,6 +1,6 @@
 > **Fork with direct YouTube upload + automatic updates** — This fork adds a native YouTube Data API connector on top of upstream AutoClip: **Connect YouTube** in Settings → Publish (paste your own free Google OAuth client JSON, authorize in browser), direct uploads with scheduling, audio-evidence scoring, a post-upload stats learning loop, and a batch published-links collector (app history + optional channel sync, copy-all).
 >
-> **Latest fork release: [v1.7.1-fork.1](https://github.com/Aayush-Loha-ni/autoclip/releases/tag/v1.7.1-fork.1)** — signed Windows installer (`AutoClip-Desktop-1.7.1-fork.1-x64-setup.exe`), based on **upstream v1.7.0** plus this fork's karaoke captions and AI-chosen narration (see [Fork additions](#fork-additions-youtube-graft-main) below).
+> **Latest fork release: [v1.7.1-fork.4](https://github.com/Aayush-Loha-ni/autoclip/releases/tag/v1.7.1-fork.4)** — signed Windows installer (`AutoClip-Desktop-1.7.1-fork.4-x64-setup.exe`), based on **upstream v1.7.0** plus the latest upstream fixes through Dec 8, 2026 and this fork's karaoke captions and AI-chosen narration (see [What's new in v1.7.1-fork.4](#whats-new-in-v171-fork4-dec-8-2026)).
 > **Download:** grab the Windows installer from [Releases](https://github.com/Aayush-Loha-ni/autoclip/releases). Installed fork apps **auto-update from this fork's releases** (automatic check once a day at startup, or manually in Settings → Check for updates) — never from stock upstream builds, so fork features are preserved.
 > **Details:** see [README_YOUTUBE.md](README_YOUTUBE.md) and credits in [NOTICE-GRAFTS.md](NOTICE-GRAFTS.md).
 
@@ -21,9 +21,9 @@
 <br>
 
 <p>
-  <a href="https://github.com/zhouxiaoka/autoclip/releases/latest"><img src="https://img.shields.io/github/v/release/zhouxiaoka/autoclip?style=flat-square&color=4F46E5" alt="GitHub release" height="20"></a>&nbsp;
+  <a href="https://github.com/Aayush-Loha-ni/autoclip/releases/latest"><img src="https://img.shields.io/github/v/release/Aayush-Loha-ni/autoclip?style=flat-square&color=4F46E5" alt="GitHub release" height="20"></a>&nbsp;
   <a href="https://github.com/zhouxiaoka/autoclip/stargazers"><img src="https://img.shields.io/github/stars/zhouxiaoka/autoclip?style=flat-square&color=FFD700&logo=github&logoColor=white&label=Stars" alt="GitHub stars" height="20"></a>&nbsp;
-  <a href="https://github.com/zhouxiaoka/autoclip/releases"><img src="https://img.shields.io/github/downloads/zhouxiaoka/autoclip/total?style=flat-square&color=10B981" alt="Downloads" height="20"></a>&nbsp;
+  <a href="https://github.com/Aayush-Loha-ni/autoclip/releases"><img src="https://img.shields.io/github/downloads/Aayush-Loha-ni/autoclip/total?style=flat-square&color=10B981" alt="Downloads" height="20"></a>&nbsp;
   <img src="https://img.shields.io/badge/Languages-20-0EA5E9?style=flat-square" alt="20 Languages" height="20">&nbsp;
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="License: MIT" height="20"></a>
 </p>
@@ -48,7 +48,7 @@
   &nbsp;&middot;&nbsp;
   <a href="https://autoclip.tv/en/templates/"><strong>Template Gallery (36)</strong></a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/zhouxiaoka/autoclip/releases/latest"><strong>Download</strong></a>
+  <a href="https://github.com/Aayush-Loha-ni/autoclip/releases/latest"><strong>Download (fork)</strong></a>
   &nbsp;&middot;&nbsp;
   <a href="https://autoclip.tv/en/features/game-streams/"><strong>Live Replays (v1.6)</strong></a>
   &nbsp;&middot;&nbsp;
@@ -301,17 +301,17 @@ Browse 16+ clips, covers, and post copy in the **[Showcase →](https://autoclip
 
 | Use case | Recommended setup | Requirements |
 | :--- | :--- | :--- |
-| **Desktop app (easiest)** | Download `.dmg` / `-setup.exe` from [Releases](https://github.com/zhouxiaoka/autoclip/releases/latest) | Apple Silicon macOS or Windows 10/11 x64 (Python &amp; FFmpeg bundled) |
+| **Desktop app (easiest, this fork)** | Download the signed Windows `-setup.exe` (v1.7.1-fork.4) from [fork Releases](https://github.com/Aayush-Loha-ni/autoclip/releases/latest) | Windows 10/11 x64 (Python &amp; FFmpeg bundled); macOS builds are upstream-only |
 | **AI agents / CLI / MCP** | `uvx autoclip-mcp` or `npx skills add zhouxiaoka/autoclip` | Python 3.10+ (3.11 recommended) &amp; FFmpeg |
 | **Self-hosted / Linux / Intel Mac** | `docker compose up -d --build` | Docker &amp; Compose v2 |
 
 ### 1. Desktop App
 
-1. Download the latest installer from **[GitHub Releases](https://github.com/zhouxiaoka/autoclip/releases/latest)** (`aarch64.dmg` for Apple Silicon macOS, `x64-setup.exe` for Windows). Portable Python and FFmpeg are bundled.
+1. Download the latest installer from **[this fork's GitHub Releases](https://github.com/Aayush-Loha-ni/autoclip/releases/latest)** (`AutoClip-Desktop-*-x64-setup.exe` for Windows, signed; latest: v1.7.1-fork.4). Portable Python and FFmpeg are bundled. (macOS `aarch64.dmg` builds remain available from [upstream releases](https://github.com/zhouxiaoka/autoclip/releases/latest).)
 2. Open **Settings**, pick a cloud provider (or start Ollama / LM Studio), test the connection, and save — or click **Try the built-in example** with no API key.
 3. Paste a video link, drop a file, or switch to **Live Replay** to connect OBS or import a stream recording. Pick your platforms and click **Generate**.
 
-> **This fork:** use the signed Windows installer from [fork Releases](https://github.com/Aayush-Loha-ni/autoclip/releases/latest) (latest: v1.7.1-fork.1). It auto-updates to future fork releases; stock upstream installers do not include the fork features below. Manual check anytime: **Settings → Check for updates**.
+> **This fork:** use the signed Windows installer from [fork Releases](https://github.com/Aayush-Loha-ni/autoclip/releases/latest) (latest: v1.7.1-fork.4). It auto-updates to future fork releases; stock upstream installers do not include the fork features below. Manual check anytime: **Settings → Check for updates**.
 
 > **New to AutoClip?** Follow the **[2-Minute Desktop Quickstart (with UI GIFs) →](docs/QUICKSTART.en.md)** — step-by-step setup with zero paid configuration needed.
 
@@ -356,7 +356,7 @@ To build a local MCPB bundle without publishing, run `python scripts/pack_mcpb.p
 ### 3. Docker / Web
 
 ```bash
-git clone https://github.com/zhouxiaoka/autoclip.git
+git clone https://github.com/Aayush-Loha-ni/autoclip.git
 cd autoclip
 cp env.example .env
 mkdir -p data logs uploads
@@ -476,12 +476,18 @@ Grateful to the open-source and startup programs powering AutoClip's engineering
 
 This fork builds on upstream AutoClip with:
 
-- **Up to date with upstream v1.7.0** (merged Dec 7, 2026; shipped in fork release **v1.7.1-fork.1**) — upstream's reliability release: multi-candidate provider failover with cross-provider escape and pause-and-resume checkpoints, 2-second save-time JSON/vision probes with one-click model autofix, a "never come home empty-handed" fallback chain (platform auto-captions, cloud↔local ASR mutual fallback, deterministic local quick-cut fallback), and desktop/download/render hardening (wake locks, disk prechecks, YouTube client ladder with rollback, per-clip retry with partial delivery).
+- **Up to date with upstream v1.7.0+** (latest merge Dec 8, 2026; shipped in fork release **v1.7.1-fork.4**) — upstream's reliability release: multi-candidate provider failover with cross-provider escape and pause-and-resume checkpoints, 2-second save-time JSON/vision probes with one-click model autofix, a "never come home empty-handed" fallback chain (platform auto-captions, cloud↔local ASR mutual fallback, deterministic local quick-cut fallback), and desktop/download/render hardening (wake locks, disk prechecks, YouTube client ladder with rollback, per-clip retry with partial delivery).
 - **Automatic fork sync & signed releases** — an hourly external timer (Cloudflare Worker cron in `fork-sync-worker/`) dispatches the **Fork Upstream Sync** workflow, which merges upstream `main`, runs a test gate, bumps the fork version (`<upstream+1>-fork.N`), and publishes a signed Windows installer + `latest.json`. In-fork schedules are kept as a 6-hour backup. Merge conflicts stop the run safely for manual resolution instead of guessing. Installed apps auto-update from these fork releases.
 - **Direct YouTube upload** — connect your own channel (OAuth client you create yourself) and publish or schedule Shorts without Upload-Post.
 - **Karaoke captions** — every standard export burns word-timed captions in a bundled Montserrat ExtraBold (~80px at 1080×1920): white phrase text with the spoken word highlighted yellow, placed in the Shorts-safe band. Studio template renders keep their template captions.
 - **AI-chosen narration** — optional AI voice-over (Kokoro, Edge TTS, or a local voice-clone server) applied only where the local model judges it helps the clip; dense dialogue and punchline-timed moments are skipped automatically. Controls live under the editing-style picker and in Settings → Application; the per-clip Publish page can force on/off. Narrated publishes need YouTube's "Altered content" disclosure.
 - **Audio-aware scoring & view feedback** — loudness/onset/dialogue-density evidence feeds clip scoring, and post-upload view stats can suggest scoring tweaks (suggestions only; nothing changes automatically).
+
+### What's new in v1.7.1-fork.4 (Dec 8, 2026)
+
+- **Latest upstream sync (19 fixes merged)** — studio editor playback and caption-editing improvements, Chinese subtitle-track matching by script, and multilingual packaging fixes; NLE export fixes (fractional-rate EDL cut points, no duplicated burned-in source captions); backend hardening (per-project store locks, queue/event-loop deadlock fixes, subprocess hardening, LLM cross-provider failover repairs); publish-kit ZIP cross-filesystem safety and a guard for partial connector overviews.
+- **Leaner, faster app** — upstream slimming rounds retire the legacy manual workbench and dead code (with a legacy-project → Studio draft/job migration bridge), de-duplicate the template catalog SDK/renderers, and replace Celery/Redis with a durable single-kernel task queue; the frontend lazy-loads locales and routes (~76% smaller bundle) with poller/editor lag fixes; Tauri gains macOS sidecar-shutdown and IPC security hardening plus Windows upgrade cleanup.
+- **Fork merge resolutions** — caption rendering now uses upstream's ASR word-timing alignment together with this fork's karaoke uppercase styling and larger caption sizing; publish pages keep direct YouTube upload alongside upstream's defensive connector handling; narration settings and narration export options are preserved through upstream's API refactor.
 
 Plain-English details and setup: [README_YOUTUBE.md](README_YOUTUBE.md).
 
