@@ -80,7 +80,14 @@ function coverPlatform(platforms: string[]): 'bilibili' | 'douyin' {
   return 'bilibili'
 }
 
-function settleJob(
+export function localizePublishWarning(text: string): string {
+  if (text.includes('could not be verified')) return t('无法验证此次上传的 YouTube 已更改内容声明，如有需要请在 YouTube Studio 中检查并设置。')
+  if (text.includes('blocked worldwide')) return t('YouTube Shorts 超过 60 秒且存在版权声明时会被全球屏蔽——含权属不明音乐的切片请保持在 60 秒以内，或改用已授权音频。')
+  if (text.includes('Altered-content disclosure')) return t('发布网关无法设置 YouTube 的「已更改内容」声明，请在 YouTube Studio 中手动设置。')
+  return text
+}
+
+export function settleJob(
   job: PublishJobView | BilibiliJobView | ZernioPublishJobView | BlueskyPublishJobView | YoutubeJobView,
   later: boolean,
 ): {
@@ -96,18 +103,22 @@ function settleJob(
   const loose = job as {
     warning?: string
     warnings?: string[]
+    export_warnings?: string[]
     result?: { warning?: string; warnings?: string[]; export_warnings?: string[] }
   }
   const warningParts: string[] = []
   const addWarnings = (values?: string | string[] | null) => {
     for (const value of Array.isArray(values) ? values : values ? [values] : []) {
       const text = value?.trim()
-      if (text && !warningParts.includes(text)) warningParts.push(text)
+      if (!text) continue
+      const localized = localizePublishWarning(text)
+      if (!warningParts.includes(localized)) warningParts.push(localized)
     }
   }
   addWarnings(loose.result?.export_warnings)
   addWarnings(loose.result?.warnings)
   addWarnings(loose.result?.warning)
+  addWarnings(loose.export_warnings)
   addWarnings(loose.warnings)
   addWarnings(loose.warning)
   const warning = warningParts.length
@@ -116,7 +127,8 @@ function settleJob(
   if (job.status === 'failed') {
     const accepted = Boolean('accepted_post_id' in job && job.accepted_post_id)
     const reconnectHint = 'reconnect' in job && job.reconnect ? ` ${t("请到设置页重新连接 YouTube。")}` : ''
-    return { pending: false, failed: true, scheduled: false, accepted, results: [], error: job.error ? job.error + reconnectHint : reconnectHint.trim() || undefined }
+    const failedError = job.error ? job.error + reconnectHint : reconnectHint.trim() || undefined
+    return { pending: false, failed: true, scheduled: false, accepted, results: [], error: warning ? (failedError ? `${failedError}；${warning}` : warning) : failedError }
   }
   if (job.status === 'queued' || job.status === 'running') {
     return { pending: true, failed: false, scheduled: false, accepted: false, results: [] }
@@ -169,7 +181,7 @@ function settleJob(
       scheduled: false,
       accepted,
       results,
-      error: remoteError || warning,
+      error: remoteError ? (warning && !remoteError.includes(warning) ? `${remoteError}；${warning}` : remoteError) : warning,
     }
   }
   return { pending: true, failed: false, scheduled: false, accepted: false, results: [] }
@@ -403,22 +415,26 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
         } catch {
           // Fall back to legacy Upload-Post + Bilibili endpoints when /connectors is unavailable.
         }
-        const [cfg, bili] = await Promise.all([
+        const fallbackReq = overviewReqRef.current
+        const [cfg, bili, ytCfg] = await Promise.all([
           uploadPostApi.getConfig(),
           bilibiliApi.getConfig(),
+          (async () => { try { return await youtubeApi.getConfig() } catch { return null } })(),
         ])
-        if (cancelled || runId.current !== session) return
+        if (cancelled || runId.current !== session || overviewReqRef.current !== fallbackReq) return
         setConfigured(cfg.configured)
         setBiliConfigured(bili.configured)
+        setYtConnected(Boolean(ytCfg?.connected))
         if (bili.partitions?.length) setBiliPartitions(bili.partitions)
         let list: UploadPostProfile[] = []
         let next = ''
         if (cfg.configured) {
           const res = await uploadPostApi.profiles()
-          if (cancelled || runId.current !== session) return
+          if (cancelled || runId.current !== session || overviewReqRef.current !== fallbackReq) return
           list = res.profiles || []
           next = list.some((p) => p.username === cfg.user) ? cfg.user : (list[0]?.username || cfg.user || '')
         }
+        if (overviewReqRef.current !== fallbackReq) return
         setProfiles(list)
         setUser(next)
         const connected = list.find((p) => p.username === next)?.connected_platforms || []
@@ -590,7 +606,8 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
       let failed = startupFailures.length > 0
       let scheduled = false
       let anyAccepted = false
-      let msg = startupErrors[0] || ''
+      const msgParts: string[] = []
+      if (startupErrors[0]) msgParts.push(startupErrors[0])
       const merged: PlatformResult[] = [...startupFailures]
       for (const outcome of settledOutcomesRef.current.values()) {
         if (outcome.failed) failed = true
@@ -598,9 +615,10 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
         if (outcome.accepted || outcome.scheduled || outcome.results.some((r) => r.success || r.fallback_to_inbox)) {
           anyAccepted = true
         }
-        if (outcome.error) msg = outcome.error
+        if (outcome.error && !msgParts.includes(outcome.error)) msgParts.push(outcome.error)
         merged.push(...outcome.results)
       }
+      const msg = msgParts.join('；')
       const stillPending = activeTracksRef.current.size > 0
       setResults(merged)
       if (pollErr && stillPending) {
@@ -837,7 +855,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
           await projectApi.downloadExport(projectId, started.job_id)
           setPercent(100)
           const warns = job.result?.warnings
-          if (warns?.length) setError([...warns.slice(0, 3), ...(warns.length > 3 ? [`+${warns.length - 3} more`] : [])].join('；'))
+          if (warns?.length) setError([...warns.map(localizePublishWarning).slice(0, 3), ...(warns.length > 3 ? [`+${warns.length - 3} more`] : [])].join('；'))
           return
         }
         if (job.status === 'failed') {

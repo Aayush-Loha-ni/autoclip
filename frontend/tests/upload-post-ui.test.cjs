@@ -22,6 +22,7 @@ const {
 test('the publish page renders vertical accounts as 9:16 and horizontal-only accounts as original', () => {
   assert.equal(renderPreset([]), 'douyin')
   assert.equal(renderPreset(['youtube']), 'shorts')
+  assert.equal(renderPreset(['tiktok']), 'douyin')
   assert.equal(renderPreset(['youtube', 'tiktok']), 'douyin')
   assert.equal(renderPreset(['youtube', 'instagram']), 'shorts')
   assert.equal(renderPreset(['tiktok', 'youtube', 'linkedin']), 'douyin')

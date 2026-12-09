@@ -28,7 +28,7 @@ function loadResolver(storage) {
   return module.exports
 }
 test('locale detection respects saved preference, regional variants and ordered system languages', () => {
-  const {resolveLanguage} = loadResolver({getItem:()=>null})
+  const {resolveLanguage} = loadResolver({getItem:()=>null, length:0, key:()=>null})
   assert.equal(resolveLanguage('fr', ['es-MX']), 'fr')
   for (const tag of ['es-MX','es-419','es-ES']) assert.equal(resolveLanguage('system', [tag]), 'es')
   for (const tag of ['pt-BR','pt-PT']) assert.equal(resolveLanguage(null, [tag]), 'pt')
@@ -50,13 +50,18 @@ test('locale detection respects saved preference, regional variants and ordered 
   assert.equal(resolveLanguage(null, ['sv-SE']), 'en')
 })
 test('unavailable or corrupt storage falls back to English; explicit system choice is kept', () => {
+  const mockStorage = (map) => ({
+    getItem: (key) => Object.hasOwn(map, key) ? map[key] : null,
+    length: Object.keys(map).length,
+    key: (index) => Object.keys(map)[index] ?? null,
+  })
   assert.equal(loadResolver({getItem:()=>{throw Error('denied')}}).readPreference(), 'en')
-  assert.equal(loadResolver({getItem:()=> 'unknown', length:0}).readPreference(), 'en')
-  assert.equal(loadResolver({getItem:()=> 'unknown', length:1}).readPreference(), 'system')
-  assert.equal(loadResolver({getItem:()=> null, length:0}).readPreference(), 'en')
-  assert.equal(loadResolver({getItem:()=> null, length:1}).readPreference(), 'system')
-  assert.equal(loadResolver({getItem:()=> 'ko', length:1}).readPreference(), 'ko')
-  assert.equal(loadResolver({getItem:()=> 'system', length:1}).readPreference(), 'system')
+  assert.equal(loadResolver(mockStorage({'autoclip.language':'unknown'})).readPreference(), 'system')
+  assert.equal(loadResolver(mockStorage({})).readPreference(), 'en')
+  assert.equal(loadResolver(mockStorage({'autoclip.draft-store':'{}'})).readPreference(), 'system')
+  assert.equal(loadResolver(mockStorage({'unrelated-key':'1'})).readPreference(), 'en')
+  assert.equal(loadResolver(mockStorage({'autoclip.language':'ko'})).readPreference(), 'ko')
+  assert.equal(loadResolver(mockStorage({'autoclip.language':'system'})).readPreference(), 'system')
 })
 test('every catalog covers exactly the same messages and preserves interpolation variables', () => {
   const keys = Object.keys(catalogs.zh).sort()

@@ -33,7 +33,8 @@ export function platformLabel(platform: string): string {
  * upload_post_publisher.pick_preset and the frontend): one shared render
  * must satisfy every selected platform, so solo youtube -> shorts;
  * youtube present with tiktok -> douyin; youtube with other verticals
- * but no tiktok -> shorts; no youtube -> existing logic below.
+ * but no tiktok -> shorts; vertical platforms without youtube ->
+ * douyin; bilibili without any of the above -> bilibili; else original.
  */
 export function renderPreset(platforms: string[]): 'shorts' | 'douyin' | 'bilibili' | 'original' {
   if (platforms.includes('youtube')) {

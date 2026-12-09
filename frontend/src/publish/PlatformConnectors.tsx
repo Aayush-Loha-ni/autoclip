@@ -1084,7 +1084,7 @@ export const PlatformConnectors: React.FC<{
                 size="sm"
                 variant={card.connected ? 'default' : 'cta'}
                 onClick={() => setAuthTarget(
-                  card.platform === 'youtube' && (card.gateway === 'zernio' || card.gateway === 'upload_post')
+                  (card.platform === 'youtube' || card.platform === 'bluesky') && (card.gateway === 'zernio' || card.gateway === 'upload_post')
                     ? 'overseas'
                     : card.platform as AuthDialogTarget,
                 )}

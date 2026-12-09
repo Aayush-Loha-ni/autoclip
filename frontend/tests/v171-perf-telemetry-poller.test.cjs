@@ -253,7 +253,7 @@ test('socialPublishErrorCode classifies publish failures to allowlisted error_co
   assert.equal(captured[0].name, 'social_publish_finished')
   assert.equal(captured[0].props.error_code, 'authentication')
 
-  const publishPageSrc = readSrc('features/publish/usePublishExecution.ts')
+  const publishPageSrc = readSrc('pages/PublishClipPage.tsx')
   assert.match(publishPageSrc, /socialPublishErrorCode/)
   assert.match(publishPageSrc, /error_code/)
 })
@@ -341,6 +341,8 @@ test('SettingsPage keeps AIModelSettings mounted in hidden div across tab switch
         settingsApi: {
           getPrivacy: async () => ({ crash_reports: false }),
           getLabs: async () => ({ automotion_enabled: false, style_clone_enabled: false, labs_ui_forced: false }),
+          getOutputNarration: async () => null,
+          setOutputNarration: async () => {},
         },
         diagnosticsApi: { consent: async () => ({ diagnostics: false, media: false, full_original: false }) },
       },

@@ -131,6 +131,7 @@ test('PlatformConnectors authorizes Zernio once and lights up multiple overseas 
       notifyConnectorsChanged: () => {},
     },
     './uploadPostApi': { uploadPostApi: {} },
+    './youtubeApi': { youtubeApi: { getConfig: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }), saveClient: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }), connectUrl: async () => ({ auth_url: '' }), links: async () => ({ count: 0, links: [], text: '' }), clearAccount: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }) } },
     './bilibiliApi': { bilibiliApi: {} },
   })
   host = document.body.appendChild(document.createElement('div'))
@@ -173,7 +174,8 @@ test('PublishClipPage authorizes an unconnected platform in place without naviga
       getProject: async () => ({ id: 'p1' }),
       getClips: async () => [{ id: 'c1', project_id: 'p1', title: 'Clip 1' }],
       getClipVideoUrl: () => 'data:video/mp4;base64,',
-    } },
+    }, settingsApi: { getOutputNarration: async () => null }, mediaUrl: (value) => value },
+    '../publish/youtubeApi': { youtubeApi: { getConfig: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }), start: async () => ({ job_id: 'yt-1' }), job: async () => ({ status: 'submitted' }) } },
     '../analytics/studio': { socialPublishObserved: () => {}, socialPublishOutcome: () => 'success' },
     '../analytics/observer': { workflow: { generation: () => 1, active: () => false, context: () => ({}) } },
     '../i18n': { default: { language: 'zh' }, t: key => key },
@@ -259,6 +261,7 @@ test('PlatformConnectors renders native SVG brand logos for all 12 platforms', a
     './guide': { publishGuideHref: () => 'https://example.com/guide' },
     './bilibiliApi': { bilibiliApi: {} },
     './uploadPostApi': { uploadPostApi: {} },
+    './youtubeApi': { youtubeApi: { getConfig: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }), saveClient: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }), connectUrl: async () => ({ auth_url: '' }), links: async () => ({ count: 0, links: [], text: '' }), clearAccount: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }) } },
     './connectors.css': {},
     './connectorsApi': {
       connectorsApi: { getOverview: async () => makeOverview() },
@@ -297,6 +300,7 @@ test('PlatformAuthDialog shows peer Zernio and Upload-Post tabs and defaults to 
         },
       },
     },
+    './youtubeApi': { youtubeApi: { getConfig: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }), saveClient: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }), connectUrl: async () => ({ auth_url: '' }), links: async () => ({ count: 0, links: [], text: '' }), clearAccount: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }) } },
     './connectors.css': {},
     './connectorsApi': {
       connectorsApi: { getOverview: async () => makeOverview() },

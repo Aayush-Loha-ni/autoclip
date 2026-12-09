@@ -25,11 +25,15 @@ export function readPreference(): LanguagePreference {
     const value = localStorage.getItem(LANGUAGE_STORAGE_KEY)
     if (value === 'system') return 'system'
     if (supportedLanguages.includes(value as Language)) return value as Language
-    // No explicit choice yet: users who already have data in storage keep
-    // the pre-upgrade browser-detection behavior ('system'); a fresh
-    // install (empty storage) defaults to English. Unknown stored values
-    // are treated like no stored key.
-    return localStorage.length > 0 ? 'system' : 'en'
+    // No explicit choice yet: users who already have autoclip.* data in
+    // storage keep the pre-upgrade browser-detection behavior ('system');
+    // a fresh install (no autoclip.* keys) defaults to English. Unknown
+    // stored values are treated like no stored key.
+    let hasExistingData = false
+    for (let i = 0; i < localStorage.length; i += 1) {
+      if (localStorage.key(i)?.startsWith('autoclip.')) { hasExistingData = true; break }
+    }
+    return hasExistingData ? 'system' : 'en'
   } catch { /* Storage may be unavailable. */ }
   return 'en'
 }

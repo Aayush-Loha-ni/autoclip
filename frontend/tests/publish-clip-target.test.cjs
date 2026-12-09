@@ -61,7 +61,17 @@ async function mount({ rows = [other], complete = false, cover = emptyCover, con
   }
   const route = require('react-router-dom')
   const { PublishClip, default: PublishClipPage } = loadTs(src('pages/PublishClipPage.tsx'), {
-    '../services/api': { projectApi },
+    '../services/api': {
+      projectApi: {
+        ...projectApi,
+        startClipExport: async () => ({ job_id: 'export-1' }),
+        getExportJob: async () => ({ status: 'completed', percent: 100, result: {} }),
+        downloadExport: async () => {},
+      },
+      settingsApi: { getOutputNarration: async () => null },
+      mediaUrl: (value) => value,
+    },
+    '../publish/youtubeApi': { youtubeApi: { getConfig: async () => ({ connected: false }), start: async () => { throw new Error('youtube stub') }, job: async () => ({ status: 'completed' }) } },
     '../analytics/studio': {}, '../analytics/observer': { workflow: { generation: () => 1, active: () => false } },
     '../i18n': { default: { language: 'zh' }, t: key => key }, 'react-i18next': { useTranslation() {} },
     'react-router-dom': routed ? route : { useNavigate: () => () => {} }, '../ui': ui, './publish-clip.css': {},
@@ -72,7 +82,7 @@ async function mount({ rows = [other], complete = false, cover = emptyCover, con
       start: async () => { calls.publishes++; throw new Error('stub submission') },
     } },
     '../publish/bilibiliApi': { bilibiliApi: { getConfig: async () => ({ configured }) } },
-    '../publish/connectorsApi': { connectorsApi: { getOverview: async () => { throw new Error('legacy stub') } } },
+    '../publish/connectorsApi': { connectorsApi: { getOverview: async () => { throw new Error('legacy stub') } }, onConnectorsChanged: () => () => {} },
     '../publish/PlatformConnectors': { PlatformAuthDialog: () => null, PlatformConnectorsDialog: () => null },
     '../publish/coverApi': { coverApi: {
       get: async (projectId, clipId, platform) => {

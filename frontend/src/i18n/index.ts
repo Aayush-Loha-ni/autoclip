@@ -52,6 +52,7 @@ export { readPreference } from './language'
 const browserLanguages = () => (typeof navigator !== 'undefined' && Array.isArray(navigator.languages) ? navigator.languages : [])
 
 let currentPreference: LanguagePreference = readPreference()
+export function getPreference(): LanguagePreference { return currentPreference }
 const initialLanguage: Language = resolveLanguage(currentPreference, browserLanguages())
 
 void i18n.use(initReactI18next).init({

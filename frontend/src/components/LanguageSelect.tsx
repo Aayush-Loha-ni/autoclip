@@ -2,12 +2,12 @@ import { Select } from 'antd'
 import { GlobalOutlined } from '@ant-design/icons'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { languages, readPreference, setLanguage, t } from '../i18n'
+import { getPreference, languages, setLanguage, t } from '../i18n'
 import type { LanguagePreference } from '../i18n/language'
 
 export default function LanguageSelect() {
   useTranslation()
-  const [preference, setPreference] = useState(readPreference)
+  const [preference, setPreference] = useState(getPreference)
   return (
     <Select
       aria-label={t('界面语言')}

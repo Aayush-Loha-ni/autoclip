@@ -39,6 +39,42 @@ function shownScore(score: number | undefined): number {
   return value <= 1 ? Math.round(value * 100) : Math.round(value)
 }
 
+function localizePublishWarning(text: string): string {
+  if (text.includes('could not be verified')) return t('无法验证此次上传的 YouTube 已更改内容声明，如有需要请在 YouTube Studio 中检查并设置。')
+  if (text.includes('blocked worldwide')) return t('YouTube Shorts 超过 60 秒且存在版权声明时会被全球屏蔽——含权属不明音乐的切片请保持在 60 秒以内，或改用已授权音频。')
+  if (text.includes('Altered-content disclosure')) return t('发布网关无法设置 YouTube 的「已更改内容」声明，请在 YouTube Studio 中手动设置。')
+  return text
+}
+
+type LooseJobWarnings = {
+  warning?: string
+  warnings?: string[]
+  export_warnings?: string[]
+  result?: { warning?: string; warnings?: string[]; export_warnings?: string[] }
+}
+
+function collectJobWarnings(job: unknown, into: string[]): void {
+  const loose = job as LooseJobWarnings
+  const add = (values?: string | string[] | null) => {
+    for (const value of Array.isArray(values) ? values : values ? [values] : []) {
+      const text = value?.trim()
+      if (!text) continue
+      const localized = localizePublishWarning(text)
+      if (!into.includes(localized)) into.push(localized)
+    }
+  }
+  add(loose.result?.export_warnings)
+  add(loose.result?.warnings)
+  add(loose.result?.warning)
+  add(loose.export_warnings)
+  add(loose.warnings)
+  add(loose.warning)
+}
+
+function formatJobWarnings(warnings: string[]): string {
+  return [...warnings.slice(0, 3), ...(warnings.length > 3 ? [`+${warnings.length - 3} more`] : [])].join('；')
+}
+
 function slotWhen(date: Date): string {
   return new Intl.DateTimeFormat(getLocale(), {
     weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -52,6 +88,7 @@ const PublishWeekPage: React.FC = () => {
   const runId = useRef(0)
   const completedStepsRef = useRef<Set<string>>(new Set())
   const activeJobsRef = useRef<Map<string, string>>(new Map())
+  const overviewReqRef = useRef(0)
   const [overview, setOverview] = useState<ConnectorsOverview | null>(null)
   const [clips, setClips] = useState<WeekClip[]>([])
   const [records, setRecords] = useState<WeekRecord[]>([])
@@ -75,6 +112,7 @@ const PublishWeekPage: React.FC = () => {
   const [now] = useState(() => new Date())
 
   const applyOverview = useCallback((data: ConnectorsOverview, autoSelectPlatform?: string) => {
+    overviewReqRef.current += 1
     setOverview(data)
     const resolved = resolveOverviewChannels(data, { includeBluesky: false, includeYoutube: true })
     setConfigured(resolved.upConfigured)
@@ -123,29 +161,34 @@ const PublishWeekPage: React.FC = () => {
           // Fallback to legacy Upload-Post + Bilibili config routes.
         }
 
-        const [cfg, bili] = await Promise.all([
+        const fallbackReq = overviewReqRef.current
+        const [cfg, bili, ytCfg] = await Promise.all([
           uploadPostApi.getConfig(),
           bilibiliApi.getConfig(),
+          (async () => { try { return await youtubeApi.getConfig() } catch { return null } })(),
         ])
-        if (cancelled) return
+        if (cancelled || overviewReqRef.current !== fallbackReq) return
         setConfigured(cfg.configured)
         setBiliConfigured(bili.configured)
+        setYtConnected(Boolean(ytCfg?.connected))
         if (bili.partitions?.length) setBiliPartitions(bili.partitions)
         let connected: string[] = []
         if (cfg.configured) {
           try {
             const res = await uploadPostApi.profiles()
-            if (cancelled) return
+            if (cancelled || overviewReqRef.current !== fallbackReq) return
             const list = res.profiles || []
             const next = list.some((profile) => profile.username === cfg.user) ? cfg.user : (list[0]?.username || cfg.user || '')
             setUser(next)
             connected = list.find((profile) => profile.username === next)?.connected_platforms || []
           } catch (err) {
-            if (cancelled) return
+            if (cancelled || overviewReqRef.current !== fallbackReq) return
             setError(readApiDetail(err, t("发布失败")))
           }
         }
+        if (overviewReqRef.current !== fallbackReq) return
         const available = publishDestinations(connected, bili.configured)
+        if (ytCfg?.connected && !available.includes('youtube')) available.push('youtube')
         setDestinations(available)
         setPlatforms(defaultPlatforms(available))
       } catch (err) {
@@ -218,6 +261,7 @@ const PublishWeekPage: React.FC = () => {
       return
     }
     const session = ++runId.current
+    const runWarnings: string[] = []
     setRunning(true)
     setError(null)
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
@@ -262,6 +306,7 @@ const PublishWeekPage: React.FC = () => {
               return
             }
             if (job.status === 'scheduled' || job.status === 'completed' || job.status === 'submitted') {
+              collectJobWarnings(job, runWarnings)
               activeJobsRef.current.delete(zStepKey)
               submitted = true
               break
@@ -308,6 +353,7 @@ const PublishWeekPage: React.FC = () => {
               return
             }
             if (job.status === 'submitted') {
+              collectJobWarnings(job, runWarnings)
               activeJobsRef.current.delete(upStepKey)
               submitted = true
               break
@@ -352,6 +398,7 @@ const PublishWeekPage: React.FC = () => {
               return
             }
             if (job.status === 'scheduled' || job.status === 'completed') {
+              collectJobWarnings(job, runWarnings)
               activeJobsRef.current.delete(biliStepKey)
               submitted = true
               break
@@ -396,6 +443,7 @@ const PublishWeekPage: React.FC = () => {
               return
             }
             if (job.status === 'scheduled' || job.status === 'completed' || job.status === 'submitted') {
+              collectJobWarnings(job, runWarnings)
               activeJobsRef.current.delete(ytStepKey)
               submitted = true
               break
@@ -410,6 +458,11 @@ const PublishWeekPage: React.FC = () => {
         }
       }
       if (runId.current !== session) return
+      if (runWarnings.length) {
+        setError(formatJobWarnings(runWarnings))
+        setRunning(false)
+        return
+      }
       navigate(`/project/${projectId}/publish?view=calendar`)
     } catch (err) {
       if (runId.current !== session) return

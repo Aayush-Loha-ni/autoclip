@@ -99,6 +99,7 @@ test('PublishSettings QR login via PlatformConnectors polls pending -> scanned -
         notifyConnectorsChanged: () => {},
       },
       './uploadPostApi': { uploadPostApi: {} },
+      './youtubeApi': { youtubeApi: { getConfig: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }), saveClient: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }), connectUrl: async () => ({ auth_url: '' }), links: async () => ({ count: 0, links: [], text: '' }), clearAccount: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }) } },
       './bilibiliApi': { bilibiliApi: {
         startQrLogin: async () => ({ session_id: 'qr1', qr_image: 'data:image/png;base64,AA', expires_in: 180 }),
         pollQrLogin: async () => {
@@ -143,7 +144,7 @@ test('PublishClip passes selected Bilibili partition tid when publishing to bili
       getProject: async () => ({ id: 'p1' }),
       getClips: async () => [{ id: 'c1', project_id: 'p1', title: 'Clip 1' }],
       getClipVideoUrl: () => 'data:video/mp4;base64,',
-    } },
+    }, settingsApi: { getOutputNarration: async () => null }, mediaUrl: (value) => value },
     '../analytics/studio': {},
     '../analytics/observer': { workflow: { generation: () => 1, active: () => false } },
     '../i18n': { default: { language: 'zh' }, t: key => key },
@@ -178,7 +179,7 @@ test('PublishClip passes selected Bilibili partition tid when publishing to bili
     } },
     '../publish/connectorsApi': { connectorsApi: { getOverview: async () => { throw new Error('legacy stub') } } },
     '../publish/PlatformConnectors': { PlatformAuthDialog: () => null, PlatformConnectorsDialog: () => null },
-    '../publish/youtubeApi': { youtubeApi: { start: async () => ({ job_id: 'yt-1' }), job: async () => ({ status: 'submitted' }) } },
+    '../publish/youtubeApi': { youtubeApi: { getConfig: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }), start: async () => ({ job_id: 'yt-1' }), job: async () => ({ status: 'submitted' }) } },
   })
 
   host = document.body.appendChild(document.createElement('div'))
@@ -230,7 +231,7 @@ test('PublishWeekPage supports Bilibili-only accounts and schedules via bilibili
     } },
     '../publish/connectorsApi': { connectorsApi: { getOverview: async () => { throw new Error('legacy stub') } } },
     '../publish/PlatformConnectors': { PlatformAuthDialog: () => null, PlatformConnectorsDialog: () => null },
-    '../publish/youtubeApi': { youtubeApi: { start: async () => ({ job_id: 'yt-1' }), job: async () => ({ status: 'submitted' }) } },
+    '../publish/youtubeApi': { youtubeApi: { getConfig: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }), start: async () => ({ job_id: 'yt-1' }), job: async () => ({ status: 'submitted' }) } },
     '../publish/bilibiliApi': {
       DEFAULT_BILIBILI_PARTITIONS: [{ tid: 21, name: '生活 · 日常' }, { tid: 188, name: '科技 · 科普' }],
       bilibiliApi: {
@@ -281,7 +282,7 @@ test('PublishWeekPage keeps Bilibili selectable when Upload-Post profile loading
     } },
     '../publish/connectorsApi': { connectorsApi: { getOverview: async () => { throw new Error('legacy stub') } } },
     '../publish/PlatformConnectors': { PlatformAuthDialog: () => null, PlatformConnectorsDialog: () => null },
-    '../publish/youtubeApi': { youtubeApi: { start: async () => ({ job_id: 'yt-1' }), job: async () => ({ status: 'submitted' }) } },
+    '../publish/youtubeApi': { youtubeApi: { getConfig: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }), start: async () => ({ job_id: 'yt-1' }), job: async () => ({ status: 'submitted' }) } },
     '../publish/bilibiliApi': {
       DEFAULT_BILIBILI_PARTITIONS: [{ tid: 21, name: '生活 · 日常' }],
       bilibiliApi: {
@@ -324,7 +325,7 @@ test('PublishWeekPage retry after Bilibili failure skips already-accepted Upload
       } },
       '../publish/connectorsApi': { connectorsApi: { getOverview: async () => { throw new Error('legacy stub') } } },
       '../publish/PlatformConnectors': { PlatformAuthDialog: () => null, PlatformConnectorsDialog: () => null },
-      '../publish/youtubeApi': { youtubeApi: { start: async () => ({ job_id: 'yt-1' }), job: async () => ({ status: 'submitted' }) } },
+      '../publish/youtubeApi': { youtubeApi: { getConfig: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }), start: async () => ({ job_id: 'yt-1' }), job: async () => ({ status: 'submitted' }) } },
       '../publish/bilibiliApi': {
         DEFAULT_BILIBILI_PARTITIONS: [{ tid: 21, name: '生活 · 日常' }],
         bilibiliApi: {
@@ -397,7 +398,7 @@ test('PublishWeekPage resumes polling an in-flight Bilibili job after a poll err
       } },
       '../publish/connectorsApi': { connectorsApi: { getOverview: async () => { throw new Error('legacy stub') } } },
       '../publish/PlatformConnectors': { PlatformAuthDialog: () => null, PlatformConnectorsDialog: () => null },
-      '../publish/youtubeApi': { youtubeApi: { start: async () => ({ job_id: 'yt-1' }), job: async () => ({ status: 'submitted' }) } },
+      '../publish/youtubeApi': { youtubeApi: { getConfig: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }), start: async () => ({ job_id: 'yt-1' }), job: async () => ({ status: 'submitted' }) } },
       '../publish/bilibiliApi': {
         DEFAULT_BILIBILI_PARTITIONS: [{ tid: 21, name: '生活 · 日常' }],
         bilibiliApi: {
@@ -451,6 +452,7 @@ test('PlatformAuthDialog handles partial/missing channels in initialOverview wit
       notifyConnectorsChanged: () => {},
     },
     './uploadPostApi': { uploadPostApi: {} },
+    './youtubeApi': { youtubeApi: { getConfig: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }), saveClient: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }), connectUrl: async () => ({ auth_url: '' }), links: async () => ({ count: 0, links: [], text: '' }), clearAccount: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }) } },
     './bilibiliApi': { bilibiliApi: { startQrLogin: async () => ({ session_id: 'qr1', qr_image: '', expires_in: 60 }) } },
   })
   host = document.body.appendChild(document.createElement('div'))
