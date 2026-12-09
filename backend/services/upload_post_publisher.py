@@ -489,9 +489,15 @@ def publish_clip(req: PublishRequest, config: UploadPostConfig | None = None,
                 "Synthetic-media disclosure was requested but this gateway cannot "
                 "set YouTube's Altered-content disclosure — set it manually in YouTube Studio")
 
-    # Same >60s Shorts claim warning as the direct YouTube publisher: it
-    # keys off the resolved preset (or a youtube_shorts studio variant).
-    if "youtube" in platforms and (preset == "shorts" or export.get("preset") == "youtube_shorts"):
+    # Same >60s Shorts claim warning as the direct YouTube publisher. With
+    # a studio variant it keys solely off the resolved export preset /
+    # variant strategy; without one, off the requested/resolved preset.
+    if req.output_variant_id:
+        is_shorts = (export.get("preset") == "youtube_shorts"
+                     or clip.get("strategy_id") == "youtube_shorts")
+    else:
+        is_shorts = preset == "shorts" or export.get("preset") == "youtube_shorts"
+    if "youtube" in platforms and is_shorts:
         try:
             over_60s = float(export.get("duration_sec") or clip.get("duration_sec") or 0) > 60
         except (TypeError, ValueError):

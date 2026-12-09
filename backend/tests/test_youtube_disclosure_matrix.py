@@ -285,6 +285,103 @@ def test_zernio_gateway_shorts_over_60s_warns(monkeypatch, tmp_path):
     assert any(CLAIM_WARNING_FRAGMENT in w for w in result["export_warnings"])
 
 
+def _mock_gateway_variant(monkeypatch, tmp_path, *, strategy_id, duration_sec):
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"x" * 16)
+    variant = {
+        "video_path": str(video),
+        "strategy_id": strategy_id,
+        "warnings": [],
+        "duration_sec": duration_sec,
+        "post": {"title": "Hello", "description": "desc", "tags": []},
+    }
+    monkeypatch.setattr(studio_pub, "output_variant_meta",
+                        lambda pid, vid: variant)
+    def forbidden_export(_req):
+        raise AssertionError("variant publish must not re-export")
+
+    monkeypatch.setattr(pe, "export_clip", forbidden_export)
+    return video
+
+
+def test_upload_post_gateway_variant_douyin_requested_shorts_over_60s_no_warning(monkeypatch, tmp_path):
+    _mock_gateway_variant(monkeypatch, tmp_path, strategy_id="douyin", duration_sec=90)
+    monkeypatch.setattr(up, "_write_record", lambda pid, rec: None)
+
+    class Session:
+        def post(self, *args, **kw):
+            return _Resp({"request_id": "r1", "job_id": "j1", "success": True})
+
+    result = up.publish_clip(
+        up.PublishRequest(project_id="p1", clip_id="c1", platforms=["youtube"],
+                          user="prof", title="Hello", description="desc",
+                          preset="shorts", output_variant_id="v1"),
+        config=up.UploadPostConfig(api_key="k", user="prof"), session=Session())
+    assert not any(CLAIM_WARNING_FRAGMENT in w for w in result["export_warnings"])
+
+
+def test_upload_post_gateway_variant_youtube_shorts_90s_warns(monkeypatch, tmp_path):
+    _mock_gateway_variant(monkeypatch, tmp_path, strategy_id="youtube_shorts", duration_sec=90)
+    monkeypatch.setattr(up, "_write_record", lambda pid, rec: None)
+
+    class Session:
+        def post(self, *args, **kw):
+            return _Resp({"request_id": "r1", "job_id": "j1", "success": True})
+
+    result = up.publish_clip(
+        up.PublishRequest(project_id="p1", clip_id="c1", platforms=["youtube"],
+                          user="prof", title="Hello", description="desc",
+                          preset="douyin", output_variant_id="v1"),
+        config=up.UploadPostConfig(api_key="k", user="prof"), session=Session())
+    assert any(CLAIM_WARNING_FRAGMENT in w for w in result["export_warnings"])
+
+
+def test_zernio_gateway_variant_douyin_requested_shorts_over_60s_no_warning(monkeypatch, tmp_path):
+    _mock_gateway_variant(monkeypatch, tmp_path, strategy_id="douyin", duration_sec=90)
+    monkeypatch.setattr(zernio, "_write_record", lambda pid, rec: None)
+    monkeypatch.setattr(zernio, "_upload_presigned_video",
+                        lambda http, cfg, path: "https://cdn.example/v.mp4")
+
+    class Session:
+        def get(self, *args, **kw):
+            return _Resp({"accounts": [{"_id": "acc1", "platform": "youtube",
+                                          "displayName": "Chan", "status": "active"}]})
+
+        def post(self, *args, **kw):
+            return _Resp({"post": {"_id": "post1", "status": "published"}})
+
+    result = zernio.publish_clip(
+        zernio.ZernioPublishRequest(project_id="p1", clip_id="c1",
+                                    platforms=["youtube"], title="Hello",
+                                    description="desc", visibility="public",
+                                    preset="shorts", output_variant_id="v1"),
+        config=zernio.ZernioConfig(api_key="k"), session=Session())
+    assert not any(CLAIM_WARNING_FRAGMENT in w for w in result["export_warnings"])
+
+
+def test_zernio_gateway_variant_youtube_shorts_90s_warns(monkeypatch, tmp_path):
+    _mock_gateway_variant(monkeypatch, tmp_path, strategy_id="youtube_shorts", duration_sec=90)
+    monkeypatch.setattr(zernio, "_write_record", lambda pid, rec: None)
+    monkeypatch.setattr(zernio, "_upload_presigned_video",
+                        lambda http, cfg, path: "https://cdn.example/v.mp4")
+
+    class Session:
+        def get(self, *args, **kw):
+            return _Resp({"accounts": [{"_id": "acc1", "platform": "youtube",
+                                          "displayName": "Chan", "status": "active"}]})
+
+        def post(self, *args, **kw):
+            return _Resp({"post": {"_id": "post1", "status": "published"}})
+
+    result = zernio.publish_clip(
+        zernio.ZernioPublishRequest(project_id="p1", clip_id="c1",
+                                    platforms=["youtube"], title="Hello",
+                                    description="desc", visibility="public",
+                                    preset="douyin", output_variant_id="v1"),
+        config=zernio.ZernioConfig(api_key="k"), session=Session())
+    assert any(CLAIM_WARNING_FRAGMENT in w for w in result["export_warnings"])
+
+
 def test_youtube_publish_body_inherits_base_with_youtube_defaults():
     from backend.api.v1.publish import (
         BasePublishBody, BilibiliPublishBody, BlueskyPublishBody, PublishBody,

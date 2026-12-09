@@ -114,6 +114,24 @@ def test_submit_body_is_private_by_default_and_truncates_title():
     with pytest.raises(Exception, match="两小时"):
         schedule_unix("2026-09-22T06:00:00", "UTC", now=target.timestamp() - 60)
     assert schedule_unix("2026-09-22T06:00:00", "UTC", now=target.timestamp() - 3 * 3600) == int(target.timestamp())
+    for name in ("GMT", "Etc/GMT", "Universal", "etc/universal", "Zulu", "ETC/ZULU", "GMT0"):
+        assert schedule_unix("2026-09-22T06:00:00", name, now=target.timestamp() - 3 * 3600) == int(target.timestamp()), name
+
+
+def test_schedule_unix_bogus_zone_raises_only_when_tz_database_present(monkeypatch):
+    import zoneinfo
+    from backend.services import bilibili_publisher as bili
+
+    monkeypatch.setattr(bili, "available_timezones", lambda: {"America/New_York"})
+    monkeypatch.setattr(zoneinfo, "available_timezones", lambda: {"America/New_York"})
+    with pytest.raises(bili.BilibiliError, match="Bogus/Zone"):
+        bili.schedule_unix("2099-01-01T00:00:00", "Bogus/Zone", now=0)
+    monkeypatch.setattr(bili, "available_timezones", lambda: set())
+    monkeypatch.setattr(zoneinfo, "available_timezones", lambda: set())
+    # No tz database at all: local-offset fallback, no raise (also for a
+    # named zone such as America/New_York on a bare Windows install).
+    assert isinstance(bili.schedule_unix("2099-01-01T00:00:00", "Bogus/Zone", now=0), int)
+    assert isinstance(bili.schedule_unix("2099-01-01T00:00:00", "America/New_York", now=0), int)
 
 
 def test_upload_walks_preupload_chunks_and_submit(data_dir, tmp_path, monkeypatch):
@@ -218,7 +236,7 @@ def test_cancel_scheduled_deletes_the_manuscript(data_dir):
     assert session.calls[0][0] == "POST"
     assert session.calls[0][1].endswith("/x/web/archive/delete")
     assert session.calls[0][2]["data"]["aid"] == "9"
-    assert json.loads(path.read_text())["status"] == "cancelled"
+    assert json.loads(path.read_text(encoding="utf-8"))["status"] == "cancelled"
 
 
 def test_api_saves_only_a_verified_cookie(data_dir, monkeypatch):

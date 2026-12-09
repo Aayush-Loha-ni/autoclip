@@ -24,11 +24,11 @@ import threading
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 import requests
 
@@ -398,6 +398,41 @@ class ZernioPublishRequest:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
+_available_timezones_orig = available_timezones
+_UTC_ZONE_NAMES = frozenset({
+    "utc", "etc/utc", "gmt", "etc/gmt", "universal", "etc/universal",
+    "zulu", "etc/zulu", "gmt0",
+})
+
+
+def _tz_database_present() -> bool:
+    # Honor a monkeypatched available_timezones (module attr or zoneinfo's).
+    fn = globals().get("available_timezones")
+    if fn is not None and fn is not _available_timezones_orig:
+        return bool(fn())
+    import zoneinfo
+    return bool(zoneinfo.available_timezones())
+
+
+def _resolve_schedule_zone(tz_name: str) -> tzinfo:
+    if tz_name.strip().lower() in _UTC_ZONE_NAMES:
+        return UTC
+    try:
+        return ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError as exc:
+        # Only fall back when the tz database is actually absent (bare
+        # Windows, no tzdata): mirror youtube_publish_service's local-offset
+        # fallback. An unknown key with a present database stays an error.
+        if _tz_database_present():
+            raise ZernioError(f"不认识的时区: {tz_name}", 400) from exc
+        try:
+            return datetime.now().astimezone().tzinfo or UTC
+        except Exception as exc2:  # noqa: BLE001 - keep the clear error below
+            raise ZernioError(f"不认识的时区: {tz_name}", 400) from exc2
+    except ValueError as exc:
+        raise ZernioError(f"不认识的时区: {tz_name}", 400) from exc
+
+
 def _validate_schedule_window(scheduled_date: str, tz_name: str | None) -> None:
     raw = scheduled_date.strip()
     try:
@@ -405,22 +440,7 @@ def _validate_schedule_window(scheduled_date: str, tz_name: str | None) -> None:
     except ValueError as exc:
         raise ZernioError(f"定时时间格式无效: {scheduled_date}", 400) from exc
     if dt.tzinfo is None:
-        tz = UTC
-        if tz_name:
-            try:
-                tz = ZoneInfo(tz_name)
-            except ZoneInfoNotFoundError:
-                # No tzdata (bare Windows): mirror youtube_publish_service's
-                # local-offset fallback instead of hard-failing a valid zone.
-                if tz_name.strip().upper() in ("UTC", "ETC/UTC"):
-                    tz = UTC
-                else:
-                    try:
-                        tz = datetime.now().astimezone().tzinfo or UTC
-                    except Exception as exc:  # noqa: BLE001 - keep the clear error below
-                        raise ZernioError(f"不认识的时区: {tz_name}", 400) from exc
-            except ValueError as exc:
-                raise ZernioError(f"不认识的时区: {tz_name}", 400) from exc
+        tz = _resolve_schedule_zone(tz_name) if tz_name else UTC
         dt = dt.replace(tzinfo=tz)
     now = datetime.now(UTC)
     target_utc = dt.astimezone(UTC)
@@ -630,9 +650,15 @@ def publish_clip(
                 "Synthetic-media disclosure was requested but this gateway cannot "
                 "set YouTube's Altered-content disclosure — set it manually in YouTube Studio")
 
-    # Same >60s Shorts claim warning as the direct YouTube publisher: it
-    # keys off the resolved preset (or a youtube_shorts studio variant).
-    if "youtube" in platforms and (preset == "shorts" or export.get("preset") == "youtube_shorts"):
+    # Same >60s Shorts claim warning as the direct YouTube publisher. With
+    # a studio variant it keys solely off the resolved export preset /
+    # variant strategy; without one, off the requested/resolved preset.
+    if req.output_variant_id:
+        is_shorts = (export.get("preset") == "youtube_shorts"
+                     or clip.get("strategy_id") == "youtube_shorts")
+    else:
+        is_shorts = preset == "shorts" or export.get("preset") == "youtube_shorts"
+    if "youtube" in platforms and is_shorts:
         try:
             over_60s = float(export.get("duration_sec") or clip.get("duration_sec") or 0) > 60
         except (TypeError, ValueError):

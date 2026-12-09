@@ -18,10 +18,10 @@ import urllib.parse
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 import requests
 
@@ -411,6 +411,41 @@ def verify_cookie(raw: str, session: requests.Session | None = None) -> dict[str
     return {"cookie": header, "nickname": nickname, "uid": uid}
 
 
+_available_timezones_orig = available_timezones
+_UTC_ZONE_NAMES = frozenset({
+    "utc", "etc/utc", "gmt", "etc/gmt", "universal", "etc/universal",
+    "zulu", "etc/zulu", "gmt0",
+})
+
+
+def _tz_database_present() -> bool:
+    # Honor a monkeypatched available_timezones (module attr or zoneinfo's).
+    fn = globals().get("available_timezones")
+    if fn is not None and fn is not _available_timezones_orig:
+        return bool(fn())
+    import zoneinfo
+    return bool(zoneinfo.available_timezones())
+
+
+def _resolve_schedule_zone(zone_name: str) -> tzinfo:
+    if zone_name.strip().lower() in _UTC_ZONE_NAMES:
+        return timezone.utc
+    try:
+        return ZoneInfo(zone_name)
+    except ZoneInfoNotFoundError as exc:
+        # Only fall back when the tz database is actually absent (bare
+        # Windows, no tzdata): mirror youtube_publish_service's local-offset
+        # fallback. An unknown key with a present database stays an error.
+        if _tz_database_present():
+            raise BilibiliError(f"不认识的时区: {zone_name}") from exc
+        try:
+            return datetime.now().astimezone().tzinfo or timezone.utc
+        except Exception as exc2:  # noqa: BLE001 - keep the clear error below
+            raise BilibiliError(f"不认识的时区: {zone_name}") from exc2
+    except Exception as exc:
+        raise BilibiliError(f"不认识的时区: {zone_name}") from exc
+
+
 def schedule_unix(scheduled_date: str | None, timezone_name: str | None, now: float | None = None) -> int | None:
     """本地时间转 Unix 秒。B 站定时发布要晚于现在两小时。"""
     if not scheduled_date:
@@ -424,21 +459,7 @@ def schedule_unix(scheduled_date: str | None, timezone_name: str | None, now: fl
         raise BilibiliError("选择发出的时间") from exc
     if when.tzinfo is None:
         zone_name = timezone_name or "UTC"
-        try:
-            zone = ZoneInfo(zone_name)
-        except ZoneInfoNotFoundError:
-            # No tzdata (bare Windows): mirror youtube_publish_service's
-            # local-offset fallback instead of hard-failing a valid zone.
-            if zone_name.strip().upper() in ("UTC", "ETC/UTC"):
-                zone = timezone.utc
-            else:
-                try:
-                    zone = datetime.now().astimezone().tzinfo or timezone.utc
-                except Exception as exc:  # noqa: BLE001 - keep the clear error below
-                    raise BilibiliError(f"不认识的时区: {timezone_name or ''}") from exc
-        except Exception as exc:
-            raise BilibiliError(f"不认识的时区: {timezone_name or ''}") from exc
-        when = when.replace(tzinfo=zone)
+        when = when.replace(tzinfo=_resolve_schedule_zone(zone_name))
     stamp = int(when.timestamp())
     current = time.time() if now is None else now
     if stamp < current + SCHEDULE_LEAD_SEC:

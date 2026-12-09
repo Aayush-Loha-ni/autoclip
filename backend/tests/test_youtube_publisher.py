@@ -1,7 +1,7 @@
 ﻿# -*- coding: utf-8 -*-
 """Tests for backend.services.youtube_publisher (mocked HTTP, no network)."""
 from backend.services.youtube_publisher import *  # noqa: F401,F403
-from backend.services.youtube_publisher import _HALTING, _access_token, _resume_offset  # noqa: F401
+from backend.services.youtube_publisher import _HALTING, _access_token, _google_error, _resume_offset  # noqa: F401
 import tempfile  # noqa: E402
 import unittest  # noqa: E402
 from unittest import mock  # noqa: E402
@@ -96,6 +96,25 @@ class BuildMetadataTests(unittest.TestCase):
         build_metadata("Ok", "", [], "public", future, False, "22")
 
 
+class GoogleErrorTests(unittest.TestCase):
+    def test_malformed_error_shapes_do_not_raise(self):
+        cases = [
+            ({"error": {"errors": ["x"], "message": "m1"}}, "", "m1"),
+            ({"error": {"errors": "oops", "message": "m2"}}, "", "m2"),
+            ({"error": {"errors": [{"reason": ""}], "details": [None],
+                        "message": "m3"}}, "", "m3"),
+            ({"error": {"details": "oops", "message": "m4"}}, "", "m4"),
+            ({"error": {"errors": [{"reason": "quotaExceeded"}],
+                        "details": [None, "x"], "message": "m5"}},
+             "quotaExceeded", "m5"),
+        ]
+        for payload, reason, message in cases:
+            with self.subTest(payload=payload):
+                err = _google_error(_FakeResponse(400, payload))
+                self.assertEqual(err["reason"], reason)
+                self.assertEqual(err["message"], message)
+
+
 class TokenRefreshTests(unittest.TestCase):
     def test_refresh_then_cached(self):
         with tempfile.TemporaryDirectory() as d:
@@ -166,7 +185,7 @@ _VIDEO_JSON = {"id": "VID1",
 
 class UploadTests(unittest.TestCase):
     def _run_upload(self, data_dir, put_effects, readback_privacy="public",
-                    contains_synthetic_media=False):
+                    contains_synthetic_media=False, post_effects=None):
         _test_config(data_dir)
         clip = Path(data_dir) / "clip.mp4"
         clip.write_bytes(b"abcdefghij")  # 10 bytes, one chunk either way
@@ -174,7 +193,10 @@ class UploadTests(unittest.TestCase):
         readback = _FakeResponse(200, {"items": [
             {"status": {"privacyStatus": readback_privacy}}]})
         progress = []
-        with mock.patch.object(requests, "post", return_value=init) as mpost, \
+        post_patch = (mock.patch.object(requests, "post", side_effect=post_effects)
+                      if post_effects is not None
+                      else mock.patch.object(requests, "post", return_value=init))
+        with post_patch as mpost, \
                 mock.patch.object(requests, "put", side_effect=put_effects) as mput, \
                 mock.patch.object(requests, "get", return_value=readback), \
                 mock.patch.object(time, "sleep") as msleep:
@@ -274,6 +296,28 @@ class UploadTests(unittest.TestCase):
             self.assertTrue(result["synthetic_media_verified"])
             self.assertEqual(mput.call_count, 3)
             msleep.assert_called_once()
+
+    def test_synthetic_followup_401_force_refresh_retry_verified(self):
+        with tempfile.TemporaryDirectory() as d:
+            update_ok = _FakeResponse(200, {"id": "VID1", "status": {
+                "containsSyntheticMedia": True}})
+            init = _FakeResponse(200, headers={"Location": "https://upload.example/s"})
+            token_resp = _FakeResponse(200, {"access_token": "fresh-token",
+                                             "expires_in": 3600})
+            result, _, mpost, mput, _ = self._run_upload(
+                d, [_FakeResponse(200, _VIDEO_JSON),
+                    _FakeResponse(401, {"error": {
+                        "errors": [{"reason": "authError"}], "message": "expired"}}),
+                    update_ok],
+                contains_synthetic_media=True,
+                post_effects=[init, token_resp])
+            self.assertTrue(result["synthetic_media_verified"])
+            self.assertEqual(mput.call_count, 3)  # chunk + 401 update + retry
+            self.assertEqual(mput.call_args_list[2].kwargs["headers"]["Authorization"],
+                             "Bearer fresh-token")
+            self.assertEqual(mpost.call_count, 2)  # init + forced token refresh
+            self.assertEqual(mpost.call_args_list[1].kwargs["data"]["grant_type"],
+                             "refresh_token")
 
     def test_synthetic_followup_absent_field_unverified(self):
         with tempfile.TemporaryDirectory() as d:

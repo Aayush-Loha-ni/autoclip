@@ -449,3 +449,26 @@ def test_local_record_write_error_after_remote_acceptance_preserves_non_failed_s
     assert b_res["status"] == "completed"
     assert b_res["url"].endswith("/post/3kdisk")
     assert "warning" in b_res
+
+
+def test_zernio_gmt_aliases_resolve_to_utc_offset_zero():
+    for name in ("GMT", "Etc/GMT", "Universal", "etc/universal", "Zulu",
+                 "ETC/ZULU", "GMT0", "utc", "Etc/UTC"):
+        zone = zernio._resolve_schedule_zone(name)
+        assert datetime(2026, 1, 1, tzinfo=zone).utcoffset() == timedelta(0), name
+
+
+def test_zernio_bogus_zone_raises_only_when_tz_database_present(monkeypatch):
+    import zoneinfo
+
+    future = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%S")
+    monkeypatch.setattr(zernio, "available_timezones", lambda: {"America/New_York"})
+    monkeypatch.setattr(zoneinfo, "available_timezones", lambda: {"America/New_York"})
+    with pytest.raises(zernio.ZernioError, match="Bogus/Zone"):
+        zernio._validate_schedule_window(future, "Bogus/Zone")
+    monkeypatch.setattr(zernio, "available_timezones", lambda: set())
+    monkeypatch.setattr(zoneinfo, "available_timezones", lambda: set())
+    # No tz database at all: local-offset fallback, no raise (also for a
+    # named zone such as America/New_York on a bare Windows install).
+    zernio._validate_schedule_window(future, "Bogus/Zone")
+    zernio._validate_schedule_window(future, "America/New_York")

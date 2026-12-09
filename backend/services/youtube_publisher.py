@@ -316,10 +316,15 @@ def _google_error(r: requests.Response) -> Dict:
     err = err or {}
     if not isinstance(err, dict):
         err = {}
-    items = err.get("errors") or [{}]
-    reason = items[0].get("reason") or ""
-    for d in err.get("details") or []:
-        reason = reason or d.get("reason") or ""
+    raw_items = err.get("errors")
+    items = raw_items if isinstance(raw_items, list) else []
+    first = items[0] if items else {}
+    reason = (first.get("reason") or "") if isinstance(first, dict) else ""
+    raw_details = err.get("details")
+    if isinstance(raw_details, list):
+        for d in raw_details:
+            if isinstance(d, dict):
+                reason = reason or d.get("reason") or ""
     return {"reason": reason, "message": err.get("message") or ""}
 
 
@@ -837,6 +842,7 @@ def upload_file(data_dir: DataDir, path: Union[str, Path], title: str,
     if contains_synthetic_media:
         try:
             update_body = {"id": video_id, "status": dict(meta.get("status") or {})}
+            refreshed_401 = False
             for attempt in range(3):
                 try:
                     ur = requests.put(
@@ -861,6 +867,11 @@ def upload_file(data_dir: DataDir, path: Union[str, Path], title: str,
                     if isinstance(upd_status, dict) and upd_status.get("containsSyntheticMedia") is True:
                         synthetic_verified = True
                     break
+                if ur.status_code == 401 and not refreshed_401 and attempt < 2:
+                    # Mirror the insert/chunk paths: refresh once, retry once.
+                    refreshed_401 = True
+                    token(force=True)
+                    continue
                 if (ur.status_code == 409 or ur.status_code >= 500) and attempt < 2:
                     time.sleep(0.5 * (attempt + 1))
                     continue
