@@ -196,7 +196,7 @@ def test_publish_records_a_completed_bilibili_post(data_dir, monkeypatch, tmp_pa
     assert record["provider"] == "bilibili"
     assert record["status"] == "completed"
     assert record["platforms"] == ["bilibili"]
-    stored = json.loads((data_dir / "projects" / "p1" / "output" / "publish" / f"{record['request_id']}.json").read_text())
+    stored = json.loads((data_dir / "projects" / "p1" / "output" / "publish" / f"{record['request_id']}.json").read_text(encoding="utf-8"))
     assert stored["url"].endswith("BV1ok")
     assert "cookie" not in stored
     assert session.calls[-1][2]["json"]["cover"] == "https://i0.hdslb.com/c.jpg"
