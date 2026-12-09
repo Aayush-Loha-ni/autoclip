@@ -5,7 +5,7 @@ playwright==1.65.3
 keyring==25.7.0; sys_platform == "darwin" or sys_platform == "win32"
 # Audio-evidence scoring (services/studio/audio_signals.py) hard-imports numpy;
 # upstream treats it as runtime-optional, but the desktop bundle should ship it.
-numpy==2.5.5
+numpy==2.2.6
 # AI narration default engine (services/narration.py KokoroEngine). Weights are
 # downloaded on first use to the data dir, not bundled.
 kokoro-onnx==0.6.1
