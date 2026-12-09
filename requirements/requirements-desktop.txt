@@ -12,3 +12,7 @@ kokoro-onnx==0.6.1
 # AI narration optional engine (services/narration.py EdgeTTSEngine): free
 # Microsoft voices, no API key; needs internet at synthesis time.
 edge-tts==7.3.1
+# IANA tz database for zoneinfo on Windows (which has no system tzdata);
+# publishers fall back to the local offset when it is unavailable, but the
+# shipped app should resolve named zones correctly.
+tzdata

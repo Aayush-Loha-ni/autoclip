@@ -207,9 +207,11 @@ def default_strategy_for_transport(platforms: Iterable[str]) -> PlatformStrategy
     """Compatibility default for old upload requests without strategy intent.
 
     Mixed-platform preset rule (mirrored in upload_post_publisher.pick_preset
-    and the frontend): solo youtube -> shorts; youtube present with tiktok
-    -> douyin; youtube with other verticals but no tiktok -> shorts; no
-    youtube -> existing logic below. Platform names here are transport
+    and the frontend renderPreset): solo youtube -> youtube_shorts; youtube
+    present with tiktok -> douyin; youtube with other verticals but no
+    tiktok -> youtube_shorts; vertical platforms without youtube -> douyin
+    (uncapped, avoiding the 180s Shorts limit); bilibili without any of the
+    above -> bilibili; else original. Platform names here are transport
     names (e.g. "youtube", "tiktok"), not strategy ids.
     """
     names = {str(platform).strip().lower() for platform in platforms}
@@ -218,7 +220,7 @@ def default_strategy_for_transport(platforms: Iterable[str]) -> PlatformStrategy
             return platform_strategy("douyin")
         return platform_strategy("youtube_shorts")
     if names & {"tiktok", "instagram", "facebook", "threads", "pinterest"}:
-        return platform_strategy("youtube_shorts")
+        return platform_strategy("douyin")
     if "bilibili" in names:
         return platform_strategy("bilibili")
     return platform_strategy("original")

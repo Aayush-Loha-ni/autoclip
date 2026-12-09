@@ -421,6 +421,11 @@ def publish_clip(req: YoutubePublishRequest,
         contains_synthetic_media=synthetic,
         on_progress=on_progress,
     )
+    if synthetic and not result.get("synthetic_media_verified"):
+        export_warnings.append(
+            "YouTube's altered-content disclosure could not be verified for "
+            "this upload — please check and set \"Altered content\" in "
+            "YouTube Studio if needed.")
 
     request_id = str(uuid.uuid4())
     record = {
@@ -446,6 +451,7 @@ def publish_clip(req: YoutubePublishRequest,
         "kept_private": bool(result.get("kept_private")),
         "contains_synthetic_media": synthetic,
         "synthetic_media_verified": bool(result.get("synthetic_media_verified")),
+        "export_warnings": list(export_warnings),
         "channel_title": result.get("channel_title", ""),
         "status": "scheduled" if (publish_at and not result.get("kept_private")) else "published",
     }

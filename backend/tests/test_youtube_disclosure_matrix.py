@@ -17,7 +17,7 @@ CLAIM_WARNING_FRAGMENT = "longer than 60s"
 
 def _run_youtube(monkeypatch, tmp_path, *, narration_applied=False,
                  duration_sec=30, preset="shorts", contains=None,
-                 variant_duration=None):
+                 variant_duration=None, synthetic_verified=None):
     video = tmp_path / "clip.mp4"
     video.write_bytes(b"x" * 16)
     clip = {
@@ -40,7 +40,7 @@ def _run_youtube(monkeypatch, tmp_path, *, narration_applied=False,
             "kept_private": False,
             "channel_title": "Chan",
             "contains_synthetic_media": synthetic,
-            "synthetic_media_verified": synthetic,
+            "synthetic_media_verified": synthetic if synthetic_verified is None else synthetic_verified,
         }
 
     def fake_build_metadata(**kw):
@@ -119,6 +119,23 @@ def test_clean_export_without_explicit_flag_does_not_disclose(monkeypatch, tmp_p
     assert record["synthetic_media_verified"] is False
 
 
+def test_unverified_synthetic_disclosure_warns_in_export_warnings(monkeypatch, tmp_path):
+    result, record, _kw, _build = _run_youtube(
+        monkeypatch, tmp_path, narration_applied=True, synthetic_verified=False)
+    assert record["synthetic_media_verified"] is False
+    assert any("could not be verified" in w and '"Altered content"' in w
+               and "YouTube Studio" in w for w in result["export_warnings"])
+    # Persisted on the record too (L2).
+    assert any("could not be verified" in w for w in record["export_warnings"])
+
+
+def test_verified_synthetic_disclosure_has_no_unverified_warning(monkeypatch, tmp_path):
+    result, record, _kw, _build = _run_youtube(
+        monkeypatch, tmp_path, narration_applied=True, synthetic_verified=True)
+    assert not any("could not be verified" in w for w in result["export_warnings"])
+    assert record["export_warnings"] == result["export_warnings"]
+
+
 def test_variant_90s_youtube_shorts_warns(monkeypatch, tmp_path):
     result, _record, _kw, _build = _run_youtube(
         monkeypatch, tmp_path, variant_duration=90)
@@ -148,13 +165,14 @@ class _Resp:
         return self._payload
 
 
-def _mock_gateway_export(monkeypatch, tmp_path, *, narration_applied):
+def _mock_gateway_export(monkeypatch, tmp_path, *, narration_applied,
+                         duration_sec=30, preset="shorts"):
     video = tmp_path / "clip.mp4"
     video.write_bytes(b"x" * 16)
     monkeypatch.setattr(pe, "load_clip_meta", lambda pid, cid: {"post": {}})
     monkeypatch.setattr(pe, "export_clip", lambda req: {
-        "ok": True, "path": str(video), "preset": "shorts", "warnings": [],
-        "narration_applied": narration_applied, "duration_sec": 30,
+        "ok": True, "path": str(video), "preset": preset, "warnings": [],
+        "narration_applied": narration_applied, "duration_sec": duration_sec,
     })
     return video
 
@@ -179,6 +197,8 @@ def test_upload_post_gateway_youtube_narrated_records_and_warns(monkeypatch, tmp
     assert any("Altered-content" in w and "YouTube Studio" in w
                for w in result["export_warnings"])
     assert any("Altered-content" in w for w in result["warnings"])
+    # Final warning list is persisted on the Upload-Post record (L2).
+    assert any("Altered-content" in w for w in written[0]["export_warnings"])
 
 
 def test_zernio_gateway_youtube_narrated_records_and_warns(monkeypatch, tmp_path):
@@ -205,11 +225,70 @@ def test_zernio_gateway_youtube_narrated_records_and_warns(monkeypatch, tmp_path
     assert result["contains_synthetic_media"] is True
     assert "Altered-content" in result["warning"]
     assert any("Altered-content" in w for w in result["warnings"])
+    # Zernio result carries export_warnings like Upload-Post (M7), and the
+    # final list is persisted on the record (L2).
+    assert any("Altered-content" in w for w in result["export_warnings"])
+    assert any("Altered-content" in w for w in written[0]["export_warnings"])
+
+
+def test_upload_post_gateway_shorts_over_60s_warns(monkeypatch, tmp_path):
+    _mock_gateway_export(monkeypatch, tmp_path, narration_applied=False, duration_sec=90)
+    monkeypatch.setattr(up, "_write_record", lambda pid, rec: None)
+
+    class Session:
+        def post(self, *args, **kw):
+            return _Resp({"request_id": "r1", "job_id": "j1", "success": True})
+
+    result = up.publish_clip(
+        up.PublishRequest(project_id="p1", clip_id="c1", platforms=["youtube"],
+                          user="prof", title="Hello", description="desc"),
+        config=up.UploadPostConfig(api_key="k", user="prof"), session=Session())
+    assert any(CLAIM_WARNING_FRAGMENT in w for w in result["export_warnings"])
+
+
+def test_upload_post_gateway_douyin_over_60s_no_claim_warning(monkeypatch, tmp_path):
+    _mock_gateway_export(monkeypatch, tmp_path, narration_applied=False,
+                         duration_sec=90, preset="douyin")
+    monkeypatch.setattr(up, "_write_record", lambda pid, rec: None)
+
+    class Session:
+        def post(self, *args, **kw):
+            return _Resp({"request_id": "r1", "job_id": "j1", "success": True})
+
+    result = up.publish_clip(
+        up.PublishRequest(project_id="p1", clip_id="c1",
+                          platforms=["youtube", "tiktok"],
+                          user="prof", title="Hello", description="desc"),
+        config=up.UploadPostConfig(api_key="k", user="prof"), session=Session())
+    assert not any(CLAIM_WARNING_FRAGMENT in w for w in result["export_warnings"])
+
+
+def test_zernio_gateway_shorts_over_60s_warns(monkeypatch, tmp_path):
+    _mock_gateway_export(monkeypatch, tmp_path, narration_applied=False, duration_sec=90)
+    monkeypatch.setattr(zernio, "_write_record", lambda pid, rec: None)
+    monkeypatch.setattr(zernio, "_upload_presigned_video",
+                        lambda http, cfg, path: "https://cdn.example/v.mp4")
+
+    class Session:
+        def get(self, *args, **kw):
+            return _Resp({"accounts": [{"_id": "acc1", "platform": "youtube",
+                                          "displayName": "Chan", "status": "active"}]})
+
+        def post(self, *args, **kw):
+            return _Resp({"post": {"_id": "post1", "status": "published"}})
+
+    result = zernio.publish_clip(
+        zernio.ZernioPublishRequest(project_id="p1", clip_id="c1",
+                                    platforms=["youtube"], title="Hello",
+                                    description="desc", visibility="public"),
+        config=zernio.ZernioConfig(api_key="k"), session=Session())
+    assert any(CLAIM_WARNING_FRAGMENT in w for w in result["export_warnings"])
 
 
 def test_youtube_publish_body_inherits_base_with_youtube_defaults():
     from backend.api.v1.publish import (
-        BasePublishBody, PublishBody, YoutubePublishBody, ZernioPublishBody,
+        BasePublishBody, BilibiliPublishBody, BlueskyPublishBody, PublishBody,
+        YoutubePublishBody, ZernioPublishBody,
     )
 
     assert issubclass(YoutubePublishBody, BasePublishBody)
@@ -223,8 +302,13 @@ def test_youtube_publish_body_inherits_base_with_youtube_defaults():
     flagged = YoutubePublishBody(contains_synthetic_media=True, title="t", narration=True)
     assert flagged.contains_synthetic_media is True
     assert flagged.title == "t" and flagged.narration is True
-    # The shared base carries the field for the gateway bodies too.
+    # Disclosure is scoped to the YouTube-capable bodies only (L3): the
+    # Upload-Post/Zernio gateway bodies and direct YouTube carry it;
+    # the shared base (and therefore Bilibili/Bluesky) does not.
     assert PublishBody(platforms=["youtube"],
                        contains_synthetic_media=True).contains_synthetic_media is True
     assert ZernioPublishBody(platforms=["youtube"],
                              contains_synthetic_media=False).contains_synthetic_media is False
+    assert "contains_synthetic_media" not in BasePublishBody.model_fields
+    assert "contains_synthetic_media" not in BilibiliPublishBody.model_fields
+    assert "contains_synthetic_media" not in BlueskyPublishBody.model_fields

@@ -409,7 +409,17 @@ def _validate_schedule_window(scheduled_date: str, tz_name: str | None) -> None:
         if tz_name:
             try:
                 tz = ZoneInfo(tz_name)
-            except (ZoneInfoNotFoundError, ValueError) as exc:
+            except ZoneInfoNotFoundError:
+                # No tzdata (bare Windows): mirror youtube_publish_service's
+                # local-offset fallback instead of hard-failing a valid zone.
+                if tz_name.strip().upper() in ("UTC", "ETC/UTC"):
+                    tz = UTC
+                else:
+                    try:
+                        tz = datetime.now().astimezone().tzinfo or UTC
+                    except Exception as exc:  # noqa: BLE001 - keep the clear error below
+                        raise ZernioError(f"不认识的时区: {tz_name}", 400) from exc
+            except ValueError as exc:
                 raise ZernioError(f"不认识的时区: {tz_name}", 400) from exc
         dt = dt.replace(tzinfo=tz)
     now = datetime.now(UTC)
@@ -620,6 +630,20 @@ def publish_clip(
                 "Synthetic-media disclosure was requested but this gateway cannot "
                 "set YouTube's Altered-content disclosure — set it manually in YouTube Studio")
 
+    # Same >60s Shorts claim warning as the direct YouTube publisher: it
+    # keys off the resolved preset (or a youtube_shorts studio variant).
+    if "youtube" in platforms and (preset == "shorts" or export.get("preset") == "youtube_shorts"):
+        try:
+            over_60s = float(export.get("duration_sec") or clip.get("duration_sec") or 0) > 60
+        except (TypeError, ValueError):
+            over_60s = False
+        if over_60s:
+            gateway_warnings.append(
+                "Shorts longer than 60s are blocked worldwide while a copyright "
+                "claim is active — keep clips with unclear music/rights at 60s or "
+                "shorter, or use cleared audio.")
+    export_warnings = list(export.get("warnings") or []) + gateway_warnings
+
     public_url = _upload_presigned_video(http, cfg, video_path)
     content = (req.description or title).strip() or title
     payload: dict[str, Any] = {
@@ -685,6 +709,7 @@ def publish_clip(
         "submitted_at": datetime.now(UTC).isoformat(),
         "status": status,
         "results": results,
+        "export_warnings": export_warnings,
         **({"contains_synthetic_media": synthetic_media} if "youtube" in platforms else {}),
     }
     record_warning: str | None = None
@@ -706,6 +731,7 @@ def publish_clip(
         "preset": export.get("preset", preset),
         "status": status,
         "results": results,
+        "export_warnings": export_warnings,
         "strategy_id": clip.get("strategy_id") or default_strategy_for_transport(platforms).id,
         **({"contains_synthetic_media": synthetic_media} if "youtube" in platforms else {}),
     }

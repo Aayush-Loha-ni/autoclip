@@ -406,12 +406,17 @@ def portrait_subtitle_style(style: str, factor: float = 0.47) -> str:
     a 1920 px-high portrait frame than on 1080 px landscape (Fontsize 20 ≈ 133 px, five lines per
     sentence). Scale size, outline, shadow and margin so portrait captions match landscape.
     """
+    # Floor calibrated at the reference factor 0.47 (the sole caller);
+    # scale it inversely so the pre-scale minimum stays constant when a
+    # caller passes a different factor. At 0.47 this is exactly 100.8.
+    min_margin_v = _PORTRAIT_MIN_MARGIN_V * 0.47 / factor if factor else _PORTRAIT_MIN_MARGIN_V
+
     def scale(match):
         return f"{match.group(1)}={float(match.group(2)) * factor:.1f}"
     scaled = re.sub(r'\b(Fontsize|Outline|Shadow|MarginV)=([0-9.]+)', scale, style)
 
     def lift_margin(match):
-        value = max(float(match.group(1)), _PORTRAIT_MIN_MARGIN_V)
+        value = max(float(match.group(1)), min_margin_v)
         return f"MarginV={value:.1f}"
     return re.sub(r'\bMarginV=([0-9.]+)', lift_margin, scaled)
 

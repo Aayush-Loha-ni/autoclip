@@ -237,7 +237,10 @@ def test_plain_export_names_the_resolved_font_and_sets_the_bundled_fonts_dir(tmp
     mac, _ = _build_filter(req, spec, srt, None, Path("/System/Library/Fonts/PingFang.ttc"))
     assert "FontName=Microsoft YaHei" in windows and "PingFang" not in windows
     assert "FontName=PingFang SC" in mac and "Microsoft YaHei" not in mac
-    fontsdir = f"fontsdir='{str(FONT_DIR.resolve()).replace(chr(92), '/')}'"
+    # Production ffmpeg-escapes the path (drive colon included), so expect
+    # the escaped form rather than the raw slashified path.
+    escaped = str(FONT_DIR.resolve()).replace(chr(92), '/').replace(':', chr(92) + ':')
+    fontsdir = f"fontsdir='{escaped}'"
     assert fontsdir in windows and fontsdir in mac
     assert cjk_font_family(Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")) == "Noto Sans CJK SC"
 

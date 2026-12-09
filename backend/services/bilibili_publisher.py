@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
 
@@ -423,8 +423,19 @@ def schedule_unix(scheduled_date: str | None, timezone_name: str | None, now: fl
     except ValueError as exc:
         raise BilibiliError("选择发出的时间") from exc
     if when.tzinfo is None:
+        zone_name = timezone_name or "UTC"
         try:
-            zone = ZoneInfo(timezone_name or "UTC")
+            zone = ZoneInfo(zone_name)
+        except ZoneInfoNotFoundError:
+            # No tzdata (bare Windows): mirror youtube_publish_service's
+            # local-offset fallback instead of hard-failing a valid zone.
+            if zone_name.strip().upper() in ("UTC", "ETC/UTC"):
+                zone = timezone.utc
+            else:
+                try:
+                    zone = datetime.now().astimezone().tzinfo or timezone.utc
+                except Exception as exc:  # noqa: BLE001 - keep the clear error below
+                    raise BilibiliError(f"不认识的时区: {timezone_name or ''}") from exc
         except Exception as exc:
             raise BilibiliError(f"不认识的时区: {timezone_name or ''}") from exc
         when = when.replace(tzinfo=zone)

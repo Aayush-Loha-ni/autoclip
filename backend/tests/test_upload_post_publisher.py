@@ -124,7 +124,7 @@ def test_normalize_platforms_and_pick_preset():
         up.normalize_platforms(["douyin"])
     with pytest.raises(ValueError):
         up.normalize_platforms([])
-    assert up.pick_preset(["tiktok", "linkedin"]) == "shorts"
+    assert up.pick_preset(["tiktok", "linkedin"]) == "douyin"
     assert up.pick_preset(["linkedin", "x"]) == "original"
 
 

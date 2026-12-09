@@ -308,10 +308,14 @@ def _google_error(r: requests.Response) -> Dict:
         body = r.json()
     except ValueError:
         return {"reason": "", "message": r.text[:300]}
+    if not isinstance(body, dict):
+        return {"reason": "", "message": (getattr(r, "text", "") or "")[:300]}
     err = body.get("error")
     if isinstance(err, str):            # the OAuth endpoints
         return {"reason": err, "message": body.get("error_description") or err}
     err = err or {}
+    if not isinstance(err, dict):
+        err = {}
     items = err.get("errors") or [{}]
     reason = items[0].get("reason") or ""
     for d in err.get("details") or []:
@@ -831,32 +835,41 @@ def upload_file(data_dir: DataDir, path: Union[str, Path], title: str,
     # and report synthetic_media_verified=False.
     synthetic_verified = False
     if contains_synthetic_media:
-        update_body = {"id": video_id, "status": dict(meta.get("status") or {})}
-        for attempt in range(3):
-            try:
-                ur = requests.put(
-                    f"{API_URL}/videos", params={"part": "status"}, json=update_body,
-                    headers={**_headers(token()), "Content-Type": "application/json"},
-                    timeout=HTTP_TIMEOUT)
-            except requests.RequestException as exc:
-                logger.warning("YouTube synthetic-media follow-up update failed for %s: %s",
-                               video_id, exc)
-                break
-            if ur.ok:
-                synthetic_verified = True
+        try:
+            update_body = {"id": video_id, "status": dict(meta.get("status") or {})}
+            for attempt in range(3):
                 try:
-                    upd_status = ur.json().get("status") or {}
-                except ValueError:
-                    upd_status = {}
-                if isinstance(upd_status, dict) and "containsSyntheticMedia" in upd_status:
-                    synthetic_verified = bool(upd_status["containsSyntheticMedia"])
+                    ur = requests.put(
+                        f"{API_URL}/videos", params={"part": "status"}, json=update_body,
+                        headers={**_headers(token()), "Content-Type": "application/json"},
+                        timeout=HTTP_TIMEOUT)
+                except requests.RequestException as exc:
+                    if attempt < 2:
+                        time.sleep(0.5 * (attempt + 1))
+                        continue
+                    logger.warning("YouTube synthetic-media follow-up update failed for %s: %s",
+                                   video_id, exc)
+                    break
+                if ur.ok:
+                    # Verified only when YouTube echoes the flag back True;
+                    # an absent/false field means it did not stick.
+                    try:
+                        body = ur.json()
+                    except ValueError:
+                        body = None
+                    upd_status = body.get("status") if isinstance(body, dict) else None
+                    if isinstance(upd_status, dict) and upd_status.get("containsSyntheticMedia") is True:
+                        synthetic_verified = True
+                    break
+                if (ur.status_code == 409 or ur.status_code >= 500) and attempt < 2:
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                logger.warning("YouTube synthetic-media follow-up update failed for %s (%s): %s",
+                               video_id, ur.status_code, _explain(ur))
                 break
-            if (ur.status_code == 409 or ur.status_code >= 500) and attempt < 2:
-                time.sleep(0.5 * (attempt + 1))
-                continue
-            logger.warning("YouTube synthetic-media follow-up update failed for %s (%s): %s",
-                           video_id, ur.status_code, _explain(ur))
-            break
+        except Exception as exc:  # noqa: BLE001 - follow-up must never fail an uploaded video
+            logger.warning("YouTube synthetic-media follow-up update failed for %s: %s",
+                           video_id, exc)
 
     cfg = load_config(data_dir)
     asked = meta["status"]

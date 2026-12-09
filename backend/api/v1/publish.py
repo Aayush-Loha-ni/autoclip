@@ -47,7 +47,6 @@ class BasePublishBody(BaseModel):
     output_variant_id: str | None = Field(None, pattern=r'^[a-zA-Z0-9_-]{1,100}$', description="已完成的自动平台成片版本；传入时不重新导出")
     title: str | None = Field(None, description="标题；不填用切片标题")
     description: str | None = Field(None, description="平台视频描述")
-    contains_synthetic_media: bool | None = Field(None, description="Altered/synthetic disclosure (YouTube only); omit to auto-detect from applied AI narration")
     narration: bool | None = None
     narration_engine: str | None = None
     narration_voice: str | None = None
@@ -68,6 +67,8 @@ class ZernioConfigBody(BaseModel):
 
 
 class ZernioPublishBody(BasePublishBody):
+    # YouTube-capable gateway body: altered/synthetic disclosure intent.
+    contains_synthetic_media: bool | None = Field(None, description="Altered/synthetic disclosure (YouTube only); omit to auto-detect from applied AI narration")
     platforms: list[str] = Field(..., description="youtube / tiktok / instagram / x / linkedin / threads / bluesky …")
     preset: str | None = None
     visibility: str = Field("private", description="private 仅自己 / public 公开")
@@ -86,6 +87,8 @@ class BlueskyPublishBody(BasePublishBody):
 
 
 class PublishBody(BasePublishBody):
+    # YouTube-capable gateway body: altered/synthetic disclosure intent.
+    contains_synthetic_media: bool | None = Field(None, description="Altered/synthetic disclosure (YouTube only); omit to auto-detect from applied AI narration")
     platforms: list[str] = Field(..., description="tiktok / instagram / youtube / facebook / linkedin / x / threads / pinterest / bluesky …")
     user: str | None = Field(None, description="Upload-Post profile；不填用配置里的默认值")
     preset: str | None = Field(None, description="发布导出预设；不填按平台自动选（竖屏平台 shorts，否则 original）")
@@ -96,10 +99,12 @@ class YoutubeClientBody(BaseModel):
     client_json: str = Field(..., description="粘贴 Google Cloud 下载的 Desktop app OAuth client JSON")
 
 class YoutubePublishBody(BasePublishBody):
-    # Inherited from BasePublishBody: contains_synthetic_media, narration*,
-    # title, description, subtitles, title_card, scheduled_date, timezone,
-    # output_variant_id (defaults unchanged). Only YouTube-specific fields
-    # stay here; preset is not in BasePublishBody.
+    # Inherited from BasePublishBody: narration*, title, description,
+    # subtitles, title_card, scheduled_date, timezone, output_variant_id
+    # (defaults unchanged). Altered/synthetic disclosure is declared here
+    # (not on the shared base) because only YouTube-capable bodies carry
+    # it; preset is not in BasePublishBody either.
+    contains_synthetic_media: bool | None = Field(None, description="Altered/synthetic disclosure (YouTube only); omit to auto-detect from applied AI narration")
     preset: str | None = Field(None, description="导出预设，默认 shorts（竖屏）")
     visibility: str = Field("public", description="public / unlisted / private；定时发布时自动以私密上传、到期转公开")
     category: str = Field("22", description="YouTube 分类 ID，默认 22（People & Blogs）")

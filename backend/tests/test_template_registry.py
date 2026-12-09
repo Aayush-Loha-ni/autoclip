@@ -34,6 +34,11 @@ def test_name_and_localized_text_resolve_none_to_en():
     assert LocalizedText(zh='中文文本', en='English text').resolve(None) == 'English text'
     assert NameSpec(zh='中文名', en='English name').resolve('zh') == '中文名'
     assert NameSpec(zh='中文名', en='English name').resolve('en-US') == 'English name'
+    # zh-TW must not fall back to simplified zh before en; zh/zh-CN keep zh first.
+    assert NameSpec(zh='中文名', en='English name').resolve('zh-TW') == 'English name'
+    assert LocalizedText(zh='中文文本', en='English text').resolve('zh-TW') == 'English text'
+    assert NameSpec(zh='中文名', en='English name').resolve('zh-CN') == '中文名'
+    assert LocalizedText(zh='中文文本', en='English text').resolve('zh') == '中文文本'
 
 
 def test_page_contract_exposes_the_three_hooks():

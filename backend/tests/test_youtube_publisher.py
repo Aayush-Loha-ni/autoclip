@@ -275,6 +275,57 @@ class UploadTests(unittest.TestCase):
             self.assertEqual(mput.call_count, 3)
             msleep.assert_called_once()
 
+    def test_synthetic_followup_absent_field_unverified(self):
+        with tempfile.TemporaryDirectory() as d:
+            update_ok = _FakeResponse(200, {"id": "VID1", "status": {
+                "privacyStatus": "public"}})
+            result, *_ = self._run_upload(
+                d, [_FakeResponse(200, _VIDEO_JSON), update_ok],
+                contains_synthetic_media=True)
+            self.assertTrue(result["contains_synthetic_media"])
+            self.assertFalse(result["synthetic_media_verified"])
+
+    def test_synthetic_followup_explicit_false_unverified(self):
+        with tempfile.TemporaryDirectory() as d:
+            update_ok = _FakeResponse(200, {"id": "VID1", "status": {
+                "containsSyntheticMedia": False}})
+            result, *_ = self._run_upload(
+                d, [_FakeResponse(200, _VIDEO_JSON), update_ok],
+                contains_synthetic_media=True)
+            self.assertFalse(result["synthetic_media_verified"])
+
+    def test_synthetic_followup_retries_request_exception_then_verified(self):
+        with tempfile.TemporaryDirectory() as d:
+            update_ok = _FakeResponse(200, {"id": "VID1", "status": {
+                "containsSyntheticMedia": True}})
+            result, _, _, mput, msleep = self._run_upload(
+                d, [_FakeResponse(200, _VIDEO_JSON),
+                    requests.exceptions.ConnectionError("boom"), update_ok],
+                contains_synthetic_media=True)
+            self.assertTrue(result["synthetic_media_verified"])
+            self.assertEqual(mput.call_count, 3)
+            msleep.assert_called_once_with(0.5)
+
+    def test_synthetic_followup_malformed_json_unverified(self):
+        with tempfile.TemporaryDirectory() as d:
+            bad = _FakeResponse(200, {"id": "VID1"})
+
+            def _raise():
+                raise ValueError("not json")
+
+            bad.json = _raise
+            result, *_ = self._run_upload(
+                d, [_FakeResponse(200, _VIDEO_JSON), bad],
+                contains_synthetic_media=True)
+            self.assertEqual(result["video_id"], "VID1")
+            self.assertFalse(result["synthetic_media_verified"])
+            # A non-dict JSON body must not crash either.
+            result, *_ = self._run_upload(
+                d, [_FakeResponse(200, _VIDEO_JSON),
+                    _FakeResponse(200, ["not-a-dict"])],
+                contains_synthetic_media=True)
+            self.assertFalse(result["synthetic_media_verified"])
+
     def test_synthetic_followup_failure_does_not_fail_upload(self):
         with tempfile.TemporaryDirectory() as d:
             result, _, _, mput, _ = self._run_upload(

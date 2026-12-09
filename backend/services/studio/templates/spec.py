@@ -43,9 +43,12 @@ class NameSpec(BaseModel):
         if norm in self.locales and self.locales[norm].strip():
             return self.locales[norm].strip()
         short = norm.split('-', 1)[0]
-        if short in self.locales and self.locales[short].strip():
+        # zh / zh-CN (and Hans) prefer zh; zh-TW and every other locale
+        # fall back exact -> en -> zh, never simplified zh first.
+        zh_first = norm in ('zh', 'zh-cn') or norm.startswith('zh-hans')
+        if short in self.locales and self.locales[short].strip() and (zh_first or short != 'zh'):
             return self.locales[short].strip()
-        if short == 'zh':
+        if zh_first:
             return self.zh
         return self.en
 
@@ -61,9 +64,12 @@ class LocalizedText(BaseModel):
         if norm in self.locales and self.locales[norm].strip():
             return self.locales[norm].strip()
         short = norm.split('-', 1)[0]
-        if short in self.locales and self.locales[short].strip():
+        # zh / zh-CN (and Hans) prefer zh; zh-TW and every other locale
+        # fall back exact -> en -> zh, never simplified zh first.
+        zh_first = norm in ('zh', 'zh-cn') or norm.startswith('zh-hans')
+        if short in self.locales and self.locales[short].strip() and (zh_first or short != 'zh'):
             return self.locales[short].strip()
-        if short == 'zh':
+        if zh_first:
             return self.zh
         return self.en
 

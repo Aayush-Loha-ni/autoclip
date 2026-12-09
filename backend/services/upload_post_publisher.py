@@ -287,11 +287,13 @@ def pick_preset(platforms: Sequence[str]) -> str:
     """Compatibility default for legacy publish requests without strategy intent.
 
     Mixed-platform preset rule (mirrored in platform_strategy.
-    default_strategy_for_transport and the frontend): solo youtube ->
-    shorts; youtube present with tiktok -> douyin; youtube with other
-    verticals but no tiktok -> shorts; no youtube -> existing logic via
-    default_strategy_for_transport. Platform names here are transport
-    names (e.g. "youtube", "tiktok"), not strategy ids.
+    default_strategy_for_transport and the frontend renderPreset): solo
+    youtube -> shorts; youtube present with tiktok -> douyin; youtube with
+    other verticals but no tiktok -> shorts; vertical platforms without
+    youtube -> douyin (uncapped); bilibili without any of the above ->
+    bilibili; else original via default_strategy_for_transport. Platform
+    names here are transport names (e.g. "youtube", "tiktok"), not
+    strategy ids.
     """
     names = {str(platform).strip().lower() for platform in platforms}
     if "youtube" in names and "tiktok" in names:
@@ -487,6 +489,20 @@ def publish_clip(req: PublishRequest, config: UploadPostConfig | None = None,
                 "Synthetic-media disclosure was requested but this gateway cannot "
                 "set YouTube's Altered-content disclosure — set it manually in YouTube Studio")
 
+    # Same >60s Shorts claim warning as the direct YouTube publisher: it
+    # keys off the resolved preset (or a youtube_shorts studio variant).
+    if "youtube" in platforms and (preset == "shorts" or export.get("preset") == "youtube_shorts"):
+        try:
+            over_60s = float(export.get("duration_sec") or clip.get("duration_sec") or 0) > 60
+        except (TypeError, ValueError):
+            over_60s = False
+        if over_60s:
+            gateway_warnings.append(
+                "Shorts longer than 60s are blocked worldwide while a copyright "
+                "claim is active — keep clips with unclear music/rights at 60s or "
+                "shorter, or use cleared audio.")
+    export_warnings = list(export.get("warnings") or []) + gateway_warnings
+
     request_id = str(uuid.uuid4())
     form = build_form(req, platforms, user, title, request_id)
     headers = _headers(cfg)
@@ -540,6 +556,7 @@ def publish_clip(req: PublishRequest, config: UploadPostConfig | None = None,
         "http_status": resp.status_code,
         "status": "scheduled" if req.scheduled_date else "submitted",
         "response": data,
+        "export_warnings": export_warnings,
         **({"contains_synthetic_media": synthetic_media} if "youtube" in platforms else {}),
     }
     _write_record(req.project_id, record)
@@ -557,7 +574,7 @@ def publish_clip(req: PublishRequest, config: UploadPostConfig | None = None,
         **({'output_variant_id': req.output_variant_id, 'strategy_id': clip['strategy_id']} if req.output_variant_id else {}),
         **({"studio_job_id": clip["studio_job_id"], "revision": clip["revision"]} if clip.get("source_type") == "studio" else {}),
         **({"contains_synthetic_media": synthetic_media} if "youtube" in platforms else {}),
-        "export_warnings": list(export.get("warnings") or []) + gateway_warnings,
+        "export_warnings": export_warnings,
         **({"warnings": gateway_warnings} if gateway_warnings else {}),
         **({"warning": gateway_warnings[0]} if gateway_warnings else {}),
         "status": record["status"],

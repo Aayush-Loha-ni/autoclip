@@ -356,6 +356,10 @@ def test_portrait_bold_box_accent_marginv_lifts_to_clean_band():
             portrait_subtitle_style(SUBTITLE_STYLES["clean"])) - 1, name
     # Landscape styles are untouched (raw MarginV unchanged).
     assert margin_v(SUBTITLE_STYLES["bold"]) == 56
+    # Non-default factor: the floor scales inversely (100.8*0.47/factor), so
+    # the pre-scale minimum stays constant; default factor is unchanged above.
+    assert margin_v(portrait_subtitle_style(SUBTITLE_STYLES["bold"], factor=0.94)) == 52.6
+    assert margin_v(portrait_subtitle_style(SUBTITLE_STYLES["bold"], factor=0.235)) == 201.6
 
 
 def test_loudnorm_pass_resamples_to_48k(tmp_path, monkeypatch):

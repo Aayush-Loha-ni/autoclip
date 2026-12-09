@@ -136,9 +136,10 @@ def test_registry_covers_all_13_platforms_and_single_source_consumers():
 
 
 def test_mixed_platform_preset_rule():
-    # Rule (both backend places): solo youtube -> shorts; youtube+tiktok ->
-    # douyin; youtube + other verticals (no tiktok) -> shorts; no youtube ->
-    # existing logic. Names are transport platforms, not strategy ids.
+    # Rule (both backend places, mirrored by the frontend): solo youtube ->
+    # shorts; youtube+tiktok -> douyin; youtube + other verticals (no tiktok)
+    # -> shorts; verticals without youtube -> douyin (uncapped); bilibili-only
+    # -> bilibili; else original. Names are transport platforms, not ids.
     from backend.services.upload_post_publisher import pick_preset
     from backend.services.platform_strategy import default_strategy_for_transport
 
@@ -146,13 +147,17 @@ def test_mixed_platform_preset_rule():
     assert pick_preset(["youtube", "tiktok"]) == "douyin"
     assert pick_preset(["youtube", "instagram"]) == "shorts"
     assert pick_preset(["youtube", "threads"]) == "shorts"
-    assert pick_preset(["tiktok"]) == "shorts"  # existing logic, no youtube
+    assert pick_preset(["tiktok"]) == "douyin"  # vertical, no youtube: uncapped
+    assert pick_preset(["instagram"]) == "douyin"
     assert pick_preset(["bilibili"]) == "bilibili"
+    assert pick_preset(["linkedin", "x"]) == "original"
 
     assert default_strategy_for_transport(["youtube"]).id == "youtube_shorts"
     assert default_strategy_for_transport(["youtube", "tiktok"]).id == "douyin"
     assert default_strategy_for_transport(["youtube", "instagram"]).id == "youtube_shorts"
-    assert default_strategy_for_transport(["tiktok"]).id == "youtube_shorts"
+    assert default_strategy_for_transport(["tiktok"]).id == "douyin"
+    assert default_strategy_for_transport(["instagram"]).id == "douyin"
+    assert default_strategy_for_transport(["bilibili"]).id == "bilibili"
 
 
 def test_post_copy_fallback_handles_all_six_new_platforms():
