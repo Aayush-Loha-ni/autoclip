@@ -8,6 +8,11 @@ export function localizePublishWarning(text: string): string {
   return text
 }
 
+/** Only scalar warning values are safe to show; containers/null/undefined drop instead of "[object Object]". */
+export function scalarWarningText(value: unknown): string {
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? String(value).trim() : ''
+}
+
 export const VERTICAL_PLATFORMS = ['tiktok', 'instagram', 'youtube', 'facebook', 'threads', 'pinterest'] as const
 
 export const PLATFORM_LABEL: Record<string, string> = {
@@ -76,20 +81,27 @@ export function defaultPlatforms(connected: string[]): string[] {
 
 const LAST_PLATFORMS_KEY = 'autoclip.publish.lastPlatforms'
 
-/** Last publish-page platform selection, remembered on this computer only. */
-export function loadLastPlatforms(): string[] {
+/** Last publish-page platform selection: null when never saved, [] when the user cleared it, else the saved list. */
+export function loadLastPlatforms(): string[] | null {
   try {
-    const parsed = JSON.parse(localStorage.getItem(LAST_PLATFORMS_KEY) || 'null')
-    if (!Array.isArray(parsed)) return []
+    const raw = localStorage.getItem(LAST_PLATFORMS_KEY)
+    if (raw === null) return null
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return null
     return [...new Set(parsed.filter((p): p is string => typeof p === 'string' && !!p))]
-  } catch { return [] }
+  } catch { return null }
 }
 
-/** Empty selections never overwrite memory: publish pages start empty before the overview resolves. */
+/** Pages only save once their overview has loaded, so [] here means the user cleared the selection. */
 export function saveLastPlatforms(list: string[]): void {
   const clean = [...new Set((Array.isArray(list) ? list : []).filter((p): p is string => typeof p === 'string' && !!p))]
-  if (!clean.length) return
   try { localStorage.setItem(LAST_PLATFORMS_KEY, JSON.stringify(clean)) } catch { /* remembering is optional */ }
+}
+
+/** Remembered selection ∩ available (possibly []), or null when nothing was ever saved. */
+export function rememberedSelection(available: string[]): string[] | null {
+  const remembered = loadLastPlatforms()
+  return remembered === null ? null : remembered.filter((p) => available.includes(p))
 }
 
 /**

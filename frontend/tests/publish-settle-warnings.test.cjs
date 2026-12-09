@@ -114,6 +114,16 @@ test('backend warning strings behind localizePublishWarning match the en catalog
   assert.equal(enCatalog[GATEWAY_ZH], GATEWAY_NARRATION_EN)
 })
 
+test('settleJob drops container/null warnings instead of stringifying them, keeping scalars', () => {
+  const settled = settleJob({
+    job_id: 'gw3',
+    status: 'completed',
+    warnings: [{ detail: 'x' }, ['nested'], null, 7, true, 'keep'],
+    results: [{ platform: 'tiktok', success: true }],
+  }, false)
+  assert.equal(settled.error, '7；true；keep')
+})
+
 test('settleJob failed branch includes the computed warning instead of discarding it', () => {
   const settled = settleJob({
     job_id: 'yt3',

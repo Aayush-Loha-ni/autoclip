@@ -60,6 +60,9 @@ interface ProjectCardProps {
   /** Catalog provider of the failed analysis binding (sponsor → recharge). */
   analysisProvider?: string | null
   onSwitchAndRetry?: (id: string, choice?: { connectionId: string; model: string }) => void | Promise<void>
+  /** Bulk-delete selection (HomePage); checkbox only renders when onToggleSelect is given. */
+  selected?: boolean
+  onToggleSelect?: (id: string) => void
 }
 
 function suggestLine(name: string) {
@@ -69,7 +72,7 @@ function suggestLine(name: string) {
   return <>{text.slice(0, at)}<strong>{name}</strong>{text.slice(at + name.length)}</>
 }
 
-const ProjectCard: React.FC<ProjectCardProps> = ({ project, onDelete, onRetry, onChangeVideo, onClick, replacement, switchOptions, connectionCount, onSwitchAndRetry }) => {
+const ProjectCard: React.FC<ProjectCardProps> = ({ project, onDelete, onRetry, onChangeVideo, onClick, replacement, switchOptions, connectionCount, onSwitchAndRetry, selected, onToggleSelect }) => {
   useTranslation()
   const navigate = useNavigate()
   const workbenchOn = useFlag('studio_workbench_v2') === true
@@ -425,6 +428,17 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project, onDelete, onRetry, o
             {isExample && <span className="ac-tag ac-tag--sans">{t("示例")}</span>}
             {project.video_category && project.video_category !== 'default' && <span className="ac-tag ac-tag--sans">{getCategoryInfo(project.video_category)}</span>}
           </div>
+          {onToggleSelect && (
+            <label className="ac-project-select">
+              <input
+                type="checkbox"
+                checked={!!selected}
+                aria-label={t('选择项目')}
+                title={t('选择项目')}
+                onChange={() => onToggleSelect(project.id)}
+              />
+            </label>
+          )}
         </div>
         <div className="ac-card-body">
           {failed ? (

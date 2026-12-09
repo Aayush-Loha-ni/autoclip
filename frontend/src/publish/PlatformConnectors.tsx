@@ -1020,7 +1020,9 @@ export const PlatformConnectors: React.FC<{
     return onConnectorsChanged(() => { void load(true) })
   }, [load])
 
-  const cards = overview?.platforms?.length ? overview.platforms : FALLBACK_CARDS
+  // YouTube first within its group; copy so overview/fallback data keeps its order, sort is stable.
+  const cards = [...(overview?.platforms?.length ? overview.platforms : FALLBACK_CARDS)]
+    .sort((a, b) => (a.platform === 'youtube' ? -1 : b.platform === 'youtube' ? 1 : 0))
   const directCards = cards.filter((c) => c.mode === 'direct')
   const overseasCards = cards.filter((c) => c.mode === 'overseas_gateway')
   const localCards = cards.filter((c) => c.mode === 'local_launcher')

@@ -65,6 +65,7 @@ test('unavailable or corrupt storage falls back to English; explicit system choi
   assert.equal(loadResolver(mockStorage({'autoclip.flags.cache.v1':'{}'})).readPreference(), 'en')
   assert.equal(loadResolver(mockStorage({'autoclip.sentry.daily':'{}'})).readPreference(), 'en')
   assert.equal(loadResolver(mockStorage({'autoclip.crashReports.pending':'[]'})).readPreference(), 'en')
+  assert.equal(loadResolver(mockStorage({'autoclip.publish.lastPlatforms':'["youtube"]'})).readPreference(), 'en')
   assert.equal(loadResolver(mockStorage({'autoclip.updater.lastCheckAt':'123','autoclip.analytics.sessionCount':'1','autoclip.draft-store':'{}'})).readPreference(), 'system')
   assert.equal(loadResolver(mockStorage({'unrelated-key':'1'})).readPreference(), 'en')
   assert.equal(loadResolver(mockStorage({'autoclip.language':'ko'})).readPreference(), 'ko')

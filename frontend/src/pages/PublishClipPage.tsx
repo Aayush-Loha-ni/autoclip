@@ -30,7 +30,7 @@ import {
 import { nextSelectedPlatforms, resolveOverviewChannels, type AuthDialogTarget } from '../publish/connectorMeta'
 import { coverApi, type CoverView } from '../publish/coverApi'
 import {
-  buildSchedule, defaultPlatforms, loadLastPlatforms, localizePublishWarning, pickDefaultPlatforms, platformLabel, privateExtra, publishDestinations, readApiDetail, renderPreset, saveLastPlatforms,
+  buildSchedule, localizePublishWarning, pickDefaultPlatforms, platformLabel, privateExtra, publishDestinations, readApiDetail, rememberedSelection, renderPreset, saveLastPlatforms, scalarWarningText,
   type PublishVisibility,
 } from '../publish/uploadPost'
 import { uploadPostApi, type PlatformResult, type PublishJobView, type UploadPostProfile } from '../publish/uploadPostApi'
@@ -100,9 +100,9 @@ export function settleJob(
     result?: { warning?: string; warnings?: string[]; export_warnings?: string[] }
   }
   const warningParts: string[] = []
-  const addWarnings = (values?: string | string[] | null) => {
-    for (const value of Array.isArray(values) ? values : values ? [values] : []) {
-      const text = String(value ?? '').trim()
+  const addWarnings = (values?: unknown) => {
+    for (const value of Array.isArray(values) ? values : values != null ? [values] : []) {
+      const text = scalarWarningText(value)
       if (!text) continue
       const localized = localizePublishWarning(text)
       if (!warningParts.includes(localized)) warningParts.push(localized)
@@ -242,6 +242,8 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
   const userRef = useRef('')
   userRef.current = user
   const [selected, setSelected] = useState<string[]>([])
+  // True once the first overview/fallback resolution is applied; until then [] is "not loaded yet", not a cleared selection.
+  const overviewLoadedRef = useRef(false)
   const [visibility, setVisibility] = useState<PublishVisibility>('private')
   const [when, setWhen] = useState<'now' | 'later'>('now')
   const [whenValue, setWhenValue] = useState(defaultWhen)
@@ -293,7 +295,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
     }).catch(() => {})
   }, [])
 
-  useEffect(() => { saveLastPlatforms(selected) }, [selected])
+  useEffect(() => { if (overviewLoadedRef.current) saveLastPlatforms(selected) }, [selected])
 
   const applyOverview = useCallback((data: ConnectorsOverview, autoSelectPlatform?: string) => {
     overviewReqRef.current += 1
@@ -308,6 +310,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
     if (data?.channels?.bilibili?.partitions?.length) setBiliPartitions(data.channels.bilibili.partitions)
     setProfiles(resolved.profiles)
     setUser(resolved.nextUser)
+    overviewLoadedRef.current = true
     setSelected((cur) => nextSelectedPlatforms(cur, resolved.available, resolved.combinedOverseas, autoSelectPlatform))
     setYtConnected(resolved.ytConnected)
   }, [])
@@ -435,8 +438,9 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
         const connected = list.find((p) => p.username === next)?.connected_platforms || []
         const available = publishDestinations(connected, bili.configured)
         if (ytCfg?.connected && !available.includes('youtube')) available.push('youtube')
-        const remembered = loadLastPlatforms().filter((p) => available.includes(p))
-        setSelected(remembered.length ? remembered : pickDefaultPlatforms(available))
+        const remembered = rememberedSelection(available)
+        overviewLoadedRef.current = true
+        setSelected(remembered !== null ? remembered : pickDefaultPlatforms(available))
       } catch (err) {
         if (!cancelled && runId.current === session) setError(readApiDetail(err, t("发布失败")))
       } finally {
@@ -468,7 +472,8 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
       ...(bskyConfigured ? ['bluesky'] : []),
       ...(ytConnected ? ['youtube'] : []),
     ]))
-    setSelected(defaultPlatforms(nextDest))
+    const remembered = rememberedSelection(nextDest)
+    setSelected(remembered !== null ? remembered : pickDefaultPlatforms(nextDest))
   }
 
   const toggle = (platform: string) => {

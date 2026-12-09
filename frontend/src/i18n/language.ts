@@ -29,11 +29,11 @@ export function readPreference(): LanguagePreference {
     // storage keep the pre-upgrade browser-detection behavior ('system');
     // a fresh install (no non-volatile autoclip.* keys) defaults to
     // English. Volatile app-written prefixes (updater/analytics/flags/
-    // sentry/crashReports) are written on first launch and must not count
+    // sentry/crashReports/publish) are written on first launch and must not count
     // as evidence, and neither does the language key itself: an unknown
     // or corrupt stored value is treated like no stored key, so evidence
     // from other keys decides.
-    const volatilePrefixes = ['autoclip.updater.', 'autoclip.analytics.', 'autoclip.flags.', 'autoclip.sentry.', 'autoclip.crashReports.']
+    const volatilePrefixes = ['autoclip.updater.', 'autoclip.analytics.', 'autoclip.flags.', 'autoclip.sentry.', 'autoclip.crashReports.', 'autoclip.publish.']
     let hasExistingData = false
     for (let i = 0; i < localStorage.length; i += 1) {
       const key = localStorage.key(i)

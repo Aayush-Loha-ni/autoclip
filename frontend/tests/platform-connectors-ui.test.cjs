@@ -251,6 +251,47 @@ test('PublishClipPage authorizes an unconnected platform in place without naviga
   }
 })
 
+test('PlatformConnectors renders the YouTube card first in its group regardless of overview order', async () => {
+  const card = (platform, mode) => ({
+    platform, strategy_ids: [platform], mode, connected: false, gateway: null,
+    account_label: '', needs_reconnect: false, creator_upload_url: null,
+  })
+  const overview = {
+    connected_count: 0,
+    platforms: [
+      card('tiktok', 'overseas_gateway'),
+      card('instagram', 'overseas_gateway'),
+      card('youtube', 'overseas_gateway'),
+      card('bilibili', 'direct'),
+      card('douyin', 'local_launcher'),
+    ],
+    channels: {},
+  }
+  const { PlatformConnectors } = loadTs(src('publish/PlatformConnectors.tsx'), {
+    '../i18n': { default: { language: 'zh' }, t: key => key },
+    'react-i18next': { useTranslation() {} },
+    antd: { message: { success() {}, error() {} } },
+    '../ui': ui,
+    '../utils/externalLinks': { openExternalLink: async () => {} },
+    './guide': { publishGuideHref: () => 'https://example.com/guide' },
+    './bilibiliApi': { bilibiliApi: {} },
+    './uploadPostApi': { uploadPostApi: {} },
+    './youtubeApi': { youtubeApi: { getConfig: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }), saveClient: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }), connectUrl: async () => ({ auth_url: '' }), links: async () => ({ count: 0, links: [], text: '' }), clearAccount: async () => ({ configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '' }) } },
+    './connectors.css': {},
+    './connectorsApi': {
+      connectorsApi: { getOverview: async () => overview },
+      notifyConnectorsChanged: () => {},
+      onConnectorsChanged: () => () => {},
+    },
+  })
+  host = document.body.appendChild(document.createElement('div'))
+  root = require('react-dom/client').createRoot(host)
+  await React.act(async () => root.render(React.createElement(PlatformConnectors, { variant: 'modal' })))
+
+  const order = [...host.querySelectorAll('.ac-connector-card')].map(el => el.getAttribute('data-platform'))
+  assert.deepEqual(order, ['bilibili', 'youtube', 'tiktok', 'instagram', 'douyin'])
+})
+
 test('PlatformConnectors renders native SVG brand logos for all 12 platforms', async () => {
   const { PlatformConnectors } = loadTs(src('publish/PlatformConnectors.tsx'), {
     '../i18n': { default: { language: 'zh' }, t: key => key },

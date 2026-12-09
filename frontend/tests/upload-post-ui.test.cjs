@@ -61,7 +61,7 @@ test('youtube is the first-choice default whenever it is available', () => {
   assert.deepEqual(plain(pickDefaultPlatforms(['tiktok', 'instagram', 'linkedin'])), ['tiktok', 'instagram'])
 })
 
-test('last-platform memory round-trips through localStorage and ignores corrupt or empty writes', () => {
+test('last-platform memory round-trips through localStorage: absent is null, a cleared selection is []', () => {
   const data = new Map()
   const fakeStorage = {
     getItem: key => data.get(key) ?? null,
@@ -70,16 +70,30 @@ test('last-platform memory round-trips through localStorage and ignores corrupt 
   }
   const mod = load('../src/publish/uploadPost.ts', { localStorage: fakeStorage })
   const plain = (value) => JSON.parse(JSON.stringify(value))
-  assert.deepEqual(plain(mod.loadLastPlatforms()), [])
+  assert.equal(mod.loadLastPlatforms(), null)
+  assert.equal(mod.rememberedSelection(['youtube']), null)
   mod.saveLastPlatforms(['tiktok', 'youtube'])
   assert.deepEqual(plain(mod.loadLastPlatforms()), ['tiktok', 'youtube'])
-  // Empty selections (pages start empty before overview resolves) never overwrite memory.
+  assert.deepEqual(plain(mod.rememberedSelection(['youtube', 'bilibili'])), ['youtube'])
+  // Deselect-all persists as an empty list (pages guard saves until their overview has loaded).
   mod.saveLastPlatforms([])
-  assert.deepEqual(plain(mod.loadLastPlatforms()), ['tiktok', 'youtube'])
-  data.set('autoclip.publish.lastPlatforms', 'not-json')
   assert.deepEqual(plain(mod.loadLastPlatforms()), [])
+  assert.deepEqual(plain(mod.rememberedSelection(['youtube'])), [])
+  data.set('autoclip.publish.lastPlatforms', 'not-json')
+  assert.equal(mod.loadLastPlatforms(), null)
   data.set('autoclip.publish.lastPlatforms', JSON.stringify(['youtube', 42, null, 'youtube']))
   assert.deepEqual(plain(mod.loadLastPlatforms()), ['youtube'])
+})
+
+test('scalar warning text keeps strings/numbers/booleans and drops containers and nullish values', () => {
+  const { scalarWarningText } = load('../src/publish/uploadPost.ts')
+  assert.equal(scalarWarningText(' warn '), 'warn')
+  assert.equal(scalarWarningText(42), '42')
+  assert.equal(scalarWarningText(true), 'true')
+  assert.equal(scalarWarningText({ detail: 'x' }), '')
+  assert.equal(scalarWarningText(['nested']), '')
+  assert.equal(scalarWarningText(null), '')
+  assert.equal(scalarWarningText(undefined), '')
 })
 
 test('private visibility only adds the documented fields for the selected platforms', () => {

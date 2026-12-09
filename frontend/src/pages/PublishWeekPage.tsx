@@ -17,7 +17,7 @@ import {
 import { nextSelectedPlatforms, resolveOverviewChannels, type AuthDialogTarget } from '../publish/connectorMeta'
 import { youtubeApi } from '../publish/youtubeApi'
 import {
-  loadLastPlatforms, localizePublishWarning, pickDefaultPlatforms, platformLabel, planWeek, privateExtra, publishDestinations, readApiDetail, remainingClips, renderPreset, saveLastPlatforms,
+  localizePublishWarning, pickDefaultPlatforms, platformLabel, planWeek, privateExtra, publishDestinations, readApiDetail, remainingClips, rememberedSelection, renderPreset, saveLastPlatforms, scalarWarningText,
   type WeekClip, type WeekRecord,
 } from '../publish/uploadPost'
 import { uploadPostApi } from '../publish/uploadPostApi'
@@ -47,10 +47,11 @@ type LooseJobWarnings = {
 }
 
 function collectJobWarnings(job: unknown, into: string[]): void {
+  if (!job || typeof job !== 'object') return
   const loose = job as LooseJobWarnings
-  const add = (values?: string | string[] | null) => {
-    for (const value of Array.isArray(values) ? values : values ? [values] : []) {
-      const text = String(value ?? '').trim()
+  const add = (values?: unknown) => {
+    for (const value of Array.isArray(values) ? values : values != null ? [values] : []) {
+      const text = scalarWarningText(value)
       if (!text) continue
       const localized = localizePublishWarning(text)
       if (!into.includes(localized)) into.push(localized)
@@ -94,6 +95,8 @@ const PublishWeekPage: React.FC = () => {
   const [biliTid, setBiliTid] = useState<number>(21)
   const [destinations, setDestinations] = useState<string[]>([])
   const [platforms, setPlatforms] = useState<string[]>([])
+  // True once the first overview/fallback resolution is applied; until then [] is "not loaded yet", not a cleared selection.
+  const overviewLoadedRef = useRef(false)
   const [user, setUser] = useState('')
   const [loading, setLoading] = useState(true)
   const [running, setRunning] = useState(false)
@@ -117,10 +120,11 @@ const PublishWeekPage: React.FC = () => {
     if (data?.channels?.bilibili?.partitions?.length) setBiliPartitions(data.channels.bilibili.partitions)
     setUser(resolved.nextUser)
     setDestinations(resolved.available)
+    overviewLoadedRef.current = true
     setPlatforms((cur) => nextSelectedPlatforms(cur, resolved.available, resolved.combinedOverseas, autoSelectPlatform))
   }, [])
 
-  useEffect(() => { saveLastPlatforms(platforms) }, [platforms])
+  useEffect(() => { if (overviewLoadedRef.current) saveLastPlatforms(platforms) }, [platforms])
 
   useEffect(() => {
     let cancelled = false
@@ -188,8 +192,9 @@ const PublishWeekPage: React.FC = () => {
         const available = publishDestinations(connected, bili.configured)
         if (ytCfg?.connected && !available.includes('youtube')) available.push('youtube')
         setDestinations(available)
-        const remembered = loadLastPlatforms().filter((p) => available.includes(p))
-        setPlatforms(remembered.length ? remembered : pickDefaultPlatforms(available))
+        const remembered = rememberedSelection(available)
+        overviewLoadedRef.current = true
+        setPlatforms(remembered !== null ? remembered : pickDefaultPlatforms(available))
       } catch (err) {
         if (!cancelled) setError(readApiDetail(err, t("发布失败")))
       } finally {
@@ -304,11 +309,13 @@ const PublishWeekPage: React.FC = () => {
           if (runId.current !== session) return
           const deadline = Date.now() + 30 * 60 * 1000
           let submitted = false
+          let lastJob: unknown
           while (Date.now() < deadline) {
             if (runId.current !== session) return
             await sleep(2000)
             if (runId.current !== session) return
             const job = await connectorsApi.zernioJob(jobId)
+            lastJob = job
             if (runId.current !== session) return
             if (job.status === 'failed') {
               collectJobWarnings(job, runWarnings)
@@ -325,6 +332,7 @@ const PublishWeekPage: React.FC = () => {
             }
           }
           if (!submitted) {
+            collectJobWarnings(lastJob, runWarnings)
             setError(withWarnings(t("发布失败")))
             setRunning(false)
             return
@@ -352,11 +360,13 @@ const PublishWeekPage: React.FC = () => {
           if (runId.current !== session) return
           const deadline = Date.now() + 30 * 60 * 1000
           let submitted = false
+          let lastJob: unknown
           while (Date.now() < deadline) {
             if (runId.current !== session) return
             await sleep(2000)
             if (runId.current !== session) return
             const job = await uploadPostApi.job(jobId)
+            lastJob = job
             if (runId.current !== session) return
             if (job.status === 'failed') {
               collectJobWarnings(job, runWarnings)
@@ -373,6 +383,7 @@ const PublishWeekPage: React.FC = () => {
             }
           }
           if (!submitted) {
+            collectJobWarnings(lastJob, runWarnings)
             setError(withWarnings(t("发布失败")))
             setRunning(false)
             return
@@ -398,11 +409,13 @@ const PublishWeekPage: React.FC = () => {
           if (runId.current !== session) return
           const deadline = Date.now() + 30 * 60 * 1000
           let submitted = false
+          let lastJob: unknown
           while (Date.now() < deadline) {
             if (runId.current !== session) return
             await sleep(2000)
             if (runId.current !== session) return
             const job = await bilibiliApi.job(jobId)
+            lastJob = job
             if (runId.current !== session) return
             if (job.status === 'failed') {
               collectJobWarnings(job, runWarnings)
@@ -419,6 +432,7 @@ const PublishWeekPage: React.FC = () => {
             }
           }
           if (!submitted) {
+            collectJobWarnings(lastJob, runWarnings)
             setError(withWarnings(t("发布失败")))
             setRunning(false)
             return
@@ -444,11 +458,13 @@ const PublishWeekPage: React.FC = () => {
           if (runId.current !== session) return
           const deadline = Date.now() + 30 * 60 * 1000
           let submitted = false
+          let lastJob: unknown
           while (Date.now() < deadline) {
             if (runId.current !== session) return
             await sleep(2000)
             if (runId.current !== session) return
             const job = await youtubeApi.job(jobId)
+            lastJob = job
             if (runId.current !== session) return
             if (job.status === 'failed') {
               collectJobWarnings(job, runWarnings)
@@ -465,6 +481,7 @@ const PublishWeekPage: React.FC = () => {
             }
           }
           if (!submitted) {
+            collectJobWarnings(lastJob, runWarnings)
             setError(withWarnings(t("发布失败")))
             setRunning(false)
             return

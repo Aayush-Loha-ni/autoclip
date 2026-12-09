@@ -23,7 +23,7 @@ import { syncFollowingCover } from '../features/settings/modelDefaults'
 import { recommendTimelineReplacement } from '../features/settings/timelineReplacement'
 import { analysisProviderId, listSwitchModelOptions, usableConnectionCount } from '../features/studio/switchModelOptions'
 import { studioApi } from '../features/studio/api'
-import { Btn } from '../ui'
+import { Btn, Dialog } from '../ui'
 import { useSimpleProgressStore } from '../stores/useSimpleProgressStore'
 import { Project, useProjectStore } from '../store/useProjectStore'
 import { useProjectPolling } from '../hooks/useProjectPolling'
@@ -31,6 +31,7 @@ import { apiConfigManager } from '../utils/apiConfig'
 import FailureHint from '../features/diagnostics/FailureHint'
 import { nextLiveFailure } from '../features/diagnostics/failureHintPolicy'
 import { shouldShowProjectListLoading } from './projectListLoading'
+import { deleteSelectedProjects, selectAllProjectIds, toggleSelectedProject } from './projectBulkDelete'
 
 const { Content } = Layout
 const { Title, Text } = Typography
@@ -48,6 +49,9 @@ export default function HomePage() {
   const navigate = useNavigate()
   const { projects, setProjects, deleteProject, loading, setLoading } = useProjectStore()
   const [statusFilter, setStatusFilter] = useState<string>('all')
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false)
+  const [bulkDeleting, setBulkDeleting] = useState(false)
   // null until the model document has loaded; true blocks import until the first AI service is saved.
   const [setupNeeded, setSetupNeeded] = useState<boolean | null>(null)
   const [setupRequest, setSetupRequest] = useState(0)
@@ -121,6 +125,37 @@ export default function HomePage() {
     } catch (error) {
       message.error(t("删除项目失败"))
       console.error('Delete project error:', error)
+    }
+  }
+
+  const handleBulkDelete = async () => {
+    const targets = selectedIds.filter(id => projects.some(p => p.id === id))
+    if (!targets.length) {
+      setBulkDeleteOpen(false)
+      setSelectedIds([])
+      return
+    }
+    setBulkDeleting(true)
+    try {
+      const { deleted, failed } = await deleteSelectedProjects(targets, async (id) => {
+        await projectApi.deleteProject(id)
+        deleteProject(id)
+      })
+      if (failed.length) {
+        const failedNames = projects.filter(p => failed.includes(p.id)).map(p => p.name).join(', ')
+        message.error(`${t('已删除 {{deleted}} 个项目，{{failed}} 个删除失败', { deleted: deleted.length, failed: failed.length })}: ${failedNames}`)
+      } else {
+        message.success(t('已删除 {{count}} 个项目', { count: deleted.length }))
+      }
+      try {
+        await refreshNow()
+      } catch (error) {
+        console.error('Refresh after bulk delete error:', error)
+      }
+    } finally {
+      setBulkDeleting(false)
+      setBulkDeleteOpen(false)
+      setSelectedIds([])
     }
   }
 
@@ -219,6 +254,8 @@ export default function HomePage() {
       // 按创建时间倒序排列，最新的在前面
       return new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
     })
+  const visibleProjectIds = filteredProjects.map(p => p.id)
+  const allVisibleSelected = visibleProjectIds.length > 0 && visibleProjectIds.every(id => selectedIds.includes(id))
   const interruptedProjects = filteredProjects.filter(
     p => (p.status === 'failed' || p.status === 'error') && p.error_code === 'service_restarted',
   )
@@ -278,10 +315,20 @@ export default function HomePage() {
               </div>
               
               {/* 状态筛选移到右侧 */}
-              <div style={{ 
-                display: 'flex', 
+              <div style={{
+                display: 'flex',
                 alignItems: 'center'
               }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginRight: 12, fontSize: '13px', color: 'var(--ac-muted)', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    disabled={!visibleProjectIds.length}
+                    style={{ accentColor: 'var(--ac-accent)', cursor: 'pointer' }}
+                    onChange={() => setSelectedIds(allVisibleSelected ? [] : selectAllProjectIds(visibleProjectIds))}
+                  />
+                  {allVisibleSelected ? t('取消全选') : t('全选')}
+                </label>
                 <Select
                   placeholder={t("全部状态")}
                   value={statusFilter}
@@ -298,6 +345,13 @@ export default function HomePage() {
                 </Select>
               </div>
             </div>
+
+            {selectedIds.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
+                <Btn variant="danger" size="sm" onClick={() => setBulkDeleteOpen(true)}>{t('删除 {{count}} 个项目', { count: selectedIds.length })}</Btn>
+                <Btn variant="text" size="sm" onClick={() => setSelectedIds([])}>{t('取消全选')}</Btn>
+              </div>
+            )}
 
             {/* 项目列表内容 */}
              <div aria-busy={loading || undefined}>
@@ -336,6 +390,8 @@ export default function HomePage() {
                      <div key={project.id} style={{ position: 'relative', zIndex: 1 }}>
                        <ProjectCard 
                          project={project} 
+                         selected={selectedIds.includes(project.id)}
+                         onToggleSelect={(id) => setSelectedIds(cur => toggleSelectedProject(cur, id))}
                          onDelete={handleDeleteProject}
                          onRetry={() => handleRetryProject()}
                          onClick={() => handleProjectCardClick(project)}
@@ -353,6 +409,13 @@ export default function HomePage() {
              </div>
            </div>
            </>}
+          <Dialog
+            open={bulkDeleteOpen}
+            onClose={() => { if (!bulkDeleting) setBulkDeleteOpen(false) }}
+            title={t('确定要删除这 {{count}} 个项目吗？', { count: selectedIds.length })}
+            description={t("删除后无法恢复")}
+            footer={<div className="right"><Btn disabled={bulkDeleting} onClick={() => setBulkDeleteOpen(false)}>{t("取消")}</Btn><Btn variant="danger" loading={bulkDeleting} onClick={() => void handleBulkDelete()}>{t("确定")}</Btn></div>}
+          />
         </div>
       </Content>
     </Layout>

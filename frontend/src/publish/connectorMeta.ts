@@ -1,6 +1,6 @@
 import { t } from '../i18n'
 import type { ConnectorsOverview, PlatformConnectorCard } from './connectorsApi'
-import { defaultPlatforms, loadLastPlatforms, platformLabel, publishDestinations } from './uploadPost'
+import { defaultPlatforms, platformLabel, publishDestinations, rememberedSelection } from './uploadPost'
 import type { UploadPostProfile } from './uploadPostApi'
 
 export const ZERNIO_URL = 'https://zernio.com'
@@ -117,18 +117,15 @@ export function resolveOverviewChannels(
 export function nextSelectedPlatforms(
   current: string[],
   available: string[],
-  combinedOverseas: string[],
+  // Kept for call-site stability; an unavailable autoSelectPlatform no longer fans out to all overseas platforms.
+  _combinedOverseas: string[],
   autoSelectPlatform?: string,
 ): string[] {
   const stillValid = current.filter((p) => available.includes(p))
   if (autoSelectPlatform && available.includes(autoSelectPlatform)) {
     return Array.from(new Set([...stillValid, autoSelectPlatform]))
   }
-  if (autoSelectPlatform && combinedOverseas.length) {
-    const freshlyLit = combinedOverseas.filter((p) => available.includes(p))
-    if (freshlyLit.length) return Array.from(new Set([...stillValid, ...freshlyLit]))
-  }
   if (stillValid.length) return stillValid
-  const remembered = loadLastPlatforms().filter((p) => available.includes(p))
-  return remembered.length ? remembered : defaultPlatforms(available)
+  const remembered = rememberedSelection(available)
+  return remembered !== null ? remembered : defaultPlatforms(available)
 }
