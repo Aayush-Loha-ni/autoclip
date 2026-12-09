@@ -28,7 +28,10 @@ def test_custom_options_survive_persistence_without_exposing_headers():
     settings = ai.ModelSettings(connections=[connection], analysis=ai.Assignment(connection_id='custom', model='fixture-model'))
     public = ai.save(settings)
     disk = json.loads(ai.path().read_text())
-    assert disk['connections'][0]['http_headers'] == {'X-Workspace': 'fixture-private-value'}
+    from backend.core.secret_store import decrypt_secret, dpapi_available
+    assert decrypt_secret(disk['connections'][0]['http_headers']['X-Workspace']) == 'fixture-private-value'
+    if dpapi_available():
+        assert 'fixture-private-value' not in ai.path().read_text()
     assert public['connections'][0]['has_http_headers'] is True
     assert 'fixture-private-value' not in json.dumps(public)
     assert 'http_headers' not in public['connections'][0]
@@ -209,7 +212,7 @@ def test_http_validation_never_echoes_header_values(tmp_path):
     connection = configured().model_dump()
     connection['http_headers']['X-Workspace'] += '\r\nInjected: bad'
     body = {'connections': [connection], 'analysis': {'connection_id': 'custom', 'model': 'fixture-model'}}
-    with TestClient(create_app(mode='web'), raise_server_exceptions=False) as client:
+    with TestClient(create_app(mode='web'), base_url='http://127.0.0.1', raise_server_exceptions=False) as client:
         for path, verb, payload in [
             ('/api/v1/settings/ai-models', 'put', body),
             ('/api/v1/settings/ai-models/test', 'post', {'connection': connection, 'model': 'fixture-model'}),

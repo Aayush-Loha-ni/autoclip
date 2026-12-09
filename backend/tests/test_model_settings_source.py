@@ -119,7 +119,8 @@ def test_new_connection_uses_current_catalog_url_and_notice_acks_on_save(tmp_pat
     assert source.NOTICE_PURPOSE_RESET not in (saved.get('migration_warnings') or [])
     persisted = json.loads(ai.path().read_text(encoding='utf-8'))
     assert persisted['analysis']['model_source'] == 'preset'
-    assert persisted['connections'][0]['api_key'] == 'sk-keep-me'
+    from backend.core.secret_store import decrypt_secret
+    assert decrypt_secret(persisted['connections'][0]['api_key']) == 'sk-keep-me'
     assert source.NOTICE_PURPOSE_RESET in persisted['seen_notices']
 
 

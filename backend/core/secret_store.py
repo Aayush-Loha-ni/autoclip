@@ -1,0 +1,108 @@
+"""Secret fields at rest: Windows DPAPI encryption, plaintext no-op elsewhere.
+
+Generalized from chatgpt_siwc._WindowsDpapiStore. Encrypted values carry the
+``dpapi:`` prefix + base64 ciphertext; readers accept legacy plaintext
+unchanged (it upgrades to ciphertext on the next write). On non-Windows
+encrypt/decrypt are no-ops, matching the old store's dev behavior.
+"""
+from __future__ import annotations
+
+import base64
+import ctypes
+import logging
+import sys
+from collections.abc import Iterable
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+PREFIX = "dpapi:"
+_CRYPTPROTECT_UI_FORBIDDEN = 0x1
+
+
+class _DataBlob(ctypes.Structure):
+    _fields_ = [("cbData", ctypes.c_uint32), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+
+def dpapi_protect(data: bytes) -> bytes:
+    crypt32 = ctypes.windll.crypt32  # type: ignore[attr-defined]
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    buf = ctypes.create_string_buffer(data, len(data))
+    blob_in = _DataBlob(len(data), buf)
+    blob_out = _DataBlob()
+    if not crypt32.CryptProtectData(
+        ctypes.byref(blob_in), None, None, None, None, _CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(blob_out)
+    ):
+        raise RuntimeError("win_dpapi_protect_failed")
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        kernel32.LocalFree(blob_out.pbData)
+
+
+def dpapi_unprotect(data: bytes) -> bytes:
+    crypt32 = ctypes.windll.crypt32  # type: ignore[attr-defined]
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    buf = ctypes.create_string_buffer(data, len(data))
+    blob_in = _DataBlob(len(data), buf)
+    blob_out = _DataBlob()
+    if not crypt32.CryptUnprotectData(
+        ctypes.byref(blob_in), None, None, None, None, _CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(blob_out)
+    ):
+        raise RuntimeError("win_dpapi_unprotect_failed")
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        kernel32.LocalFree(blob_out.pbData)
+
+
+def dpapi_available() -> bool:
+    return (
+        sys.platform == "win32"
+        and hasattr(ctypes, "windll")
+        and hasattr(ctypes.windll, "crypt32")  # type: ignore[attr-defined]
+    )
+
+
+def is_encrypted(value: Any) -> bool:
+    return isinstance(value, str) and value.startswith(PREFIX)
+
+
+def encrypt_secret(value: str) -> str:
+    if not value or is_encrypted(value) or not dpapi_available():
+        return value
+    try:
+        return PREFIX + base64.b64encode(dpapi_protect(value.encode("utf-8"))).decode("ascii")
+    except Exception:  # noqa: BLE001 - fall back to plaintext rather than brick saves
+        logger.warning("DPAPI encrypt failed; storing secret plaintext")
+        return value
+
+
+def decrypt_secret(value: str) -> str:
+    if not value or not is_encrypted(value):
+        return value or ""
+    if not dpapi_available():
+        return value
+    try:
+        return dpapi_unprotect(base64.b64decode(value[len(PREFIX):])).decode("utf-8")
+    except Exception:  # noqa: BLE001
+        logger.warning("DPAPI decrypt failed; treating secret as empty")
+        return ""
+
+
+def encrypt_fields(payload: dict[str, Any], fields: Iterable[str]) -> dict[str, Any]:
+    out = dict(payload)
+    for field in fields:
+        value = out.get(field)
+        if isinstance(value, str) and value:
+            out[field] = encrypt_secret(value)
+    return out
+
+
+def decrypt_fields(payload: dict[str, Any], fields: Iterable[str]) -> dict[str, Any]:
+    out = dict(payload)
+    for field in fields:
+        value = out.get(field)
+        if isinstance(value, str) and value:
+            out[field] = decrypt_secret(value)
+    return out

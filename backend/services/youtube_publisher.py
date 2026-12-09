@@ -57,6 +57,8 @@ from urllib.parse import urlencode
 
 import requests
 
+from backend.core.secret_store import decrypt_fields, encrypt_fields
+
 logger = logging.getLogger(__name__)
 
 # --- constants (kept from the original) ------------------------------------
@@ -152,6 +154,7 @@ class YoutubeConfig:
 
 
 _CONFIG_FIELDS = {f.name for f in fields(YoutubeConfig)}
+_SECRET_CONFIG_FIELDS = ("client_secret", "refresh_token", "access_token")
 
 
 def _config_path(data_dir: DataDir) -> Path:
@@ -163,7 +166,7 @@ def _coerce_config(data: object) -> YoutubeConfig:
         return data
     if not isinstance(data, dict):
         return YoutubeConfig()
-    values = {k: v for k, v in data.items() if k in _CONFIG_FIELDS}
+    values = decrypt_fields({k: v for k, v in data.items() if k in _CONFIG_FIELDS}, _SECRET_CONFIG_FIELDS)
     try:
         values["expires_at"] = float(values.get("expires_at") or 0)
     except (TypeError, ValueError):
@@ -211,7 +214,7 @@ def save_config(data_dir: DataDir, config: Union[YoutubeConfig, Dict, None] = No
     path = _config_path(data_dir)
     with _lock:
         path.parent.mkdir(parents=True, exist_ok=True)
-        _write_private(path, asdict(cfg))
+        _write_private(path, encrypt_fields(asdict(cfg), _SECRET_CONFIG_FIELDS))
     return cfg
 
 

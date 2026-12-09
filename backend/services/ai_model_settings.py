@@ -372,6 +372,15 @@ def load(*, persist_migration: bool = False) -> ModelSettings | None:
             return None
         raw_text = target.read_text(encoding='utf-8')
         settings = ModelSettings.model_validate_json(raw_text)
+        from backend.core.secret_store import decrypt_secret
+        for conn in settings.connections:
+            if isinstance(conn.api_key, str) and conn.api_key:
+                conn.api_key = decrypt_secret(conn.api_key)
+            if conn.http_headers:
+                conn.http_headers = {
+                    k: decrypt_secret(v) if isinstance(v, str) else v
+                    for k, v in conn.http_headers.items()
+                }
         try:
             raw = json.loads(raw_text)
         except ValueError:
@@ -598,6 +607,32 @@ def _substitution_notice(settings: ModelSettings, purpose: str) -> dict | None:
     return {**notice, 'connection_id': connection.id} if notice else None
 
 
+def mask_secret(key: str) -> str:
+    key = key or ''
+    return (key[:3] + '…' + key[-3:]) if len(key) > 8 else ('••••' if key else '')
+
+
+def _encrypt_connection_secrets(payload: dict) -> dict:
+    from backend.core.secret_store import encrypt_secret
+    out = dict(payload)
+    connections = []
+    for conn in out.get('connections') or []:
+        if not isinstance(conn, dict):
+            connections.append(conn)
+            continue
+        conn = dict(conn)
+        if isinstance(conn.get('api_key'), str) and conn['api_key']:
+            conn['api_key'] = encrypt_secret(conn['api_key'])
+        if isinstance(conn.get('http_headers'), dict):
+            conn['http_headers'] = {
+                k: encrypt_secret(v) if isinstance(v, str) else v
+                for k, v in conn['http_headers'].items()
+            }
+        connections.append(conn)
+    out['connections'] = connections
+    return out
+
+
 def public(settings: ModelSettings) -> dict:
     value = settings.model_dump(exclude={'field_revisions'})
     notices = [item for item in settings._migration_warnings if item not in settings.seen_notices]
@@ -632,7 +667,7 @@ def public(settings: ModelSettings) -> dict:
             c['api_key_masked'] = str(status.get('account_label') or '')
         else:
             c['has_key'] = bool(key)
-            c['api_key_masked'] = (key[:3] + '…' + key[-3:]) if len(key) > 8 else ('••••' if key else '')
+            c['api_key_masked'] = mask_secret(key)
     return value
 
 
@@ -714,7 +749,7 @@ def save(settings: ModelSettings, *, edited_fields: set[str] | None = None) -> d
         for field in _EDITABLE_FIELDS:
             if getattr(previous, field) != getattr(resolved, field):
                 resolved.field_revisions[field] = resolved.revision
-        _atomic_write_json(target, resolved.model_dump())
+        _atomic_write_json(target, _encrypt_connection_secrets(resolved.model_dump()))
         return public(resolved)
 
 

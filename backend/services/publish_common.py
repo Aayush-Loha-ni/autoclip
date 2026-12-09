@@ -10,8 +10,26 @@ import re
 import threading
 from typing import Any, Callable
 import uuid
+from urllib.parse import urlparse
+
+from backend.core.secret_store import decrypt_fields, encrypt_fields
 
 logger = logging.getLogger(__name__)
+
+# Top-level JSON fields encrypted at rest (DPAPI on Windows) by read/write_secret_json.
+SECRET_FIELDS = frozenset({
+    "cookie", "app_password", "api_key", "client_secret", "refresh_token",
+    "access_token", "accessJwt", "refreshJwt", "access_jwt", "refresh_jwt",
+})
+
+
+def validate_https_base_url(url: str, *, default: str = "", label: str = "API") -> str:
+    """Strict https base URL (zernio-style): plaintext would send the API key in the clear."""
+    cleaned = (url or default).strip().rstrip("/")
+    parsed = urlparse(cleaned)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise ValueError(f"{label} 地址必须使用 HTTPS 协议，禁止明文传输密钥。")
+    return cleaned
 
 INTERRUPTED_JOB_ERROR = "发布进程已中断，请再发一次。"
 
@@ -50,14 +68,15 @@ def read_secret_json(path: Path) -> dict[str, Any]:
         return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
+        # Legacy plaintext accepted; dpapi:-prefixed values decrypted on read.
+        return decrypt_fields(data, SECRET_FIELDS) if isinstance(data, dict) else {}
     except (OSError, ValueError) as exc:
         logger.warning("Failed reading %s: %s", path, exc)
         return {}
 
 
 def write_secret_json(path: Path, payload: dict[str, Any]) -> None:
-    atomic_write_json(path, payload, indent=2)
+    atomic_write_json(path, encrypt_fields(payload, SECRET_FIELDS), indent=2)
     try:
         os.chmod(path, 0o600)
     except OSError:

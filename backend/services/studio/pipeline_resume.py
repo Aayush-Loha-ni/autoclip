@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -378,6 +379,18 @@ def decide_resume(
     else:
         resumed = missing  # continue from the first missing/failed step
 
+    # Corrupt step1 chunks: step3 (which loads them) would raise on every retry.
+    # Write path only (invalidate=True): drop chunks+artifacts and re-run from step1.
+    if invalidate and 'step1' in reuse and 'step3' not in reuse and invalidate_corrupt_chunks(metadata_dir):
+        return {
+            'resumed_from': 'subtitle',
+            'skip_transcription': True,
+            'start_step': 'step1',
+            'reuse_steps': frozenset(),
+            'stamp_ok': True,
+            'srt_path': srt_path_str,
+        }
+
     return {
         'resumed_from': resumed,
         'skip_transcription': True,
@@ -386,6 +399,27 @@ def decide_resume(
         'stamp_ok': True,
         'srt_path': srt_path_str,
     }
+
+
+def has_corrupt_srt_chunks(metadata_dir: Path) -> bool:
+    """True when a manifest-listed step1 SRT chunk fails to load (wave-2 load_srt_chunks raises)."""
+    try:
+        from backend.pipeline.quality import load_srt_chunks
+        load_srt_chunks(Path(metadata_dir))
+        return False
+    except ValueError:
+        return True
+
+
+def invalidate_corrupt_chunks(metadata_dir: Path) -> bool:
+    """Drop the corrupt chunk dir + all step artifacts so the next run re-runs step1
+    instead of retrying step3 against the same corrupt chunks forever."""
+    metadata_dir = Path(metadata_dir)
+    if not has_corrupt_srt_chunks(metadata_dir):
+        return False
+    shutil.rmtree(metadata_dir / 'step1_srt_chunks', ignore_errors=True)
+    clear_step_artifacts(metadata_dir)
+    return True
 
 
 def clear_step_artifacts(metadata_dir: Path) -> None:

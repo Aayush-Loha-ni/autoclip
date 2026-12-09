@@ -446,9 +446,22 @@ def _effective_llm_settings() -> Dict[str, Any]:
         return {}
 
 
+def _mask_api_keys(settings: DesktopSettings) -> DesktopSettings:
+    """Mask secret values in-place for the bare GET /settings/ response (shape unchanged)."""
+    keys = settings.api.api_keys
+    for field in ApiKeys.model_fields:
+        setattr(keys, field, ai_models.mask_secret(getattr(keys, field) or ""))
+    return settings
+
+
 @router.get("/", response_model=DesktopSettings)
 async def get_settings():
-    """获取所有设置"""
+    """获取所有设置（API Key 打码返回；内部调用用 _load_desktop_settings 取原文）"""
+    return _mask_api_keys(await _load_desktop_settings())
+
+
+async def _load_desktop_settings() -> DesktopSettings:
+    """获取所有设置（含明文密钥，仅供进程内调用）。"""
     try:
         config = get_desktop_config()
         
@@ -798,7 +811,7 @@ async def get_available_models(
         key = (api_key or "").strip()
         if not key and provider:
             try:
-                settings = await get_settings()
+                settings = await _load_desktop_settings()
                 key = _saved_provider_api_key(settings, provider).strip()
             except Exception:  # noqa: BLE001
                 key = ""
@@ -834,8 +847,24 @@ def get_provider_quality():
     return public_payload()
 
 
+class CompatibleModelsRequest(BaseModel):
+    base_url: str = ""
+    provider: str = "openai"
+    api_key: str = ""
+
+
 @router.get("/compatible-models")
 async def list_compatible_models(base_url: str = "", provider: str = "openai", api_key: str = ""):
+    # GET kept for compat; prefer POST /compatible-models so the key stays out of URLs/logs.
+    return await _list_compatible_models(base_url, provider, api_key)
+
+
+@router.post("/compatible-models")
+async def list_compatible_models_post(body: CompatibleModelsRequest):
+    return await _list_compatible_models(body.base_url, body.provider, body.api_key)
+
+
+async def _list_compatible_models(base_url: str = "", provider: str = "openai", api_key: str = ""):
     """
     列出一个 OpenAI 兼容服务（Ollama / LM Studio / vLLM…）实际提供的模型（GET {base_url}/models）。
     设置页选本地预设时用它填模型下拉，免得用户手敲 `qwen2.5:7b` 这种名字。

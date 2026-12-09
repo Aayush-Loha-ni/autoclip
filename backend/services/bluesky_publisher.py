@@ -152,12 +152,17 @@ def _raise_for_response(resp: requests.Response, what: str) -> dict[str, Any]:
 def _extract_pds_from_diddoc(did_doc: Any, fallback: str) -> str:
     if not isinstance(did_doc, dict):
         return fallback
+    fallback_host = (urlparse(fallback).hostname or "").lower()
     for svc in did_doc.get("service") or []:
         if not isinstance(svc, dict):
             continue
         if svc.get("id") == "#atproto_pds" or svc.get("type") == "AtprotoPersonalDataServer":
             endpoint = str(svc.get("serviceEndpoint") or "").strip().rstrip("/")
-            if endpoint.startswith("https://"):
+            parsed = urlparse(endpoint)
+            host = (parsed.hostname or "").lower()
+            # Only trust the didDoc PDS when it is our configured PDS or a *.bsky.network host;
+            # later calls send the account's accessJwt to this host.
+            if parsed.scheme == "https" and host and (host == fallback_host or host.endswith(".bsky.network")):
                 return endpoint
     return fallback
 

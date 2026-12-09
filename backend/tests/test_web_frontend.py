@@ -19,7 +19,7 @@ def frontend(tmp_path, monkeypatch):
 
 def test_web_serves_built_frontend_and_api_on_same_origin(frontend):
     factory, _ = frontend
-    with TestClient(factory.create_app('web')) as client:
+    with TestClient(factory.create_app('web'), base_url='http://127.0.0.1') as client:
         response = client.get('/')
         assert response.status_code == 200
         assert 'text/html' in response.headers['content-type']
@@ -37,7 +37,7 @@ def test_web_serves_built_frontend_and_api_on_same_origin(frontend):
 def test_api_can_start_without_a_frontend_build(frontend):
     factory, directory = frontend
     (directory / 'index.html').unlink()
-    with TestClient(factory.create_app('web')) as client:
+    with TestClient(factory.create_app('web'), base_url='http://127.0.0.1') as client:
         assert client.get('/').status_code == 404
         assert client.get('/health').status_code == 200
 

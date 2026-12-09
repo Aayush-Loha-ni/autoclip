@@ -26,7 +26,7 @@ from backend.core.error_middleware import (
 )
 from fastapi.exceptions import RequestValidationError
 from fastapi import HTTPException
-from backend.core.local_origin_guard import LocalOriginGuard, allowed_origins
+from backend.core.local_origin_guard import LocalOriginGuard, allowed_origins, should_enforce_local_host
 
 logger = logging.getLogger(__name__)
 WEB_DIST_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"
@@ -86,7 +86,7 @@ def create_app(mode: str = "web") -> FastAPI:
     # 来源守卫在内、CORS 在外：预检由 CORS 应答，其他网页的写请求由守卫拦下。
     # 以前是 allow_origins=["*"] + allow_credentials，任意网页都能读设置里的 API Key。
     origins = allowed_origins()
-    app.add_middleware(LocalOriginGuard, origins=origins, enforce_local_host=(mode == "desktop"))
+    app.add_middleware(LocalOriginGuard, origins=origins, enforce_local_host=should_enforce_local_host(mode))
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,

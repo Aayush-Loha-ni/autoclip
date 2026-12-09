@@ -574,7 +574,17 @@ def _upload_url(preupload: dict[str, Any]) -> str:
     upos = str(preupload.get("upos_uri") or "").removeprefix("upos://").lstrip("/")
     if not endpoint or not upos:
         raise BilibiliError("预上传没有返回上传地址")
-    return f"{endpoint}/{upos}"
+    url = f"{endpoint}/{upos}"
+    # init/merge below send the account Cookie to this URL: https + bilibili host only.
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not (
+        host in ("bilivideo.com", "bilibili.com")
+        or host.endswith(".bilivideo.com")
+        or host.endswith(".bilibili.com")
+    ):
+        raise BilibiliError("预上传返回了不受信任的上传地址，已拒绝发送投稿凭证")
+    return url
 
 
 def _upload_via_line(

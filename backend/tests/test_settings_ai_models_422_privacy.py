@@ -22,7 +22,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTOCLIP_APP_DIR", str(tmp_path))
     monkeypatch.setenv("DATABASE_URL", "sqlite:///:memory:")
     from backend.app_factory import create_app
-    with TestClient(create_app(mode="web"), raise_server_exceptions=False) as c:
+    with TestClient(create_app(mode="web"), base_url="http://127.0.0.1", raise_server_exceptions=False) as c:
         yield c
 
 

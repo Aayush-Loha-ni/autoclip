@@ -176,7 +176,7 @@ def test_upload_walks_preupload_chunks_and_submit(data_dir, tmp_path, monkeypatc
         lambda *_a, **_k: b"\xff\xd8\xffjpeg",
     )
     session = _Session([
-        _Resp(200, {"OK": 1, "auth": "ak", "biz_id": 99, "chunk_size": 8, "endpoint": "//up.example", "upos_uri": "upos://ugc/abc.mp4"}),
+        _Resp(200, {"OK": 1, "auth": "ak", "biz_id": 99, "chunk_size": 8, "endpoint": "//up.bilivideo.com", "upos_uri": "upos://ugc/abc.mp4"}),
         _Resp(200, {"OK": 1, "upload_id": "up-1"}),
         _Resp(200, None, text="MULTIPART_PUT_SUCCESS"),
         _Resp(200, {"OK": 1, "key": "/abc.mp4"}),
@@ -205,7 +205,7 @@ def test_upload_continues_when_cover_fails(data_dir, tmp_path, monkeypatch):
         lambda *_a, **_k: (_ for _ in ()).throw(Exception("截帧失败")),
     )
     session = _Session([
-        _Resp(200, {"OK": 1, "auth": "ak", "biz_id": 99, "chunk_size": 8, "endpoint": "//up.example", "upos_uri": "upos://ugc/abc.mp4"}),
+        _Resp(200, {"OK": 1, "auth": "ak", "biz_id": 99, "chunk_size": 8, "endpoint": "//up.bilivideo.com", "upos_uri": "upos://ugc/abc.mp4"}),
         _Resp(200, {"OK": 1, "upload_id": "up-1"}),
         _Resp(200, None, text="MULTIPART_PUT_SUCCESS"),
         _Resp(200, {"OK": 1, "key": "/abc.mp4"}),
@@ -235,7 +235,7 @@ def test_publish_records_a_completed_bilibili_post(data_dir, monkeypatch, tmp_pa
         lambda *_a, **_k: b"\xff\xd8\xffjpeg",
     )
     session = _Session([
-        _Resp(200, {"OK": 1, "auth": "ak", "biz_id": 3, "chunk_size": 10485760, "endpoint": "https://up.example", "upos_uri": "upos://ugc/file.mp4"}),
+        _Resp(200, {"OK": 1, "auth": "ak", "biz_id": 3, "chunk_size": 10485760, "endpoint": "https://up.bilivideo.com", "upos_uri": "upos://ugc/file.mp4"}),
         _Resp(200, {"OK": 1, "upload_id": "up-2"}),
         _Resp(200, None, text=""),
         _Resp(200, {"OK": 1, "key": "/file.mp4"}),
@@ -405,7 +405,7 @@ def test_upload_upos_multi_line_fallback_and_fail_fast_on_risk(data_dir, tmp_pat
     # bda2 network failure -> automatically falls back to tx and succeeds
     session = _Session([
         requests.ConnectionError("bda2 timeout"),
-        _Resp(200, {"OK": 1, "auth": "ak", "biz_id": 99, "chunk_size": 8, "endpoint": "//up-tx.example", "upos_uri": "upos://ugc/tx.mp4"}),
+        _Resp(200, {"OK": 1, "auth": "ak", "biz_id": 99, "chunk_size": 8, "endpoint": "//up-tx.bilivideo.com", "upos_uri": "upos://ugc/tx.mp4"}),
         _Resp(200, {"OK": 1, "upload_id": "up-tx"}),
         _Resp(200, None, text="MULTIPART_PUT_SUCCESS"),
         _Resp(200, {"OK": 1, "key": "/tx.mp4"}),
@@ -422,7 +422,7 @@ def test_upload_upos_multi_line_fallback_and_fail_fast_on_risk(data_dir, tmp_pat
 
     # Geetest / risk control on submit must fail fast with 403 and clear message
     risk_session = _Session([
-        _Resp(200, {"OK": 1, "auth": "ak", "biz_id": 99, "chunk_size": 8, "endpoint": "//up.example", "upos_uri": "upos://ugc/r.mp4"}),
+        _Resp(200, {"OK": 1, "auth": "ak", "biz_id": 99, "chunk_size": 8, "endpoint": "//up.bilivideo.com", "upos_uri": "upos://ugc/r.mp4"}),
         _Resp(200, {"OK": 1, "upload_id": "up-r"}),
         _Resp(200, None, text="MULTIPART_PUT_SUCCESS"),
         _Resp(200, {"OK": 1, "key": "/r.mp4"}),
@@ -445,7 +445,7 @@ def test_upload_upos_multi_line_fallback_and_fail_fast_on_risk(data_dir, tmp_pat
 
     # Chunk PUT HTTP 403 must fail fast without trying remaining lines
     chunk_risk_session = _Session([
-        _Resp(200, {"OK": 1, "auth": "ak", "biz_id": 99, "chunk_size": 8, "endpoint": "//up.example", "upos_uri": "upos://ugc/r2.mp4"}),
+        _Resp(200, {"OK": 1, "auth": "ak", "biz_id": 99, "chunk_size": 8, "endpoint": "//up.bilivideo.com", "upos_uri": "upos://ugc/r2.mp4"}),
         _Resp(200, {"OK": 1, "upload_id": "up-r2"}),
         _Resp(403, None, text="Forbidden"),
     ])
@@ -453,6 +453,16 @@ def test_upload_upos_multi_line_fallback_and_fail_fast_on_risk(data_dir, tmp_pat
         upload_video(COOKIE, video, title="分片风控", description="", private=True, dtime=None, session=chunk_risk_session)
     assert chunk_exc.value.status_code == 403
     assert len([c for c in chunk_risk_session.calls if "preupload" in c[1]]) == 1
+
+
+def test_upload_url_rejects_untrusted_preupload_hosts():
+    from backend.services import bilibili_publisher as bili
+
+    for endpoint in ("//evil.example", "https://evil.example", "http://up.bilivideo.com", "https://bilivideo.com.evil.example"):
+        with pytest.raises(bili.BilibiliError, match="不受信任"):
+            bili._upload_url({"endpoint": endpoint, "upos_uri": "upos://ugc/x.mp4"})
+    assert bili._upload_url({"endpoint": "//up.bilivideo.com", "upos_uri": "upos://ugc/x.mp4"}) == "https://up.bilivideo.com/ugc/x.mp4"
+    assert bili._upload_url({"endpoint": "https://upos.example.bilibili.com", "upos_uri": "upos://ugc/x.mp4"}).startswith("https://upos.example.bilibili.com/")
 
 
 def test_publish_rejects_invalid_tid_before_export(data_dir, monkeypatch):

@@ -28,7 +28,6 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 import requests
@@ -39,6 +38,7 @@ from backend.services.publish_common import (
     atomic_write_json,
     clear_secret_json,
     read_secret_json,
+    validate_https_base_url,
     write_secret_json,
 )
 from backend.services.upload_post_publisher import (
@@ -122,13 +122,12 @@ def config_path() -> Path:
 
 
 def _validate_base_url(url: str, *, strict: bool = False) -> str:
-    cleaned = (url or DEFAULT_API_BASE).strip().rstrip("/")
-    parsed = urlparse(cleaned)
-    if parsed.scheme != "https" or not parsed.netloc:
+    try:
+        return validate_https_base_url(url or DEFAULT_API_BASE, default=DEFAULT_API_BASE, label="Zernio API")
+    except ValueError as exc:
         if strict:
-            raise ZernioError("Zernio API 地址必须使用 HTTPS 协议，禁止明文传输密钥。", 400)
+            raise ZernioError(str(exc), 400) from exc
         return ""
-    return cleaned
 
 
 def load_config() -> ZernioConfig:

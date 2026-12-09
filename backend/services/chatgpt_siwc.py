@@ -29,6 +29,7 @@ from jose import JOSEError, JWTError, jwt as jose_jwt
 
 from backend.core.failure_logging import failure_logger
 from backend.core.path_utils import get_data_directory
+from backend.core.secret_store import dpapi_protect, dpapi_unprotect
 
 logger = failure_logger(__name__)
 
@@ -210,44 +211,15 @@ class _MacOSKeychainStore:
 class _WindowsDpapiStore:
     """Zero-dependency Windows OS-encrypted credential store using DPAPI (CryptProtectData)."""
 
-    _CRYPTPROTECT_UI_FORBIDDEN = 0x1
-
-    class _DataBlob(ctypes.Structure):
-        _fields_ = [("cbData", ctypes.c_uint32), ("pbData", ctypes.POINTER(ctypes.c_char))]
-
     def _vault_file(self, service: str, account: str) -> Path:
         key = hashlib.sha256(f"{service}\0{account}".encode("utf-8")).hexdigest()
         return get_data_directory() / ".siwc-vault" / f"{key}.bin"
 
     def _protect(self, data: bytes) -> bytes:
-        crypt32 = ctypes.windll.crypt32  # type: ignore[attr-defined]
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
-        buf = ctypes.create_string_buffer(data, len(data))
-        blob_in = self._DataBlob(len(data), buf)
-        blob_out = self._DataBlob()
-        if not crypt32.CryptProtectData(
-            ctypes.byref(blob_in), None, None, None, None, self._CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(blob_out)
-        ):
-            raise RuntimeError("win_dpapi_protect_failed")
-        try:
-            return ctypes.string_at(blob_out.pbData, blob_out.cbData)
-        finally:
-            kernel32.LocalFree(blob_out.pbData)
+        return dpapi_protect(data)
 
     def _unprotect(self, data: bytes) -> bytes:
-        crypt32 = ctypes.windll.crypt32  # type: ignore[attr-defined]
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
-        buf = ctypes.create_string_buffer(data, len(data))
-        blob_in = self._DataBlob(len(data), buf)
-        blob_out = self._DataBlob()
-        if not crypt32.CryptUnprotectData(
-            ctypes.byref(blob_in), None, None, None, None, self._CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(blob_out)
-        ):
-            raise RuntimeError("win_dpapi_unprotect_failed")
-        try:
-            return ctypes.string_at(blob_out.pbData, blob_out.cbData)
-        finally:
-            kernel32.LocalFree(blob_out.pbData)
+        return dpapi_unprotect(data)
 
     def get_password(self, service: str, account: str) -> Optional[str]:
         path = self._vault_file(service, account)

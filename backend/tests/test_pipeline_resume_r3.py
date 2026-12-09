@@ -120,6 +120,42 @@ def test_subtitle_reuse_when_source_matches_but_model_changed(tmp_path, monkeypa
     assert decision['start_step'] == 'step1'
 
 
+def test_corrupt_chunk_invalidates_step1_on_write_path_resume(tmp_path, monkeypatch):
+    """Corrupt manifest-listed chunk + resume: step1 must re-run, not retry step3 forever."""
+    video = _video(tmp_path)
+    srt = _srt(video)
+    meta = _meta(tmp_path)
+    monkeypatch.setattr(pr, 'current_model_stamp', lambda prompt_files=None: {
+        'provider': 'api88', 'model': 'm1', 'prompt_hash': 'abc',
+    })
+    pr.write_stamp(meta, video=video)
+    _write_step(meta, 'step1')
+    _write_step(meta, 'step2')
+    chunks = meta / 'step1_srt_chunks'
+    chunks.mkdir()
+    (chunks / 'manifest.json').write_text(json.dumps(['chunk_1.json']), encoding='utf-8')
+    (chunks / 'chunk_1.json').write_text('{corrupt', encoding='utf-8')
+
+    # Read/polling path stays pure: no deletion, decision unchanged.
+    read_decision = pr.decide_resume(video=video, srt=srt, metadata_dir=meta, fresh=False)
+    assert read_decision['start_step'] == 'step3'
+    assert chunks.exists()
+
+    # Write path (adapter): chunks + step artifacts dropped, step1 re-runs.
+    decision = pr.decide_resume(video=video, srt=srt, metadata_dir=meta, fresh=False, invalidate=True)
+    assert decision['start_step'] == 'step1'
+    assert decision['reuse_steps'] == frozenset()
+    assert decision['skip_transcription'] is True
+    assert not chunks.exists()
+    assert not (meta / 'step1_outline.json').exists()
+    assert not (meta / 'step2_timeline.json').exists()
+
+    # Second decision no longer sees corrupt chunks (no infinite loop).
+    again = pr.decide_resume(video=video, srt=srt, metadata_dir=meta, fresh=False, invalidate=True)
+    assert again['start_step'] == 'step1'
+    assert pr.has_corrupt_srt_chunks(meta) is False
+
+
 def test_model_mismatch_clears_stale_steps_so_retry_is_not_done(tmp_path, monkeypatch):
     """P1 #7: after model change, leftover step2/3/4 must not make a later decide return done.
 

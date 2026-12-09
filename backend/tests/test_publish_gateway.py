@@ -314,6 +314,15 @@ def test_bluesky_config_and_atproto_video_publish(isolated_data_dir: Path, tmp_p
     assert rec_body["record"]["embed"]["video"] == blob
 
 
+def test_bluesky_diddoc_pds_trusted_hosts_only():
+    doc = lambda ep: {"service": [{"id": "#atproto_pds", "serviceEndpoint": ep}]}
+    assert bsky._extract_pds_from_diddoc(doc("https://morel.us-east.host.bsky.network"), "https://bsky.social") == "https://morel.us-east.host.bsky.network"
+    assert bsky._extract_pds_from_diddoc(doc("https://pds.example.com"), "https://pds.example.com") == "https://pds.example.com"
+    # Attacker host: falls back to configured PDS (accessJwt must not go to didDoc host)
+    assert bsky._extract_pds_from_diddoc(doc("https://evil.example"), "https://bsky.social") == "https://bsky.social"
+    assert bsky._extract_pds_from_diddoc(doc("http://morel.us-east.host.bsky.network"), "https://bsky.social") == "https://bsky.social"
+
+
 def test_connectors_overview_aggregates_all_modes_and_isolates_errors(isolated_data_dir: Path):
     zernio.save_config("sk_live_multi")
     bsky.save_config("creator.bsky.social", "app-pass-123", did="did:plc:1")
@@ -384,6 +393,26 @@ def test_publish_api_connectors_zernio_and_bluesky_routes(isolated_data_dir: Pat
 
     assert client.delete("/api/v1/publish/zernio/config").status_code == 200
     assert client.delete("/api/v1/publish/bluesky/config").status_code == 200
+
+
+def test_publish_state_changing_gets_default_to_no_refresh(isolated_data_dir: Path):
+    import inspect
+
+    assert inspect.signature(publish_api.get_publish_connectors).parameters["refresh"].default is False
+    assert inspect.signature(publish_api.get_youtube_stats).parameters["refresh"].default is False
+
+    seen = []
+    def fake_overview(fetch_remote=False):
+        seen.append(fetch_remote)
+        return {"platforms": [], "connected_count": 0}
+
+    app = FastAPI()
+    app.include_router(publish_api.router, prefix="/api/v1")
+    client = TestClient(app)
+    with patch.object(gateway, "get_connectors_overview", fake_overview):
+        assert client.get("/api/v1/publish/connectors").status_code == 200
+        assert client.get("/api/v1/publish/connectors", params={"refresh": True}).status_code == 200
+    assert seen == [False, True]
 
 
 def test_bluesky_env_credentials_never_inherit_file_pds(isolated_data_dir: Path, monkeypatch):

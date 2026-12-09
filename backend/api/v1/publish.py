@@ -198,7 +198,7 @@ def _require_job(job: dict[str, Any] | None, detail: str = "没有这个发布�
 
 
 @router.get("/connectors")
-async def get_publish_connectors(refresh: bool = True):
+async def get_publish_connectors(refresh: bool = False):
     return await asyncio.to_thread(gateway.get_connectors_overview, fetch_remote=refresh)
 
 
@@ -612,7 +612,7 @@ async def youtube_oauth_callback(state: str = "", code: str = "", error: str = "
 
 
 @router.get("/youtube/stats")
-async def get_youtube_stats(refresh: bool = True):
+async def get_youtube_stats(refresh: bool = False):
     # Sync file/HTTP work runs in a thread so it never blocks the event loop.
     def _work() -> dict[str, Any]:
         from backend.services import youtube_performance as yperf

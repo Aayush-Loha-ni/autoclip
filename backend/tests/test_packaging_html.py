@@ -127,6 +127,47 @@ def test_a_non_positive_budget_does_not_start_ffmpeg(tmp_path):
     assert not dest.exists()
 
 
+def test_template_route_handler_blocks_egress_but_allows_file_and_shared(tmp_path):
+    shared = tmp_path / '_shared'
+    shared.mkdir()
+    (shared / 'base.css').write_bytes(b'css-bytes')
+    handler = html._make_route_handler(shared)
+
+    class _Req:
+        def __init__(self, url):
+            self.url = url
+
+    class _Route:
+        def __init__(self, url):
+            self.request = _Req(url)
+            self.action = None
+            self.body = None
+
+        async def continue_(self):
+            self.action = 'continue'
+
+        async def abort(self):
+            self.action = 'abort'
+
+        async def fulfill(self, body=None, content_type=None):
+            self.action = 'fulfill'
+            self.body = body
+
+    async def run(url):
+        route = _Route(url)
+        await handler(route)
+        return route
+
+    assert asyncio.run(run('https://evil.example/x.js')).action == 'abort'
+    assert asyncio.run(run('http://evil.example/x')).action == 'abort'
+    assert asyncio.run(run('wss://evil.example/socket')).action == 'abort'
+    assert asyncio.run(run('file:///tpl/index.html')).action == 'continue'
+    assert asyncio.run(run('data:image/png;base64,AAAA')).action == 'continue'
+    shared_route = asyncio.run(run('file:///tpl/_shared/base.css'))
+    assert shared_route.action == 'fulfill' and shared_route.body == b'css-bytes'
+    assert asyncio.run(run('file:///tpl/_shared/missing.css')).action == 'abort'
+
+
 def test_packaging_html_sentry_phase_drops_paths_and_captions(tmp_path, monkeypatch):
     monkeypatch.setenv('AUTOCLIP_APP_DIR', str(tmp_path))
     event = {

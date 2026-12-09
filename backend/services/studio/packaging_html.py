@@ -601,6 +601,34 @@ def _write_holds(frames: list[dict], folder: Path) -> list[tuple[Path, int]]:
 
 _capture_out_dir: contextvars.ContextVar[Path | None] = contextvars.ContextVar('ac_overlay_out_dir', default=None)
 
+_ALLOWED_ROUTE_SCHEMES = frozenset({'file', 'data', 'blob'})
+
+
+def _route_scheme(url: str) -> str:
+    return url.split(':', 1)[0].lower() if ':' in url else ''
+
+
+def _make_route_handler(shared_dir: Path):
+    """Template egress guard: _shared assets fulfilled locally; file/data/blob
+    continue; every other scheme (http/https/ws/...) is aborted."""
+    async def _handler(route):
+        url = route.request.url
+        if '/_shared/' in url:
+            name = url.rsplit('/_shared/', 1)[-1].split('?', 1)[0].split('#', 1)[0]
+            cand = (shared_dir / name).resolve()
+            if '/' not in name and '\\' not in name and cand.parent == shared_dir and cand.is_file():
+                ctype = 'text/css' if name.endswith('.css') else 'application/javascript'
+                await route.fulfill(body=cand.read_bytes(), content_type=ctype)
+            else:
+                await route.abort()
+            return
+        if _route_scheme(url) in _ALLOWED_ROUTE_SCHEMES:
+            await route.continue_()
+        else:
+            await route.abort()
+
+    return _handler
+
 
 async def _playwright_frames(template: str, fill: dict, frame_count: int, fps: int, *, entry: str = 'index.html') -> list[dict]:
     from playwright.async_api import async_playwright
@@ -617,15 +645,7 @@ async def _playwright_frames(template: str, fill: dict, frame_count: int, fps: i
         effective_fill = {**fill, 'vars': resolved_vars(spec)}
     page_url = (resolve_dir(template) / entry).as_uri()
     shared_dir = (ASSET_ROOT / '_shared').resolve()
-
-    async def _fallback_shared(route):
-        name = route.request.url.rsplit('/_shared/', 1)[-1].split('?', 1)[0].split('#', 1)[0]
-        cand = (shared_dir / name).resolve()
-        if '/' not in name and '\\' not in name and cand.parent == shared_dir and cand.is_file():
-            ctype = 'text/css' if name.endswith('.css') else 'application/javascript'
-            await route.fulfill(body=cand.read_bytes(), content_type=ctype)
-        else:
-            await route.continue_()
+    route_handler = _make_route_handler(shared_dir)
 
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(**launch_kwargs())
@@ -633,7 +653,7 @@ async def _playwright_frames(template: str, fill: dict, frame_count: int, fps: i
             pages = []
             for _ordinal in range(min(PAGES, max(1, frame_count))):
                 page = await browser.new_page(viewport={'width': width, 'height': height}, device_scale_factor=1)
-                await page.route('**/_shared/*', _fallback_shared)
+                await page.route('**/*', route_handler)
                 await page.goto(page_url)
                 await page.evaluate('(fill) => window.setData(fill)', effective_fill)
                 # Ask for the sliced families with the glyphs on the line. check(font)

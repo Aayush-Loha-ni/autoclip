@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
 
-from backend.core.local_origin_guard import LocalOriginGuard, allowed_origins
+from backend.core.local_origin_guard import LocalOriginGuard, allowed_origins, should_enforce_local_host
 
 
 def make_client(enforce_local_host: bool, base_url: str = "http://127.0.0.1:8000") -> TestClient:
@@ -70,6 +70,25 @@ def test_web_mode_same_origin_and_extra_origins(monkeypatch):
     monkeypatch.setenv("AUTOCLIP_ALLOWED_ORIGINS", "http://192.168.1.20:3000")
     c = make_client(False, base_url="http://192.168.1.20:8000")
     assert c.post("/import", headers={"Origin": "http://192.168.1.20:3000"}).status_code == 200
+
+
+def test_web_mode_loopback_bind_enforces_local_host(monkeypatch):
+    monkeypatch.delenv("AUTOCLIP_HOST", raising=False)
+    assert should_enforce_local_host("web") is True
+    c = make_client(should_enforce_local_host("web"), base_url="http://attacker.example:8000")
+    assert c.get("/settings").status_code == 403
+    monkeypatch.setenv("AUTOCLIP_HOST", "127.0.0.1")
+    assert should_enforce_local_host("web") is True
+    assert make_client(True, base_url="http://localhost:8000").get("/settings").status_code == 200
+
+
+def test_web_mode_non_loopback_bind_keeps_working(monkeypatch):
+    monkeypatch.setenv("AUTOCLIP_HOST", "0.0.0.0")
+    assert should_enforce_local_host("web") is False
+    c = make_client(should_enforce_local_host("web"), base_url="http://192.168.1.20:8000")
+    assert c.get("/settings").status_code == 200
+    # Desktop unchanged: always enforced regardless of bind env
+    assert should_enforce_local_host("desktop") is True
 
 
 def test_debug_routes_not_mounted_by_default():

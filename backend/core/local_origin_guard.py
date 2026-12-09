@@ -41,6 +41,18 @@ DRAIN_LIMIT_BYTES = 1024 * 1024
 DRAIN_TIMEOUT_SEC = 5.0
 
 
+LOOPBACK_BINDS = {"", "127.0.0.1", "localhost", "::1", "[::1]"}
+
+
+def should_enforce_local_host(mode: str) -> bool:
+    """Desktop always enforces. Web enforces only when bound to loopback
+    (AUTOCLIP_HOST unset or a loopback value, as in main.py's default);
+    a deliberate LAN/Docker bind (e.g. AUTOCLIP_HOST=0.0.0.0) keeps working."""
+    if mode == "desktop":
+        return True
+    return os.getenv("AUTOCLIP_HOST", "").strip().lower() in LOOPBACK_BINDS
+
+
 def allowed_origins() -> list[str]:
     extra = [o.strip().rstrip("/") for o in os.getenv("AUTOCLIP_ALLOWED_ORIGINS", "").split(",") if o.strip()]
     return list(dict.fromkeys([*DEFAULT_ALLOWED_ORIGINS, *extra]))

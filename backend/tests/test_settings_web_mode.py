@@ -105,6 +105,21 @@ def test_update_then_get_roundtrip_and_manager_reload(web_mode):
     assert info["model"] == "gemini-2.5-flash"
 
 
+def test_get_settings_masks_saved_api_keys(web_mode):
+    settings_api, _, _ = web_mode
+    asyncio.run(settings_api.update_settings(_payload(settings_api)))
+
+    reloaded = asyncio.run(settings_api.get_settings())
+    masked = reloaded.api.api_keys.gemini
+    assert masked != "AIza-test-key-1234567890"
+    assert masked.startswith("AIz") and masked.endswith("890")
+    assert reloaded.api.api_provider == "gemini"
+    assert reloaded.api.api_model == "gemini-2.5-flash"
+    # Internal loader still returns the real key (available-models path).
+    raw = asyncio.run(settings_api._load_desktop_settings())
+    assert raw.api.api_keys.gemini == "AIza-test-key-1234567890"
+
+
 def test_update_settings_write_failure_leaves_original_file_intact(web_mode, monkeypatch):
     settings_api, tmp_path, _ = web_mode
     payload = _payload(settings_api)

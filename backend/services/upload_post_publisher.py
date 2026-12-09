@@ -40,6 +40,7 @@ from backend.services.publish_common import (
     clear_secret_json,
     publisher_user_agent,
     read_secret_json,
+    validate_https_base_url,
     write_secret_json,
 )
 
@@ -148,6 +149,15 @@ def _headers(config: UploadPostConfig) -> dict[str, str]:
     return {"Authorization": f"Apikey {config.api_key}", "User-Agent": publisher_user_agent()}
 
 
+def _validate_base_url(url: str, *, strict: bool = False) -> str:
+    try:
+        return validate_https_base_url(url or DEFAULT_API_BASE, default=DEFAULT_API_BASE, label="Upload-Post API")
+    except ValueError as exc:
+        if strict:
+            raise UploadPostError(str(exc), 400) from exc
+        return ""
+
+
 def _require(config: UploadPostConfig | None) -> UploadPostConfig:
     cfg = config or load_config()
     if not cfg.configured:
@@ -156,6 +166,9 @@ def _require(config: UploadPostConfig | None) -> UploadPostConfig:
             "或 `autoclip publish --api-key <key> --user <profile> --save`。"
             "Key 在 https://app.upload-post.com/api-keys 生成。"
         )
+    valid_base = _validate_base_url(cfg.base_url, strict=True)
+    if valid_base != cfg.base_url:
+        cfg = UploadPostConfig(api_key=cfg.api_key, user=cfg.user, base_url=valid_base, source=cfg.source)
     return cfg
 
 

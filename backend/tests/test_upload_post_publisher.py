@@ -106,6 +106,16 @@ def test_save_config_keeps_untouched_fields(data_dir):
     assert cfg.api_key == "k1-abcdefghij" and cfg.user == "u2"
 
 
+def test_require_rejects_non_https_base_url():
+    from backend.services import upload_post_publisher as up
+
+    cfg = up.UploadPostConfig(api_key="k-1234567890", user="me", base_url="http://api.example.test")
+    with pytest.raises(up.UploadPostError, match="HTTPS"):
+        up._require(cfg)
+    ok = up.UploadPostConfig(api_key="k-1234567890", user="me", base_url="https://api.example.test")
+    assert up._require(ok).base_url == "https://api.example.test"
+
+
 def test_requires_key_before_any_call(data_dir):
     from backend.services import upload_post_publisher as up
 
@@ -399,6 +409,7 @@ def test_real_http_client_against_local_upload_post(data_dir, monkeypatch):
     thread.start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
     cfg = up.UploadPostConfig(api_key="k-1234567890", user="main", base_url=base)
+    monkeypatch.setattr(up, "_validate_base_url", lambda url, strict=False: (url or "").rstrip("/"))
     try:
         assert up.verify_api_key(cfg)["email"] == "a@b.c"
         assert up.list_profiles(cfg)[0]["connected_platforms"] == ["tiktok"]
@@ -731,6 +742,7 @@ def test_publish_clip_uses_independent_write_timeout_for_slow_upload(data_dir, m
     for proxy_var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
         monkeypatch.delenv(proxy_var, raising=False)
     # Shrink connect timeout to 0.2s while keeping write/read timeout generous (10s).
+    monkeypatch.setattr(up, "_validate_base_url", lambda url, strict=False: (url or "").rstrip("/"))
     monkeypatch.setattr(up, "UPLOAD_CONNECT_TIMEOUT", 0.2)
     monkeypatch.setattr(up, "UPLOAD_WRITE_TIMEOUT", 10.0)
     monkeypatch.setattr(up, "UPLOAD_READ_TIMEOUT", 10.0)
