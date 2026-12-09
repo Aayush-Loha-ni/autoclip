@@ -55,7 +55,7 @@ jobs:
           set -euo pipefail
           python - <<'PY'
           import os, re
-          assert re.fullmatch(r'v\d+\.\d+\.\d+', os.environ['TAG']), 'invalid tag'
+          assert re.fullmatch(r'v\d+\.\d+\.\d+(?:-fork\.\d+)?', os.environ['TAG']), 'invalid tag'
           assert re.fullmatch(r'[1-9]\d*', os.environ['ACCEPTANCE_RUN_ID']), 'promote requires a Release Acceptance run ID'
           PY
           gh api "repos/$GH_REPO/actions/runs/$ACCEPTANCE_RUN_ID" > acceptance-run.json

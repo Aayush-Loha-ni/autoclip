@@ -254,7 +254,7 @@ def test_pip_install_skips_the_browser_download_when_chrome_exists(monkeypatch):
     assert command[:3] == [runtime.sys.executable, "-m", "pip"]
     assert "--target" in command
     assert command[command.index("--target") + 1].endswith(os.path.join("packaging-runtime"))
-    assert "playwright>=1.49,<2" in command
+    assert "playwright==1.65.3" in command
     assert "--timeout" in command and "--retries" in command
     assert command[-2:] == ["--index-url", "https://pypi.tuna.tsinghua.edu.cn/simple"]
     assert "chromium-headless-shell" not in command
@@ -272,7 +272,7 @@ def test_shell_is_installed_only_when_no_system_browser_exists(monkeypatch):
     })
     runtime._do_install("https://pypi.org/simple")
     assert len(commands) == 2
-    assert "playwright>=1.49,<2" in commands[0]
+    assert "playwright==1.65.3" in commands[0]
     assert commands[0][-2:] == ["--index-url", "https://pypi.org/simple"]
     assert commands[1][-2:] == ["install", "chromium-headless-shell"]
 

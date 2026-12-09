@@ -19,6 +19,7 @@
   CHANGELOG.md               [未发布] → [X.Y.Z] - YYYY-MM-DD，再插入一个空的 [未发布]；底部 compare 链接
 
 `--check` 要求桌面壳、Cargo、桌面回退值和 __version__ 同为 X.Y.Z。
+Fork 树例外：tauri.conf.json 可为 X.Y.Z-fork.N，其余文件同为去掉后缀的 X.Y.Z。
 pyproject 的发行版本可以与之相同，也可以是同一个 X.Y.Z 的 PEP 440 post 发行
 （例如产品 1.5.7、PyPI 1.5.7.post1）。下一次 `bump_version.py X.Y.Z` 会把
 pyproject 一并改回新产品版本。
@@ -51,6 +52,15 @@ PACKAGE_INIT = ROOT / "backend" / "__init__.py"
 CHANGELOG = ROOT / "CHANGELOG.md"
 
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
+# Fork 构建的 tauri.conf.json 用 X.Y.Z-fork.N；其余文件只存去掉后缀的 base X.Y.Z。
+FORK_SEMVER = re.compile(r"^(\d+\.\d+\.\d+)-fork\.\d+$")
+
+
+def base_version(version: str) -> str:
+    m = FORK_SEMVER.match(version or "")
+    return m.group(1) if m else version
+
+
 LOCK_VERSION = re.compile(r'(^name = "autoclip-desktop"\nversion = ")[^"]+("$)', re.MULTILINE)
 MCPB_DEP_VERSION = re.compile(r'("autoclip-mcp==)[^"]+(")')
 PYPROJECT_KEY = "pyproject.toml"
@@ -115,6 +125,9 @@ def current_versions() -> dict[str, str]:
 # ------------------------------------------------------------------ writers ---
 
 def set_version(new: str) -> None:
+    # Fork 版（如 1.7.3-fork.1）只有 tauri.conf.json 存全名，其余文件存 base（1.7.3），
+    # 与 fork-upstream-sync.yml 的版本步骤保持一致；非 fork 版行为不变。
+    base = base_version(new)
     conf = json.loads(_read(TAURI_CONF))
     conf["version"] = new
     _write(TAURI_CONF, json.dumps(conf, ensure_ascii=False, indent=2) + "\n")
@@ -122,13 +135,13 @@ def set_version(new: str) -> None:
     def _sub_section(text: str, section: str) -> str:
         # 只替换指定 [section] 段里的第一个 version =，别碰依赖表里的 version
         pattern = re.compile(rf'(^\[{re.escape(section)}\][^\[]*?^version\s*=\s*")[^"]+(")', re.MULTILINE | re.DOTALL)
-        new_text, n = pattern.subn(rf"\g<1>{new}\g<2>", text, count=1)
+        new_text, n = pattern.subn(rf"\g<1>{base}\g<2>", text, count=1)
         if n != 1:
             raise SystemExit(f"没找到 [{section}] 段的 version 字段")
         return new_text
 
     _write(CARGO_TOML, _sub_section(_read(CARGO_TOML), "package"))
-    locked, n = LOCK_VERSION.subn(rf'\g<1>{new}\g<2>', _read(CARGO_LOCK), count=1)
+    locked, n = LOCK_VERSION.subn(rf'\g<1>{base}\g<2>', _read(CARGO_LOCK), count=1)
     if n != 1:
         raise SystemExit("Cargo.lock 里没找到 autoclip-desktop 版本")
     _write(CARGO_LOCK, locked)
@@ -136,30 +149,30 @@ def set_version(new: str) -> None:
 
     if SERVER_JSON.is_file():
         srv = json.loads(_read(SERVER_JSON))
-        srv["version"] = new
+        srv["version"] = base
         for pkg in srv.get("packages") or []:
             if isinstance(pkg, dict) and pkg.get("identifier") == "autoclip-mcp":
-                pkg["version"] = new
+                pkg["version"] = base
         _write(SERVER_JSON, json.dumps(srv, ensure_ascii=False, indent=2) + "\n")
 
     if MCPB_MANIFEST.is_file():
         manifest = json.loads(_read(MCPB_MANIFEST))
-        manifest["version"] = new
+        manifest["version"] = base
         _write(MCPB_MANIFEST, json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
 
     if MCPB_PYPROJECT.is_file():
         mcpb_text = _sub_section(_read(MCPB_PYPROJECT), "project")
-        mcpb_text, dep_n = MCPB_DEP_VERSION.subn(rf'\g<1>{new}\g<2>', mcpb_text, count=1)
+        mcpb_text, dep_n = MCPB_DEP_VERSION.subn(rf'\g<1>{base}\g<2>', mcpb_text, count=1)
         if dep_n != 1:
             raise SystemExit("mcpb/pyproject.toml 里没找到 autoclip-mcp== 依赖版本")
         _write(MCPB_PYPROJECT, mcpb_text)
 
     dc = _read(DESKTOP_CONFIG)
-    dc_new, n = re.subn(r'(os\.getenv\("AUTOCLIP_APP_VERSION",\s*")[^"]+(")', rf"\g<1>{new}\g<2>", dc, count=1)
+    dc_new, n = re.subn(r'(os\.getenv\("AUTOCLIP_APP_VERSION",\s*")[^"]+(")', rf"\g<1>{base}\g<2>", dc, count=1)
     if n != 1:
         raise SystemExit("desktop_config.py 里没找到 AUTOCLIP_APP_VERSION 回退值")
     _write(DESKTOP_CONFIG, dc_new)
-    package, n = re.subn(r'(^__version__\s*=\s*")[^"]+("$)', rf"\g<1>{new}\g<2>", _read(PACKAGE_INIT), count=1, flags=re.MULTILINE)
+    package, n = re.subn(r'(^__version__\s*=\s*")[^"]+("$)', rf"\g<1>{base}\g<2>", _read(PACKAGE_INIT), count=1, flags=re.MULTILINE)
     if n != 1:
         raise SystemExit("backend/__init__.py 里没找到 __version__")
     _write(PACKAGE_INIT, package)
@@ -213,7 +226,12 @@ def main(argv: list[str] | None = None) -> int:
 
     versions = current_versions()
     if args.check or not args.version:
-        product_versions = {k: v for k, v in versions.items() if k not in PYPI_VERSION_KEYS}
+        # Fork 树：tauri.conf.json 存 X.Y.Z-fork.N，其余存 base X.Y.Z；比较时去掉 tauri 的后缀。
+        # 非 fork 树的 tauri 版本没有后缀，base_version 原样返回，行为与上游一致。
+        product_versions = {
+            k: (base_version(v) if k == "tauri.conf.json" else v)
+            for k, v in versions.items() if k not in PYPI_VERSION_KEYS
+        }
         distinct = set(product_versions.values())
         pypi = versions.get(PYPROJECT_KEY, "")
         pypi_versions = {k: v for k, v in versions.items() if k in PYPI_VERSION_KEYS}
@@ -234,11 +252,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     new = args.version.lstrip("v")
-    if not SEMVER.match(new):
-        raise SystemExit(f"版本号要是 X.Y.Z：{args.version}")
+    if not SEMVER.match(new) and not FORK_SEMVER.match(new):
+        raise SystemExit(f"版本号要是 X.Y.Z 或 X.Y.Z-fork.N：{args.version}")
 
     set_version(new)
-    roll_changelog(new, args.date)
+    roll_changelog(base_version(new), args.date)
     print(f"已把 {', '.join(versions)} 改为 {new}，CHANGELOG 已滚动到 [{new}] - {args.date}")
 
     if args.commit:

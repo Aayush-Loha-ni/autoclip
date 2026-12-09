@@ -86,7 +86,7 @@ jobs:
           python - "$VERSION" <<'PY'
           import pathlib, re, sys
           version = sys.argv[1]
-          assert re.fullmatch(r'\d+\.\d+\.\d+', version), 'invalid internal candidate version'
+          assert re.fullmatch(r'\d+\.\d+\.\d+(?:-fork\.\d+)?', version), 'invalid internal candidate version'
           assert 'v' + version not in pathlib.Path('known-release-tags.txt').read_text().splitlines(), 'candidate version is already public; choose the next patch only after authorization'
           assert not pathlib.Path('existing-candidate-tag.txt').read_text().strip(), 'candidate tag already exists'
           PY
@@ -156,10 +156,15 @@ jobs:
           set -euo pipefail
           source scripts/lib/desktop_pins.sh
           load_desktop_pins "$PWD"
+          # `uses:` cannot contain expressions, so Setup Rust hardcodes the
+          # dtolnay/rust-toolchain SHA; assert it still equals
+          # RUSTUP_ACTION_SHA from the pin file so the two cannot drift.
+          grep -Fq "dtolnay/rust-toolchain@${RUSTUP_ACTION_SHA}" .github/workflows/desktop-build.yml
           {
             echo "rust=$RUST_TOOLCHAIN"
             echo "node=$NODE_VERSION"
             echo "tauri_cli=$TAURI_CLI_VERSION"
+            echo "rustup_action_sha=$RUSTUP_ACTION_SHA"
           } >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
@@ -170,6 +175,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Setup Rust
+        # SHA must equal RUSTUP_ACTION_SHA in scripts/lib/desktop_toolchain.env (asserted in the pins step).
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: ${{ steps.pins.outputs.rust }}
@@ -315,10 +321,15 @@ jobs:
           set -euo pipefail
           source scripts/lib/desktop_pins.sh
           load_desktop_pins "$PWD"
+          # `uses:` cannot contain expressions, so Setup Rust hardcodes the
+          # dtolnay/rust-toolchain SHA; assert it still equals
+          # RUSTUP_ACTION_SHA from the pin file so the two cannot drift.
+          grep -Fq "dtolnay/rust-toolchain@${RUSTUP_ACTION_SHA}" .github/workflows/desktop-build.yml
           {
             echo "rust=$RUST_TOOLCHAIN"
             echo "node=$NODE_VERSION"
             echo "tauri_cli=$TAURI_CLI_VERSION"
+            echo "rustup_action_sha=$RUSTUP_ACTION_SHA"
           } >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
@@ -329,6 +340,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Setup Rust
+        # SHA must equal RUSTUP_ACTION_SHA in scripts/lib/desktop_toolchain.env (asserted in the pins step).
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: ${{ steps.pins.outputs.rust }}

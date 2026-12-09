@@ -8,11 +8,22 @@ name: Fork Upstream Sync
 # Backup schedule every 6 hours. Primary trigger is the external Cloudflare
 # Worker cron (fork-sync-worker) hourly workflow_dispatch, since in-fork
 # schedules proved unreliable. Also runs on manual dispatch.
-# - Clean merge  -> test gate -> version bump -> push -> build + release.
-# - Merge conflict -> abort, open an issue listing the conflicted files.
+# - Clean merge  -> test gate -> version bump -> push to staging ref
+#   (fork-sync-staging) -> build + release -> fast-forward
+#   youtube-graft-main to the built SHA.
+# - Merge conflict only in src-tauri/tauri.conf.json (the guaranteed
+#   version-line conflict) -> resolved programmatically (below).
+# - Any other conflict -> abort with an ::error:: summary. Issues are
+#   DISABLED on this fork, so no issue is created; the failure shows in
+#   the Actions UI and the Cloudflare worker logs.
+# Staging handoff closes the old push-before-build retry gap: youtube-
+# graft-main only advances after a successful publish, so a failed build
+# leaves main un-merged and the next hourly dispatch retries from the old
+# main tip (deterministic re-merge of the same upstream commit).
 # Fork version scheme: upstream X.Y.Z -> fork X.Y.(Z+1)-fork.N (N increments
 # per release), so every fork release is semver-greater than the last one and
-# the in-app updater offers it.
+# the in-app updater offers it. tauri.conf.json carries the full -fork.N
+# version; every other version file carries only the base X.Y.Z-(patch+1).
 
 on:
   schedule:
@@ -26,7 +37,6 @@ on:
 
 permissions:
   contents: write
-  issues: write
 
 concurrency:
   group: fork-upstream-sync
@@ -39,16 +49,23 @@ env:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    # Residual risk: the test gate executes upstream/fork test code in this
+    # job while a contents:write token is available. That is unavoidable
+    # here (gate and merge share the job); do not add issues:write back.
+    permissions:
+      contents: write
     outputs:
       synced: ${{ steps.decide.outputs.synced }}
       fork_version: ${{ steps.version.outputs.version }}
       upstream_sha: ${{ steps.decide.outputs.upstream_sha }}
+      staging_sha: ${{ steps.push.outputs.staging_sha }}
     steps:
       - name: Checkout fork branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: youtube-graft-main
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Configure bot identity
         run: |
@@ -67,6 +84,26 @@ jobs:
           UP="$(git rev-parse upstream/main)"
           echo "upstream_sha=$UP" >> "$GITHUB_OUTPUT"
           echo "Upstream main is at $UP"
+          # Save fork updater pubkey/endpoints + pre-merge version BEFORE
+          # merging, outside the repo. Upstream bumps tauri.conf.json
+          # "version" on every release while the fork edits the same line,
+          # so this file conflicts on every sync; on a tauri.conf.json-only
+          # conflict we take upstream's file and re-apply these fields.
+          # The saved version also feeds fork.N counting in the version step.
+          mkdir -p "$RUNNER_TEMP/fork-sync"
+          python3 - <<'PY'
+          import json, os, pathlib
+          conf = json.loads(pathlib.Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+          updater = (conf.get("plugins") or {}).get("updater") or {}
+          saved = {
+              "version": conf.get("version", ""),
+              "pubkey": updater.get("pubkey"),
+              "endpoints": updater.get("endpoints"),
+          }
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "fork-sync" / "tauri-saved.json"
+          out.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+          print(f"saved fork tauri fields: version={saved['version']}")
+          PY
           if git merge-base --is-ancestor "$UP" HEAD; then
             echo "Upstream already contained in the fork branch; nothing to merge."
             if [ "${FORCE_RELEASE:-false}" = "true" ]; then
@@ -78,26 +115,49 @@ jobs:
           fi
           if ! git merge --no-edit "$UP"; then
             CONFLICTS="$(git diff --name-only --diff-filter=U)"
-            git merge --abort || true
-            gh issue create \
-              --title "Fork upstream-sync conflict (${UP:0:8})" \
-              --body "The automated upstream sync could not merge zhouxiaoka/autoclip@${UP:0:8} into youtube-graft-main.
-
-          Conflicted files:
-          \`\`\`
-          $CONFLICTS
-          \`\`\`
-
-          Resolve manually on the branch, then re-run the Fork Upstream Sync workflow." || true
-            echo "::error::Upstream merge conflicts in: $CONFLICTS"
-            exit 1
+            if [ "$CONFLICTS" = "src-tauri/tauri.conf.json" ]; then
+              echo "::notice::Only src-tauri/tauri.conf.json conflicted; resolving programmatically (upstream file + saved fork pubkey/endpoints)."
+              git show "upstream/main:src-tauri/tauri.conf.json" > src-tauri/tauri.conf.json
+              python3 - <<'PY'
+          import json, os, pathlib
+          saved = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "fork-sync" / "tauri-saved.json").read_text(encoding="utf-8"))
+          p = pathlib.Path("src-tauri/tauri.conf.json")
+          conf = json.loads(p.read_text(encoding="utf-8"))
+          updater = conf.setdefault("plugins", {}).setdefault("updater", {})
+          if saved.get("pubkey") is not None:
+              updater["pubkey"] = saved["pubkey"]
+          if saved.get("endpoints") is not None:
+              updater["endpoints"] = saved["endpoints"]
+          p.write_text(json.dumps(conf, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          PY
+              git add src-tauri/tauri.conf.json
+              GIT_EDITOR=true git merge --continue
+              if [ -n "$(git diff --name-only --diff-filter=U)" ] || [ -f .git/MERGE_HEAD ]; then
+                git merge --abort || true
+                echo "::error::tauri.conf.json conflict resolution did not complete; aborted."
+                exit 1
+              fi
+              echo "Resolved src-tauri/tauri.conf.json conflict programmatically."
+            else
+              {
+                echo "## Upstream merge conflicts"
+                echo ""
+                echo '```'
+                echo "$CONFLICTS"
+                echo '```'
+                echo "Resolve manually on youtube-graft-main, then re-run this workflow. (Issues are disabled on this fork, so no issue is created.)"
+              } >> "$GITHUB_STEP_SUMMARY"
+              git merge --abort || true
+              echo "::error::Upstream merge conflicts in: $CONFLICTS"
+              exit 1
+            fi
           fi
           echo "synced=true" >> "$GITHUB_OUTPUT"
           echo "Merged upstream $UP cleanly."
 
       - name: Set up Python for test gate
         if: steps.decide.outputs.synced == 'true'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
           cache: pip
@@ -124,7 +184,11 @@ jobs:
             backend/tests/test_narration.py \
             backend/tests/test_publish_export.py \
             backend/tests/test_video_encoder.py; do
-            if [ -f "$f" ]; then TESTS="$TESTS $f"; fi
+            if [ ! -f "$f" ]; then
+              echo "::error::gate test file missing: $f"
+              exit 1
+            fi
+            TESTS="$TESTS $f"
           done
           python -m pytest $TESTS -q -p no:cacheprovider
 
@@ -136,7 +200,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import json, pathlib, re, subprocess
+          import json, os, pathlib, re, subprocess
 
           up = json.loads(subprocess.run(
               ["git", "show", "upstream/main:src-tauri/tauri.conf.json"],
@@ -148,17 +212,26 @@ jobs:
           conf_path = pathlib.Path("src-tauri/tauri.conf.json")
           conf = json.loads(conf_path.read_text(encoding="utf-8"))
           n = 0
-          cm = re.fullmatch(r"(\d+\.\d+\.\d+)-fork\.(\d+)", conf.get("version", ""))
-          if cm and cm.group(1) == base:
-              n = max(n, int(cm.group(2)))
+          candidates = [conf.get("version", "")]
+          # Pre-merge fork version saved by the merge step: keeps fork.N
+          # counting correct even when the merge took upstream's file.
+          saved_path = pathlib.Path(os.environ.get("RUNNER_TEMP", "")) / "fork-sync" / "tauri-saved.json"
+          if saved_path.is_file():
+              try:
+                  candidates.append(json.loads(saved_path.read_text(encoding="utf-8")).get("version", ""))
+              except Exception:
+                  pass
+          for v in candidates:
+              cm = re.fullmatch(r"(\d+\.\d+\.\d+)-fork\.(\d+)", v or "")
+              if cm and cm.group(1) == base:
+                  n = max(n, int(cm.group(2)))
           out = subprocess.run(
               ["gh", "release", "list", "--repo", "${{ github.repository }}",
                "--limit", "100", "--json", "tagName"],
               capture_output=True, text=True)
-          try:
-              tags = [r["tagName"] for r in json.loads(out.stdout)]
-          except Exception:
-              tags = []
+          if out.returncode != 0:
+              raise SystemExit(f"::error::gh release list failed (exit {out.returncode}): {out.stderr.strip()}")
+          tags = [r["tagName"] for r in json.loads(out.stdout)]
           for t in tags:
               tm = re.fullmatch(r"v(\d+\.\d+\.\d+)-fork\.(\d+)", t or "")
               if tm and tm.group(1) == base:
@@ -166,44 +239,129 @@ jobs:
           version = f"{base}-fork.{n + 1}"
           conf["version"] = version
           conf_path.write_text(json.dumps(conf, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-          print(f"fork version: {version}")
+
+          # Sync the base version into every other file scripts/bump_version.py
+          # manages (mirror of its set_version with the plain base version);
+          # tauri.conf.json above is the only file carrying the -fork.N suffix.
+          # src-tauri/Cargo.toml deliberately gets the base only (no -fork
+          # suffix) to avoid Cargo prerelease semantics; AUTOCLIP_APP_VERSION
+          # (injected from CARGO_PKG_VERSION) therefore reports the base
+          # version at runtime. Accepted and documented here.
+          def sub_section(path, section):
+              text = path.read_text(encoding="utf-8")
+              pat = re.compile(rf'(^\[{re.escape(section)}\][^\[]*?^version\s*=\s*")[^"]+(")', re.MULTILINE | re.DOTALL)
+              new_text, cnt = pat.subn(rf"\g<1>{base}\g<2>", text, count=1)
+              if cnt != 1:
+                  raise SystemExit(f"::error::{path}: [{section}] version field not found")
+              path.write_text(new_text, encoding="utf-8")
+
+          sub_section(pathlib.Path("src-tauri/Cargo.toml"), "package")
+          lock_path = pathlib.Path("src-tauri/Cargo.lock")
+          if lock_path.is_file():
+              lock_text = lock_path.read_text(encoding="utf-8")
+              new_text, cnt = re.subn(r'(^name = "autoclip-desktop"\nversion = ")[^"]+(")', rf"\g<1>{base}\g<2>", lock_text, count=1, flags=re.MULTILINE)
+              if cnt == 1:
+                  lock_path.write_text(new_text, encoding="utf-8")
+              else:
+                  print("WARNING: Cargo.lock has no autoclip-desktop package version; skipping")
+          sub_section(pathlib.Path("pyproject.toml"), "project")
+          server_path = pathlib.Path("server.json")
+          if server_path.is_file():
+              srv = json.loads(server_path.read_text(encoding="utf-8"))
+              srv["version"] = base
+              for pkg in srv.get("packages") or []:
+                  if isinstance(pkg, dict) and pkg.get("identifier") == "autoclip-mcp":
+                      pkg["version"] = base
+              server_path.write_text(json.dumps(srv, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          manifest_path = pathlib.Path("mcpb/manifest.json")
+          if manifest_path.is_file():
+              manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+              manifest["version"] = base
+              manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          mcpb_path = pathlib.Path("mcpb/pyproject.toml")
+          if mcpb_path.is_file():
+              sub_section(mcpb_path, "project")
+              mcpb_text = mcpb_path.read_text(encoding="utf-8")
+              mcpb_text, cnt = re.subn(r'("autoclip-mcp==)[^"]+(")', rf"\g<1>{base}\g<2>", mcpb_text, count=1)
+              if cnt != 1:
+                  raise SystemExit("::error::mcpb/pyproject.toml: autoclip-mcp== dependency version not found")
+              mcpb_path.write_text(mcpb_text, encoding="utf-8")
+          dc_path = pathlib.Path("backend/core/desktop_config.py")
+          dc_text, cnt = re.subn(r'(os\.getenv\("AUTOCLIP_APP_VERSION",\s*")[^"]+(")', rf"\g<1>{base}\g<2>", dc_path.read_text(encoding="utf-8"), count=1)
+          if cnt != 1:
+              raise SystemExit("::error::desktop_config.py: AUTOCLIP_APP_VERSION fallback not found")
+          dc_path.write_text(dc_text, encoding="utf-8")
+          init_path = pathlib.Path("backend/__init__.py")
+          init_text, cnt = re.subn(r'(^__version__\s*=\s*")[^"]+("$)', rf"\g<1>{base}\g<2>", init_path.read_text(encoding="utf-8"), count=1, flags=re.MULTILINE)
+          if cnt != 1:
+              raise SystemExit("::error::backend/__init__.py: __version__ not found")
+          init_path.write_text(init_text, encoding="utf-8")
+          print(f"fork version: {version} (base {base} synced to all other version files)")
           with open("fork-version.txt", "w", encoding="utf-8") as fh:
               fh.write(version)
           PY
           V="$(cat fork-version.txt)"
           echo "version=$V" >> "$GITHUB_OUTPUT"
-          git add src-tauri/tauri.conf.json
+          git add src-tauri/tauri.conf.json src-tauri/Cargo.toml pyproject.toml backend/core/desktop_config.py backend/__init__.py
+          for f in src-tauri/Cargo.lock server.json mcpb/manifest.json mcpb/pyproject.toml; do
+            if [ -f "$f" ]; then git add "$f"; fi
+          done
           if git diff --cached --quiet; then
-            echo "Version file unchanged."
+            echo "Version files unchanged."
           else
             git commit -m "Set fork version $V (auto-sync)"
           fi
 
-      - name: Push synced branch
+      - name: Push synced commit to staging branch
+        id: push
         if: steps.decide.outputs.synced == 'true'
-        run: git push origin HEAD:youtube-graft-main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SHA="$(git rev-parse HEAD)"
+          echo "staging_sha=$SHA" >> "$GITHUB_OUTPUT"
+          # Staging ref, NOT youtube-graft-main: main only advances after the
+          # release job publishes successfully (see its final step). A failed
+          # build leaves main un-merged, so the next hourly dispatch retries
+          # from the old main tip and deterministically re-merges upstream —
+          # closing the old push-before-build gap. The Cloudflare worker is
+          # unchanged: it only dispatches this workflow.
+          # --force is safe here (and required): a previous failed attempt's
+          # staging tip is not an ancestor of the new deterministic re-merge.
+          # youtube-graft-main itself is only ever fast-forwarded.
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:fork-sync-staging
 
   release:
     needs: sync
     if: needs.sync.outputs.synced == 'true'
     runs-on: windows-latest
+    # Fork release gate: configure a required reviewer in
+    # Settings > Environments > fork-release to make this a manual gate.
+    # Referencing a not-yet-configured environment auto-creates it
+    # unprotected, so this is a safe no-op until then.
+    environment: fork-release
+    permissions:
+      contents: write
     defaults:
       run:
         shell: bash
     env:
       FORK_VERSION: ${{ needs.sync.outputs.fork_version }}
       UPSTREAM_SHA: ${{ needs.sync.outputs.upstream_sha }}
+      STAGING_SHA: ${{ needs.sync.outputs.staging_sha }}
     steps:
       - name: Force LF line endings
         run: |
           git config --global core.autocrlf false
           git config --global core.eol lf
 
-      - name: Checkout synced fork branch
-        uses: actions/checkout@v4
+      - name: Checkout staging SHA
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: youtube-graft-main
+          ref: ${{ needs.sync.outputs.staging_sha }}
           fetch-depth: 1
+          persist-credentials: false
 
       - name: Read pinned desktop toolchain
         id: pins
@@ -212,32 +370,38 @@ jobs:
           set -euo pipefail
           source scripts/lib/desktop_pins.sh
           load_desktop_pins "$PWD"
+          # `uses:` cannot contain expressions, so Setup Rust hardcodes the
+          # dtolnay/rust-toolchain SHA; assert it still equals
+          # RUSTUP_ACTION_SHA from the pin file so the two cannot drift.
+          grep -Fq "dtolnay/rust-toolchain@${RUSTUP_ACTION_SHA}" .github/workflows/fork-upstream-sync.yml
           {
             echo "rust=$RUST_TOOLCHAIN"
             echo "node=$NODE_VERSION"
             echo "tauri_cli=$TAURI_CLI_VERSION"
+            echo "rustup_action_sha=$RUSTUP_ACTION_SHA"
           } >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ steps.pins.outputs.node }}
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
       - name: Setup Rust
+        # SHA must equal RUSTUP_ACTION_SHA in scripts/lib/desktop_toolchain.env (asserted in the pins step).
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: ${{ steps.pins.outputs.rust }}
           targets: x86_64-pc-windows-msvc
 
       - name: Setup Python (manifest tools)
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
 
       - name: Cache Rust build
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri
           cache-on-failure: false
@@ -248,7 +412,7 @@ jobs:
         run: rm -rf src-tauri/target/release/bundle
 
       - name: Cache portable Python + ffmpeg downloads
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             build/pbs-cache
@@ -256,7 +420,7 @@ jobs:
           key: desktop-download-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/lib/desktop_download_pins.env', 'scripts/ffmpeg-win64.env') }}
 
       - name: Cache pinned Tauri CLI
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: build/tool-cache/tauri-cli
           key: desktop-tool-tauri-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.tauri_cli }}
@@ -290,7 +454,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m pip install -q cryptography
+          python -m pip install -q cryptography==50.0.1
           INSTALLER="$(ls src-tauri/target/release/bundle/nsis/*-setup.exe | head -1)"
           test -f "${INSTALLER}.sig"
           python scripts/verify_updater_signatures.py "$INSTALLER"
@@ -327,3 +491,21 @@ jobs:
 
           Installed fork apps update to this release automatically. If your copy predates the in-app updater (v1.6.9-fork.1), download the installer here once."
           fi
+
+      - name: Fast-forward youtube-graft-main to the built SHA
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Only reached after Publish GitHub Release succeeded. Staging was
+          # derived from youtube-graft-main, so this is a fast-forward (no
+          # --force); a non-FF rejection means main moved meanwhile and
+          # fails loudly instead of overwriting it. force_release with no
+          # upstream change: staging == old main + version commit, still FF.
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:youtube-graft-main
+
+      - name: Keep shipped bundles out of the Rust cache
+        if: always()
+        shell: bash
+        run: rm -rf src-tauri/target/release/bundle

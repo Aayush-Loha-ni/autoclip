@@ -26,6 +26,7 @@ concurrency:
 
 jobs:
   ingest:
+    if: github.event_name != 'schedule' || github.repository == 'zhouxiaoka/autoclip'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

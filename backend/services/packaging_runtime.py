@@ -34,7 +34,7 @@ from backend.services.studio.templates.spec import HTML_TEMPLATE_IDS as _HTML_TE
 
 logger = logging.getLogger(__name__)
 
-PACKAGES = ["playwright>=1.49,<2"]
+PACKAGES = ["playwright==1.65.3"]
 IMPORT_NAME = "playwright"
 BROWSER_PACKAGE = "chromium-headless-shell"
 # Playwright 文档里的下载根。npmmirror 按 `<host>/<revision>/<browser>` 提供同一套构建。

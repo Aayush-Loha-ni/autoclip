@@ -7,6 +7,7 @@ on:
 
 jobs:
   desktop-smoke:
+    if: github.event_name != 'schedule' || github.repository == 'zhouxiaoka/autoclip'
     runs-on: macos-latest
     steps:
       - name: Checkout

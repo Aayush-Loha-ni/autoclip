@@ -20,6 +20,7 @@ concurrency:
 jobs:
   probe:
     name: certified-setup-probe
+    if: github.event_name != 'schedule' || github.repository == 'zhouxiaoka/autoclip'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: provider-e2e
