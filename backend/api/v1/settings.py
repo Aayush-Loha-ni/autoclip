@@ -735,10 +735,10 @@ async def update_settings(settings: DesktopSettings):
         # 更新日志设置
         config.log_level = settings.logs.log_level
         
-        # 保存设置到文件
+        # 保存设置到文件 (atomic: a failed write must not truncate the old file)
         settings_file = config.paths.data_dir / "settings.json"
-        with open(settings_file, 'w', encoding='utf-8') as f:
-            json.dump(settings.dict(), f, indent=2, ensure_ascii=False)
+        settings_file.parent.mkdir(parents=True, exist_ok=True)
+        ai_models._atomic_write_json(settings_file, settings.dict())
 
         # 让本进程的 LLM 管理器立刻切到新 provider / base_url / 模型（worker 进程靠 mtime 自动重载）
         try:

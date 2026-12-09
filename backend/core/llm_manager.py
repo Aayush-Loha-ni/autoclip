@@ -384,8 +384,9 @@ class LLMManager:
         """保存设置"""
         self.settings_file.parent.mkdir(parents=True, exist_ok=True)
         try:
-            with open(self.settings_file, 'w', encoding='utf-8') as f:
-                json.dump(self.settings, f, ensure_ascii=False, indent=2)
+            from backend.services.ai_model_settings import _atomic_write_json
+
+            _atomic_write_json(self.settings_file, self.settings)
         except Exception as e:
             logger.error(f"保存设置失败: {sanitize_exception_text(e)}")
             raise

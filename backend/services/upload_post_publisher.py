@@ -36,6 +36,7 @@ import requests
 from backend.services.platform_strategy import default_strategy_for_transport
 from backend.services.publish_common import (
     PublishJobStore,
+    atomic_write_json,
     clear_secret_json,
     publisher_user_agent,
     read_secret_json,
@@ -261,6 +262,9 @@ class PublishRequest:
     # Altered/synthetic disclosure intent for YouTube targets (None = auto).
     contains_synthetic_media: bool | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    # Internal publish-job identity (set by _run_job); request_id derives from it.
+    job_id: str | None = None
+    request_id: str | None = None
 
 
 def normalize_platforms(platforms: Sequence[str]) -> list[str]:
@@ -313,7 +317,7 @@ def records_dir(project_id: str) -> Path:
 
 def _write_record(project_id: str, record: dict[str, Any]) -> Path:
     path = records_dir(project_id) / f"{record['request_id']}.json"
-    path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(path, record, indent=2)
     return path
 
 
@@ -360,7 +364,7 @@ def cancel_record(project_id: str, request_id: str, config: UploadPostConfig | N
         )
         record["status"] = "cancelled"
         record["cancelled_at"] = datetime.now(timezone.utc).isoformat()
-        path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        atomic_write_json(path, record, indent=2)
         return {"ok": True, "request_id": request_id, "status": "cancelled"}
     if record.get("status") != "scheduled":
         raise UploadPostError("只有还没发出的排期可以取消")
@@ -370,7 +374,7 @@ def cancel_record(project_id: str, request_id: str, config: UploadPostConfig | N
     cancel_scheduled(job_id, config=config, session=session)
     record["status"] = "cancelled"
     record["cancelled_at"] = datetime.now(timezone.utc).isoformat()
-    path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(path, record, indent=2)
     return {"ok": True, "request_id": request_id, "status": "cancelled"}
 
 
@@ -420,7 +424,8 @@ def build_form(req: PublishRequest, platforms: list[str], user: str, title: str,
 
 
 def publish_clip(req: PublishRequest, config: UploadPostConfig | None = None,
-                 session: requests.Session | None = None) -> dict[str, Any]:
+                 session: requests.Session | None = None, *, job_id: str | None = None,
+                 request_id: str | None = None) -> dict[str, Any]:
     """导出成片（命中缓存则不重渲）→ POST /api/upload（async_upload=true）→ 返回 request_id。"""
     from backend.services.publish_export import ExportRequest, export_clip, load_clip_meta
 
@@ -509,7 +514,15 @@ def publish_clip(req: PublishRequest, config: UploadPostConfig | None = None,
                 "shorter, or use cleared audio.")
     export_warnings = list(export.get("warnings") or []) + gateway_warnings
 
-    request_id = str(uuid.uuid4())
+    # Stable across retries of the same publish job: explicit request_id wins,
+    # then the persisted job record's id (via req), then a deterministic
+    # derivation from job_id; direct calls without a job get a fresh uuid.
+    _job_id = job_id or getattr(req, "job_id", None)
+    request_id = (
+        request_id
+        or getattr(req, "request_id", None)
+        or (str(uuid.uuid5(uuid.NAMESPACE_OID, str(_job_id))) if _job_id else str(uuid.uuid4()))
+    )
     form = build_form(req, platforms, user, title, request_id)
     headers = _headers(cfg)
     headers["Idempotency-Key"] = request_id
@@ -565,7 +578,12 @@ def publish_clip(req: PublishRequest, config: UploadPostConfig | None = None,
         "export_warnings": export_warnings,
         **({"contains_synthetic_media": synthetic_media} if "youtube" in platforms else {}),
     }
-    _write_record(req.project_id, record)
+    record_warning: str | None = None
+    try:
+        _write_record(req.project_id, record)
+    except OSError as exc:
+        logger.warning("Upload-Post 已受理发布（request_id=%s），但本地写入记录失败: %s", record["request_id"], exc)
+        record_warning = f"Upload-Post 已受理发布（request_id={record['request_id']}），但本地写入记录失败：{exc}。请勿重复提交。"
     return {
         "ok": True,
         "request_id": record["request_id"],
@@ -582,7 +600,7 @@ def publish_clip(req: PublishRequest, config: UploadPostConfig | None = None,
         **({"contains_synthetic_media": synthetic_media} if "youtube" in platforms else {}),
         "export_warnings": export_warnings,
         **({"warnings": gateway_warnings} if gateway_warnings else {}),
-        **({"warning": gateway_warnings[0]} if gateway_warnings else {}),
+        **({"warning": record_warning} if record_warning else ({"warning": gateway_warnings[0]} if gateway_warnings else {})),
         "status": record["status"],
         "hint": "用 get_status(request_id) 查看各平台结果。处理中大约每 10 秒查一次。",
     }
@@ -652,7 +670,7 @@ def get_status(request_id: str | None = None, job_id: str | None = None,
             try:
                 record = json.loads(path.read_text(encoding="utf-8"))
                 record.update(status=status, results=results, last_update=out["last_update"])
-                path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+                atomic_write_json(path, record, indent=2)
             except (OSError, ValueError):
                 pass
     return out
@@ -700,10 +718,18 @@ def start_publish(req: PublishRequest) -> dict[str, Any]:
 def _run_job(job_id: str, req: PublishRequest) -> None:
     job = _read_job(job_id) or {"job_id": job_id, "project_id": req.project_id, "clip_id": req.clip_id}
     job.update(status="running", stage="export")
+    # Persist the idempotency key before submit so a crash+retry of this same
+    # job reuses it (publish_clip also derives it deterministically from job_id).
+    if not job.get("request_id"):
+        job["request_id"] = str(uuid.uuid5(uuid.NAMESPACE_OID, str(job_id)))
+    req.job_id = job_id
+    req.request_id = job["request_id"]
     _remember_job(job)
     try:
         result = publish_clip(req)
         job.update(status="submitted", stage="submitted", request_id=result["request_id"], result=result)
+        if result.get("warning"):
+            job["warning"] = result["warning"]
     except Exception as exc:
         logger.exception("Upload-Post 发布失败")
         job.update(status="failed", error=str(exc)[:500])

@@ -6,6 +6,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import threading
 from typing import Any, Callable
 import uuid
@@ -13,6 +14,30 @@ import uuid
 logger = logging.getLogger(__name__)
 
 INTERRUPTED_JOB_ERROR = "发布进程已中断，请再发一次。"
+
+# Job ids are uuid4 strings generated in PublishJobStore.start; the wider
+# safe-segment shape (same as mcp_jobs.SAFE_ID) also covers ids tests and
+# older records used, while excluding separators/dots that enable traversal.
+SAFE_JOB_ID = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
+
+
+def is_valid_job_id(job_id: Any) -> bool:
+    return isinstance(job_id, str) and SAFE_JOB_ID.fullmatch(job_id) is not None
+
+
+def atomic_write_json(path: Path, payload: Any, *, indent: int | None = None) -> None:
+    """Temp file in same dir + fsync + os.replace (mirrors ai_model_settings)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(payload, stream, ensure_ascii=False, indent=indent)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def publisher_user_agent() -> str:
@@ -32,8 +57,7 @@ def read_secret_json(path: Path) -> dict[str, Any]:
 
 
 def write_secret_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(path, payload, indent=2)
     try:
         os.chmod(path, 0o600)
     except OSError:
@@ -68,23 +92,27 @@ class PublishJobStore:
         return directory
 
     def _job_path(self, job_id: str) -> Path:
+        if not is_valid_job_id(job_id):
+            raise ValueError(f"invalid publish job_id: {job_id!r}")
         return self.jobs_dir() / f"{self.file_prefix}{job_id}.json"
 
     def remember(
         self, job: dict[str, Any], *, suppress_disk_error: bool = False
     ) -> None:
         stored = dict(job)
+        if not is_valid_job_id(stored.get("job_id")):
+            raise ValueError(f"invalid publish job_id: {stored.get('job_id')!r}")
         with self.lock:
             self.jobs[stored["job_id"]] = stored
             try:
-                self._job_path(stored["job_id"]).write_text(
-                    json.dumps(stored, ensure_ascii=False), encoding="utf-8"
-                )
+                atomic_write_json(self._job_path(stored["job_id"]), stored)
             except OSError:
                 if not suppress_disk_error:
                     raise
 
     def read(self, job_id: str) -> dict[str, Any] | None:
+        if not is_valid_job_id(job_id):
+            return None
         with self.lock:
             cached = self.jobs.get(job_id)
             if cached is not None:

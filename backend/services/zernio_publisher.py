@@ -36,6 +36,7 @@ import requests
 from backend.services.platform_strategy import default_strategy_for_transport
 from backend.services.publish_common import (
     PublishJobStore,
+    atomic_write_json,
     clear_secret_json,
     read_secret_json,
     write_secret_json,
@@ -828,7 +829,7 @@ def get_post_status(
             try:
                 record = json.loads(path.read_text(encoding="utf-8"))
                 record.update(status=status, results=results)
-                path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+                atomic_write_json(path, record, indent=2)
             except (OSError, ValueError):
                 pass
     return out

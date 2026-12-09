@@ -23,6 +23,7 @@ from typing import Any, Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from backend.services import youtube_publisher as core
+from backend.services.publish_common import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -109,7 +110,7 @@ def records_dir(project_id: str) -> Path:
 
 def _write_record(project_id: str, record: dict[str, Any]) -> Path:
     path = records_dir(project_id) / f"{record['request_id']}.json"
-    path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(path, record, indent=2)
     return path
 
 
@@ -494,8 +495,16 @@ def publish_clip(req: YoutubePublishRequest,
         "channel_title": result.get("channel_title", ""),
         "status": "scheduled" if (publish_at and not result.get("kept_private")) else "published",
     }
-    _write_record(req.project_id, record)
-    return {"ok": True, **record, "export_warnings": export_warnings}
+    record_warning: str | None = None
+    try:
+        _write_record(req.project_id, record)
+    except OSError as exc:
+        logger.warning("YouTube 已上传（video_id=%s），但本地写入记录失败: %s", result.get("video_id"), exc)
+        record_warning = f"YouTube 已上传（video_id={result.get('video_id')}），但本地写入记录失败：{exc}。请勿重复提交。"
+    out = {"ok": True, **record, "export_warnings": export_warnings}
+    if record_warning:
+        out["warning"] = record_warning
+    return out
 
 
 def start_publish(req: YoutubePublishRequest) -> dict[str, Any]:
@@ -521,6 +530,8 @@ def _run_job(job_id: str, req: YoutubePublishRequest) -> None:
     try:
         result = publish_clip(req, on_progress=_progress)
         job.update(status="submitted", stage="done", result=result)
+        if result.get("warning"):
+            job["warning"] = result["warning"]
     except core.NotConnected as exc:
         job.update(status="failed", error=str(exc), reconnect=True)
     except Exception as exc:  # noqa: BLE001 - job file is the error channel

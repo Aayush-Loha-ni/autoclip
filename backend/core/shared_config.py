@@ -329,8 +329,9 @@ class ConfigManager:
         config_file.parent.mkdir(parents=True, exist_ok=True)
         
         try:
-            with open(config_file, 'w', encoding='utf-8') as f:
-                json.dump(self.settings.dict(), f, ensure_ascii=False, indent=2)
+            from backend.services.ai_model_settings import _atomic_write_json
+
+            _atomic_write_json(config_file, self.settings.dict())
         except Exception as e:
             print(f"保存配置文件失败: {e}")
     

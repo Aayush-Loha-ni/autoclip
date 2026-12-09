@@ -105,6 +105,22 @@ def test_update_then_get_roundtrip_and_manager_reload(web_mode):
     assert info["model"] == "gemini-2.5-flash"
 
 
+def test_update_settings_write_failure_leaves_original_file_intact(web_mode, monkeypatch):
+    settings_api, tmp_path, _ = web_mode
+    payload = _payload(settings_api)
+    original = {"api": {"api_provider": "dashscope"}}
+    (tmp_path / "settings.json").write_text(json.dumps(original), encoding="utf-8")
+
+    def boom(*_a, **_k):
+        raise RuntimeError("disk boom")
+
+    monkeypatch.setattr(json, "dump", boom)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(settings_api.update_settings(payload))
+    assert exc.value.status_code == 500
+    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8")) == original
+
+
 def test_current_provider_endpoint_works_without_desktop_mode(web_mode):
     settings_api, _, _ = web_mode
     asyncio.run(settings_api.update_settings(_payload(settings_api)))

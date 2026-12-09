@@ -4,10 +4,15 @@
 """
 
 import os
+import re
 from pathlib import Path
 from typing import Optional
 
 DESKTOP_TRUE_VALUES = {"1", "true", "yes", "on"}
+
+# Project dirs are a single path segment: 32-hex studio ids, dashed uuids and
+# legacy ids (project-1, web-project, p1) all fit; separators/dots do not.
+_SAFE_PROJECT_ID = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 
 
 def is_desktop_mode() -> bool:
@@ -61,6 +66,8 @@ def get_output_directory() -> Path:
 
 def get_project_directory(project_id: str) -> Path:
     """获取项目目录"""
+    if not isinstance(project_id, str) or not _SAFE_PROJECT_ID.fullmatch(project_id):
+        raise ValueError(f"invalid project_id: {project_id!r}")
     project_dir = get_projects_directory() / project_id
     project_dir.mkdir(parents=True, exist_ok=True)
     return project_dir

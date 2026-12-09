@@ -178,6 +178,8 @@ def _require_clip_meta(project_id: str, clip_id: str) -> None:
         load_clip_meta(project_id, clip_id)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _validate_preset(preset: str | None) -> None:
@@ -287,7 +289,10 @@ async def get_upload_post_request(request_id: str, project_id: str | None = None
 
 @router.get("/upload-post/{project_id}/records")
 async def list_upload_post_records(project_id: str):
-    return {"records": up.list_records(project_id)}
+    try:
+        return {"records": up.list_records(project_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.delete("/upload-post/{project_id}/records/{request_id}")
@@ -659,6 +664,8 @@ async def start_youtube_publish(project_id: str, clip_id: str, body: YoutubePubl
         load_clip_meta(project_id, clip_id)
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if body.preset and body.preset not in PRESETS:
         raise HTTPException(status_code=400, detail=f"未知预设: {body.preset}（可选 {', '.join(PRESETS)}）")
     if not yt.is_connected():
@@ -676,7 +683,10 @@ async def start_youtube_publish(project_id: str, clip_id: str, body: YoutubePubl
 
 @router.get("/youtube/{project_id}/records")
 async def list_youtube_records(project_id: str):
-    return {"records": yt.list_records(project_id)}
+    try:
+        return {"records": yt.list_records(project_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _cover_error(exc: Exception) -> HTTPException:

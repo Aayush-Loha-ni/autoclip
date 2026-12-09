@@ -28,6 +28,7 @@ import requests
 
 from backend.services.publish_common import (
     PublishJobStore,
+    atomic_write_json,
     clear_secret_json,
     read_secret_json,
     write_secret_json,
@@ -777,7 +778,7 @@ def upload_video(
 def _write_record(project_id: str, record: dict[str, Any]) -> None:
     from backend.services.upload_post_publisher import records_dir
     path = records_dir(project_id) / f"{record['request_id']}.json"
-    path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(path, record, indent=2)
 
 
 def publish_clip(req: BilibiliPublishRequest, session: requests.Session | None = None) -> dict[str, Any]:
@@ -852,7 +853,11 @@ def publish_clip(req: BilibiliPublishRequest, session: requests.Session | None =
         "aid": uploaded.get("aid"),
         "url": uploaded["url"],
     }
-    _write_record(req.project_id, record)
+    try:
+        _write_record(req.project_id, record)
+    except OSError as exc:
+        logger.warning("B 站已投稿（bvid=%s），但本地写入记录失败: %s", uploaded.get("bvid"), exc)
+        record["warning"] = f"B 站已投稿（bvid={uploaded.get('bvid')}），但本地写入记录失败：{exc}。请勿重复提交。"
     return record
 
 
@@ -889,7 +894,7 @@ def cancel_record(project_id: str, request_id: str, session: requests.Session | 
         raise _api_error(data.get("code"), data.get("message"), "取消排期")
     record["status"] = "cancelled"
     record["cancelled_at"] = datetime.now(timezone.utc).isoformat()
-    path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(path, record, indent=2)
     return {"ok": True, "request_id": request_id, "status": "cancelled"}
 
 
@@ -913,6 +918,8 @@ def _run_job(job_id: str, req: BilibiliPublishRequest) -> None:
             request_id=record["request_id"],
             results=[{"platform": "bilibili", "success": True, "url": record.get("url"), "message": record.get("bvid")}],
         )
+        if record.get("warning"):
+            job["warning"] = record["warning"]
     except BilibiliError as exc:
         from backend.core.log_redaction import redact_text
 
