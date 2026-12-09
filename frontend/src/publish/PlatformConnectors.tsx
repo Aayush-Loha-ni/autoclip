@@ -29,6 +29,8 @@ import {
   gatewayBadge,
   type AuthDialogTarget,
 } from './connectorMeta'
+
+export type { AuthDialogTarget } from './connectorMeta'
 import './connectors.css'
 
 const emptyYtStatus = (): YoutubeConfigView => ({
