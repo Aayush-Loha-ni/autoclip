@@ -10,7 +10,10 @@ function load(rel) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText
   const module = { exports: {} }
-  runInSandbox(code, { module, exports: module.exports, Date })
+  runInSandbox(code, { module, exports: module.exports, Date, require: (id) => {
+    if (id === '../i18n') return { t: key => key }
+    throw new Error(id)
+  } })
   return module.exports
 }
 
@@ -20,8 +23,10 @@ const {
 } = load('../src/publish/uploadPost.ts')
 
 test('the publish page renders vertical accounts as 9:16 and horizontal-only accounts as original', () => {
-  assert.equal(renderPreset([]), 'douyin')
+  assert.equal(renderPreset([]), 'original')
   assert.equal(renderPreset(['youtube']), 'shorts')
+  assert.equal(renderPreset(['YouTube']), 'shorts')
+  assert.equal(renderPreset([' YOUTUBE ']), 'shorts')
   assert.equal(renderPreset(['tiktok']), 'douyin')
   assert.equal(renderPreset(['youtube', 'tiktok']), 'douyin')
   assert.equal(renderPreset(['youtube', 'instagram']), 'shorts')

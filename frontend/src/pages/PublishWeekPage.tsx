@@ -17,7 +17,7 @@ import {
 import { nextSelectedPlatforms, resolveOverviewChannels, type AuthDialogTarget } from '../publish/connectorMeta'
 import { youtubeApi } from '../publish/youtubeApi'
 import {
-  defaultPlatforms, platformLabel, planWeek, privateExtra, publishDestinations, readApiDetail, remainingClips, renderPreset,
+  defaultPlatforms, localizePublishWarning, platformLabel, planWeek, privateExtra, publishDestinations, readApiDetail, remainingClips, renderPreset,
   type WeekClip, type WeekRecord,
 } from '../publish/uploadPost'
 import { uploadPostApi } from '../publish/uploadPostApi'
@@ -37,13 +37,6 @@ const WEEK_CATALOG: readonly AuthDialogTarget[] = [
 function shownScore(score: number | undefined): number {
   const value = score || 0
   return value <= 1 ? Math.round(value * 100) : Math.round(value)
-}
-
-function localizePublishWarning(text: string): string {
-  if (text.includes('could not be verified')) return t('无法验证此次上传的 YouTube 已更改内容声明，如有需要请在 YouTube Studio 中检查并设置。')
-  if (text.includes('blocked worldwide')) return t('YouTube Shorts 超过 60 秒且存在版权声明时会被全球屏蔽——含权属不明音乐的切片请保持在 60 秒以内，或改用已授权音频。')
-  if (text.includes('Altered-content disclosure')) return t('发布网关无法设置 YouTube 的「已更改内容」声明，请在 YouTube Studio 中手动设置。')
-  return text
 }
 
 type LooseJobWarnings = {
@@ -106,6 +99,7 @@ const PublishWeekPage: React.FC = () => {
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [completedWithWarnings, setCompletedWithWarnings] = useState(false)
   const [tiktokConsent, setTiktokConsent] = useState(false)
   const [authDialogTarget, setAuthDialogTarget] = useState<AuthDialogTarget | null>(null)
   const [connectorsOpen, setConnectorsOpen] = useState(false)
@@ -150,9 +144,10 @@ const PublishWeekPage: React.FC = () => {
           score: clip.final_score || 0,
         })))
 
+        const overviewReq = ++overviewReqRef.current
         try {
           const data = await connectorsApi.getOverview(true)
-          if (cancelled) return
+          if (cancelled || overviewReqRef.current !== overviewReq) return
           if (data && data.channels) {
             applyOverview(data)
             return
@@ -161,7 +156,7 @@ const PublishWeekPage: React.FC = () => {
           // Fallback to legacy Upload-Post + Bilibili config routes.
         }
 
-        const fallbackReq = overviewReqRef.current
+        const fallbackReq = overviewReq
         const [cfg, bili, ytCfg] = await Promise.all([
           uploadPostApi.getConfig(),
           bilibiliApi.getConfig(),
@@ -224,7 +219,11 @@ const PublishWeekPage: React.FC = () => {
     if (next) {
       applyOverview(next, plat)
     } else {
-      void connectorsApi.getOverview(true).then((freshData) => applyOverview(freshData, plat)).catch(() => undefined)
+      const reqId = ++overviewReqRef.current
+      void connectorsApi.getOverview(true).then((freshData) => {
+        if (overviewReqRef.current !== reqId) return
+        applyOverview(freshData, plat)
+      }).catch(() => undefined)
     }
   }
 
@@ -262,7 +261,12 @@ const PublishWeekPage: React.FC = () => {
     }
     const session = ++runId.current
     const runWarnings: string[] = []
+    const withWarnings = (message: string) => {
+      const warnings = formatJobWarnings(runWarnings)
+      return warnings ? `${message}；${warnings}` : message
+    }
     setRunning(true)
+    setCompletedWithWarnings(false)
     setError(null)
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
     try {
@@ -301,7 +305,7 @@ const PublishWeekPage: React.FC = () => {
             if (runId.current !== session) return
             if (job.status === 'failed') {
               activeJobsRef.current.delete(zStepKey)
-              setError(job.error || t("发布失败"))
+              setError(withWarnings(job.error || t("发布失败")))
               setRunning(false)
               return
             }
@@ -313,7 +317,7 @@ const PublishWeekPage: React.FC = () => {
             }
           }
           if (!submitted) {
-            setError(t("发布失败"))
+            setError(withWarnings(t("发布失败")))
             setRunning(false)
             return
           }
@@ -348,7 +352,7 @@ const PublishWeekPage: React.FC = () => {
             if (runId.current !== session) return
             if (job.status === 'failed') {
               activeJobsRef.current.delete(upStepKey)
-              setError(job.error || t("发布失败"))
+              setError(withWarnings(job.error || t("发布失败")))
               setRunning(false)
               return
             }
@@ -360,7 +364,7 @@ const PublishWeekPage: React.FC = () => {
             }
           }
           if (!submitted) {
-            setError(t("发布失败"))
+            setError(withWarnings(t("发布失败")))
             setRunning(false)
             return
           }
@@ -393,7 +397,7 @@ const PublishWeekPage: React.FC = () => {
             if (runId.current !== session) return
             if (job.status === 'failed') {
               activeJobsRef.current.delete(biliStepKey)
-              setError(job.error || t("发布失败"))
+              setError(withWarnings(job.error || t("发布失败")))
               setRunning(false)
               return
             }
@@ -405,7 +409,7 @@ const PublishWeekPage: React.FC = () => {
             }
           }
           if (!submitted) {
-            setError(t("发布失败"))
+            setError(withWarnings(t("发布失败")))
             setRunning(false)
             return
           }
@@ -438,7 +442,7 @@ const PublishWeekPage: React.FC = () => {
             if (runId.current !== session) return
             if (job.status === 'failed') {
               activeJobsRef.current.delete(ytStepKey)
-              setError(job.error || t("发布失败"))
+              setError(withWarnings(job.error || t("发布失败")))
               setRunning(false)
               return
             }
@@ -450,7 +454,7 @@ const PublishWeekPage: React.FC = () => {
             }
           }
           if (!submitted) {
-            setError(t("发布失败"))
+            setError(withWarnings(t("发布失败")))
             setRunning(false)
             return
           }
@@ -459,6 +463,7 @@ const PublishWeekPage: React.FC = () => {
       }
       if (runId.current !== session) return
       if (runWarnings.length) {
+        setCompletedWithWarnings(true)
         setError(formatJobWarnings(runWarnings))
         setRunning(false)
         return
@@ -466,7 +471,7 @@ const PublishWeekPage: React.FC = () => {
       navigate(`/project/${projectId}/publish?view=calendar`)
     } catch (err) {
       if (runId.current !== session) return
-      setError(readApiDetail(err, t("发布失败")))
+      setError(withWarnings(readApiDetail(err, t("发布失败"))))
       setRunning(false)
     }
   }
@@ -587,7 +592,16 @@ const PublishWeekPage: React.FC = () => {
           </div>
         </>
       )}
-      {error && <p style={{ marginTop: 12, color: 'var(--ac-error)', fontSize: 13 }}>{error}</p>}
+      {error && (
+        <div style={{ marginTop: 12, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <p style={{ margin: 0, color: 'var(--ac-error)', fontSize: 13 }}>{error}</p>
+          {completedWithWarnings && (
+            <Btn size="sm" onClick={() => { setCompletedWithWarnings(false); setError(null); navigate(`/project/${projectId}/publish?view=calendar`) }}>
+              {t("继续制作")}
+            </Btn>
+          )}
+        </div>
+      )}
       <PlatformAuthDialog
         open={authDialogTarget !== null}
         platform={authDialogTarget}

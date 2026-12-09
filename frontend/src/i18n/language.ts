@@ -27,11 +27,15 @@ export function readPreference(): LanguagePreference {
     if (supportedLanguages.includes(value as Language)) return value as Language
     // No explicit choice yet: users who already have autoclip.* data in
     // storage keep the pre-upgrade browser-detection behavior ('system');
-    // a fresh install (no autoclip.* keys) defaults to English. Unknown
-    // stored values are treated like no stored key.
+    // a fresh install (no non-volatile autoclip.* keys) defaults to
+    // English. Volatile app-written prefixes (updater/analytics/flags/
+    // sentry) are written on first launch and must not count as evidence.
+    // Unknown stored values are treated like no stored key.
+    const volatilePrefixes = ['autoclip.updater.', 'autoclip.analytics.', 'autoclip.flags.', 'autoclip.sentry.']
     let hasExistingData = false
     for (let i = 0; i < localStorage.length; i += 1) {
-      if (localStorage.key(i)?.startsWith('autoclip.')) { hasExistingData = true; break }
+      const key = localStorage.key(i)
+      if (key?.startsWith('autoclip.') && !volatilePrefixes.some((prefix) => key.startsWith(prefix))) { hasExistingData = true; break }
     }
     return hasExistingData ? 'system' : 'en'
   } catch { /* Storage may be unavailable. */ }

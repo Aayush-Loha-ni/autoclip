@@ -30,7 +30,7 @@ import {
 import { nextSelectedPlatforms, resolveOverviewChannels, type AuthDialogTarget } from '../publish/connectorMeta'
 import { coverApi, type CoverView } from '../publish/coverApi'
 import {
-  buildSchedule, defaultPlatforms, platformLabel, privateExtra, publishDestinations, readApiDetail, renderPreset,
+  buildSchedule, defaultPlatforms, localizePublishWarning, platformLabel, privateExtra, publishDestinations, readApiDetail, renderPreset,
   type PublishVisibility,
 } from '../publish/uploadPost'
 import { uploadPostApi, type PlatformResult, type PublishJobView, type UploadPostProfile } from '../publish/uploadPostApi'
@@ -78,13 +78,6 @@ function coverPlatform(platforms: string[]): 'bilibili' | 'douyin' {
     return 'douyin'
   }
   return 'bilibili'
-}
-
-export function localizePublishWarning(text: string): string {
-  if (text.includes('could not be verified')) return t('无法验证此次上传的 YouTube 已更改内容声明，如有需要请在 YouTube Studio 中检查并设置。')
-  if (text.includes('blocked worldwide')) return t('YouTube Shorts 超过 60 秒且存在版权声明时会被全球屏蔽——含权属不明音乐的切片请保持在 60 秒以内，或改用已授权音频。')
-  if (text.includes('Altered-content disclosure')) return t('发布网关无法设置 YouTube 的「已更改内容」声明，请在 YouTube Studio 中手动设置。')
-  return text
 }
 
 export function settleJob(
@@ -438,7 +431,9 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
         setProfiles(list)
         setUser(next)
         const connected = list.find((p) => p.username === next)?.connected_platforms || []
-        setSelected(defaultPlatforms(publishDestinations(connected, bili.configured)))
+        const available = publishDestinations(connected, bili.configured)
+        if (ytCfg?.connected && !available.includes('youtube')) available.push('youtube')
+        setSelected(defaultPlatforms(available))
       } catch (err) {
         if (!cancelled && runId.current === session) setError(readApiDetail(err, t("发布失败")))
       } finally {
@@ -607,7 +602,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
       let scheduled = false
       let anyAccepted = false
       const msgParts: string[] = []
-      if (startupErrors[0]) msgParts.push(startupErrors[0])
+      msgParts.push(...startupErrors)
       const merged: PlatformResult[] = [...startupFailures]
       for (const outcome of settledOutcomesRef.current.values()) {
         if (outcome.failed) failed = true
@@ -624,7 +619,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
       if (pollErr && stillPending) {
         consecutivePollErrors += 1
         if (consecutivePollErrors >= 3) {
-          setError(pollErr)
+          setError(msg ? `${pollErr}；${msg}` : pollErr)
           setPendingRecovery(true)
           setPhase(anyAccepted ? 'partial' : 'failed')
           return
@@ -825,13 +820,13 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
     if (runId.current !== session) return
     if (activeTracksRef.current.size === 0) {
       setResults([...startupFailuresRef.current])
-      setError(startupErrorsRef.current[0] || t("发布失败"))
+      setError(startupErrorsRef.current.join('；') || t("发布失败"))
       setPhase('failed')
       return
     }
     if (startupErrorsRef.current.length) {
       setResults([...startupFailuresRef.current])
-      setError(startupErrorsRef.current[0])
+      setError(startupErrorsRef.current.join('；'))
     }
     await pollTracks(session)
   }

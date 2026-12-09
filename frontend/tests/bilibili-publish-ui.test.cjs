@@ -374,6 +374,116 @@ test('PublishWeekPage retry after Bilibili failure skips already-accepted Upload
   }
 })
 
+test('PublishWeekPage failure in slot 2 surfaces slot 1 warnings', async () => {
+  const biliStarts = []
+  const origSetTimeout = global.setTimeout
+  global.setTimeout = (fn) => origSetTimeout(fn, 0)
+  try {
+    const { default: PublishWeekPage } = loadTs(src('pages/PublishWeekPage.tsx'), {
+      __globals: { Date: FixedSundayDate },
+      '../i18n': { getLocale: () => 'zh-CN', t: key => key },
+      'react-i18next': { useTranslation() {} },
+      'react-router-dom': { useParams: () => ({ id: 'p1' }), useNavigate: () => () => {} },
+      '../services/api': { projectApi: {
+        getClips: async () => [
+          { id: 'c1', title: '高分切片1', final_score: 0.95 },
+          { id: 'c2', title: '切片2', final_score: 0.85 },
+        ],
+      } },
+      '../ui': ui,
+      './publish-week.css': {},
+      '../publish/uploadPostApi': { uploadPostApi: {
+        getConfig: async () => ({ configured: false, user: '' }),
+        profiles: async () => ({ profiles: [] }),
+        records: async () => ({ records: [] }),
+      } },
+      '../publish/connectorsApi': { connectorsApi: { getOverview: async () => { throw new Error('legacy stub') } } },
+      '../publish/PlatformConnectors': { PlatformAuthDialog: () => null, PlatformConnectorsDialog: () => null },
+      '../publish/youtubeApi': { youtubeApi: { getConfig: async () => ({ connected: false }) } },
+      '../publish/bilibiliApi': {
+        DEFAULT_BILIBILI_PARTITIONS: [{ tid: 21, name: '生活 · 日常' }],
+        bilibiliApi: {
+          getConfig: async () => ({ configured: true, nickname: 'UP', partitions: [{ tid: 21, name: '生活 · 日常' }] }),
+          start: async () => { biliStarts.push(1); return { job_id: 'b-' + biliStarts.length } },
+          job: async (jobId) => jobId === 'b-1'
+            ? { status: 'scheduled', warnings: ['slot1 warn'] }
+            : { status: 'failed', error: 'slot2 boom' },
+        },
+      },
+    })
+    host = document.body.appendChild(document.createElement('div'))
+    root = require('react-dom/client').createRoot(host)
+    await React.act(async () => root.render(React.createElement(PublishWeekPage)))
+    const waitUntil = async (predicate, timeoutMs = 2000) => {
+      const deadline = Date.now() + timeoutMs
+      while (!predicate() && Date.now() < deadline) {
+        await React.act(async () => { await new Promise(resolve => origSetTimeout(resolve, 10)) })
+      }
+    }
+    await React.act(async () => { findButton('确认排期').click() })
+    await waitUntil(() => host.textContent.includes('slot2 boom'))
+    assert.equal(biliStarts.length, 2)
+    assert.ok(host.textContent.includes('slot2 boom'), host.textContent)
+    assert.ok(host.textContent.includes('slot1 warn'), host.textContent)
+    assert.equal(findButton('继续制作'), undefined)
+  } finally {
+    global.setTimeout = origSetTimeout
+  }
+})
+
+test('PublishWeekPage success with warnings shows warnings and Continue anyway navigates to calendar', async () => {
+  const navigated = []
+  const origSetTimeout = global.setTimeout
+  global.setTimeout = (fn) => origSetTimeout(fn, 0)
+  try {
+    const { default: PublishWeekPage } = loadTs(src('pages/PublishWeekPage.tsx'), {
+      __globals: { Date: FixedSundayDate },
+      '../i18n': { getLocale: () => 'zh-CN', t: key => key },
+      'react-i18next': { useTranslation() {} },
+      'react-router-dom': { useParams: () => ({ id: 'p1' }), useNavigate: () => (to) => navigated.push(to) },
+      '../services/api': { projectApi: {
+        getClips: async () => [{ id: 'c1', title: '高分切片1', final_score: 0.95 }],
+      } },
+      '../ui': ui,
+      './publish-week.css': {},
+      '../publish/uploadPostApi': { uploadPostApi: {
+        getConfig: async () => ({ configured: false, user: '' }),
+        profiles: async () => ({ profiles: [] }),
+        records: async () => ({ records: [] }),
+      } },
+      '../publish/connectorsApi': { connectorsApi: { getOverview: async () => { throw new Error('legacy stub') } } },
+      '../publish/PlatformConnectors': { PlatformAuthDialog: () => null, PlatformConnectorsDialog: () => null },
+      '../publish/youtubeApi': { youtubeApi: { getConfig: async () => ({ connected: false }) } },
+      '../publish/bilibiliApi': {
+        DEFAULT_BILIBILI_PARTITIONS: [{ tid: 21, name: '生活 · 日常' }],
+        bilibiliApi: {
+          getConfig: async () => ({ configured: true, nickname: 'UP', partitions: [{ tid: 21, name: '生活 · 日常' }] }),
+          start: async () => ({ job_id: 'b-1' }),
+          job: async () => ({ status: 'scheduled', warnings: ['only warn'] }),
+        },
+      },
+    })
+    host = document.body.appendChild(document.createElement('div'))
+    root = require('react-dom/client').createRoot(host)
+    await React.act(async () => root.render(React.createElement(PublishWeekPage)))
+    const waitUntil = async (predicate, timeoutMs = 2000) => {
+      const deadline = Date.now() + timeoutMs
+      while (!predicate() && Date.now() < deadline) {
+        await React.act(async () => { await new Promise(resolve => origSetTimeout(resolve, 10)) })
+      }
+    }
+    await React.act(async () => { findButton('确认排期').click() })
+    await waitUntil(() => host.textContent.includes('only warn') && findButton('继续制作'))
+    assert.ok(host.textContent.includes('only warn'), host.textContent)
+    assert.deepEqual(navigated, [])
+    await React.act(async () => { findButton('继续制作').click() })
+    assert.deepEqual(navigated, ['/project/p1/publish?view=calendar'])
+    assert.ok(!host.textContent.includes('only warn'))
+  } finally {
+    global.setTimeout = origSetTimeout
+  }
+})
+
 test('PublishWeekPage resumes polling an in-flight Bilibili job after a poll error without duplicate start', async () => {
   const biliStarts = []
   const polledJobIds = []

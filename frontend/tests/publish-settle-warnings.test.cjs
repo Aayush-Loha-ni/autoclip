@@ -35,7 +35,6 @@ const { settleJob } = loadTs(src('pages/PublishClipPage.tsx'), {
   '../publish/PlatformConnectors': { PlatformAuthDialog: () => null, PlatformConnectorsDialog: () => null },
   '../publish/connectorMeta': { nextSelectedPlatforms: () => [], resolveOverviewChannels: () => ({}) },
   '../publish/coverApi': { coverApi: {} },
-  '../publish/uploadPost': { buildSchedule: () => ({}), defaultPlatforms: () => [], platformLabel: value => value, privateExtra: () => ({}), publishDestinations: () => [], readApiDetail: () => '', renderPreset: () => 'shorts' },
   '../publish/uploadPostApi': { uploadPostApi: {} },
 })
 
@@ -89,6 +88,30 @@ test('settleJob dedups repeated warnings and passes unmapped warnings through ra
     results: [{ platform: 'tiktok', success: true }],
   }, false)
   assert.equal(settled.error, 'dup warn；something else')
+})
+
+test('backend warning strings behind localizePublishWarning match the en catalog verbatim', () => {
+  const readBackend = file => fs.readFileSync(path.resolve(__dirname, '../../backend', file), 'utf8')
+  const sources = [
+    readBackend('services/youtube_publish_service.py'),
+    readBackend('services/upload_post_publisher.py'),
+    readBackend('services/zernio_publisher.py'),
+  ]
+  const combined = sources.join('\n')
+  for (const substring of ['could not be verified', 'blocked worldwide', 'Altered-content disclosure']) {
+    assert.ok(combined.includes(substring), substring)
+  }
+  // Backend warnings are implicit Python string concatenations split across
+  // lines; join adjacent fragments (preserving escaped quotes) to rebuild them.
+  const normalizePy = src => src.replace(/\\"/g, '\u0001').replace(/"\s*\n\s*"/g, '').replace(/"/g, '').replace(/\u0001/g, '"')
+  const normalized = sources.map(normalizePy).join('\n')
+  assert.ok(normalized.includes(UNVERIFIED_EN), 'unverified warning in backend source')
+  assert.ok(normalized.includes(COPYRIGHT_EN), 'copyright warning in backend source')
+  assert.ok(normalized.includes(GATEWAY_NARRATION_EN), 'gateway narration warning in backend source')
+  assert.ok(normalized.includes(GATEWAY_SYNTHETIC_EN), 'gateway synthetic warning in backend source')
+  assert.equal(enCatalog[UNVERIFIED_ZH], UNVERIFIED_EN)
+  assert.equal(enCatalog[COPYRIGHT_ZH], COPYRIGHT_EN)
+  assert.equal(enCatalog[GATEWAY_ZH], GATEWAY_NARRATION_EN)
 })
 
 test('settleJob failed branch includes the computed warning instead of discarding it', () => {

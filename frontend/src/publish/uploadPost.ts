@@ -1,4 +1,12 @@
 /** 海外发布（Upload-Post）的纯逻辑。与后端 pick_preset / 私密字段约定保持一致。 */
+import { t } from '../i18n'
+
+export function localizePublishWarning(text: string): string {
+  if (text.includes('could not be verified')) return t('无法验证此次上传的 YouTube 已更改内容声明，如有需要请在 YouTube Studio 中检查并设置。')
+  if (text.includes('blocked worldwide')) return t('YouTube Shorts 超过 60 秒且存在版权声明时会被全球屏蔽——含权属不明音乐的切片请保持在 60 秒以内，或改用已授权音频。')
+  if (text.includes('Altered-content disclosure')) return t('发布网关无法设置 YouTube 的「已更改内容」声明，请在 YouTube Studio 中手动设置。')
+  return text
+}
 
 export const VERTICAL_PLATFORMS = ['tiktok', 'instagram', 'youtube', 'facebook', 'threads', 'pinterest'] as const
 
@@ -37,12 +45,13 @@ export function platformLabel(platform: string): string {
  * douyin; bilibili without any of the above -> bilibili; else original.
  */
 export function renderPreset(platforms: string[]): 'shorts' | 'douyin' | 'bilibili' | 'original' {
-  if (platforms.includes('youtube')) {
-    return platforms.includes('tiktok') ? 'douyin' : 'shorts'
+  const normalized = platforms.map((p) => p.trim().toLowerCase())
+  if (normalized.includes('youtube')) {
+    return normalized.includes('tiktok') ? 'douyin' : 'shorts'
   }
-  if (!platforms.length) return 'douyin'
-  if (platforms.some((p) => (VERTICAL_PLATFORMS as readonly string[]).includes(p))) return 'douyin'
-  if (platforms.includes('bilibili')) return 'bilibili'
+  if (!normalized.length) return 'original'
+  if (normalized.some((p) => (VERTICAL_PLATFORMS as readonly string[]).includes(p))) return 'douyin'
+  if (normalized.includes('bilibili')) return 'bilibili'
   return 'original'
 }
 
