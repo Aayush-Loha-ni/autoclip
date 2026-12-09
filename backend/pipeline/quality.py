@@ -208,9 +208,12 @@ def load_srt_chunks(metadata_dir: Path) -> List[Dict[str, Any]]:
         files = sorted(chunks_dir.glob("chunk_*.json"), key=lambda p: int(p.stem.split("_")[1]) if p.stem.split("_")[1].isdigit() else 0)
     for f in files:
         try:
-            entries.extend(json.loads(f.read_text(encoding="utf-8")))
+            chunk = json.loads(f.read_text(encoding="utf-8"))
+            if not isinstance(chunk, list):
+                raise ValueError("chunk is not a list")
+            entries.extend(chunk)
         except Exception as e:  # noqa: BLE001
-            logger.warning(f"读取 {f} 失败: {e}")
+            raise ValueError(f"corrupt SRT chunk {f.name}: {e}") from e
     return entries
 
 

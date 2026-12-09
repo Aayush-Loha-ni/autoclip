@@ -8,6 +8,9 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 
+from backend.core.job_budget import JobDurationExceeded
+from backend.core.project_cancellation import ProjectDeleted
+
 logger = logging.getLogger(__name__)
 
 _CJK_STUTTER_TRIPLE_RE = re.compile(r'([\u4e00-\u9fff])\1{2,}')
@@ -236,7 +239,22 @@ def proofread_srt_in_place(
         srt_path.write_text(_format_srt_blocks(blocks), encoding='utf-8')
         return report
 
-    numbered = '\n'.join(f'{i + 1}: {b["text"]}' for i, b in enumerate(blocks))
+    # Batch cues so one LLM call never carries a whole long transcript: at most
+    # 200 cues or ~6000 numbered chars per call. Corrections keep their global cue
+    # numbers, are merged across batches, and applied once below.
+    batches: list[list[int]] = []
+    _batch: list[int] = []
+    _batch_chars = 0
+    for _idx, _b in enumerate(blocks):
+        _line_len = len(f'{_idx + 1}: {_b["text"]}')
+        if _batch and (len(_batch) >= 200 or _batch_chars + _line_len > 6000):
+            batches.append(_batch)
+            _batch, _batch_chars = [], 0
+        _batch.append(_idx)
+        _batch_chars += _line_len
+    if _batch:
+        batches.append(_batch)
+
     meta_block = ''
     if str(title or '').strip() or str(description or '').strip():
         meta_block = (
@@ -255,7 +273,7 @@ def proofread_srt_in_place(
             '"密歇根湖" over "MIT" when talking about Chicago!). Never replace a geographically valid term with an illogical one!\n'
         )
 
-    prompt = (
+    prompt_prefix = (
         'You are a strict broadcast SRT subtitle proofreader for bilingual (Chinese-English) speech.\n'
         'Fix ONLY clear ASR transcription errors in the numbered SRT cues below:\n'
         '1. Foreign-script gibberish / wrong-language hallucinations (e.g. Korean Hangul like "오피来" in ZH/EN speech).\n'
@@ -276,21 +294,25 @@ def proofread_srt_in_place(
         '- Omit cues that do not need changes.\n'
         'Example output: {"corrections": {"1": "因为最近 OpenAI 刚发一个 post 超过 83", "4": "从之前的 ARC-AGI"}}\n\n'
         f'{meta_block}\n'
-        f'SRT Cues:\n{numbered}\n'
+        'SRT Cues:\n'
     )
 
     caller = llm_call or _default_proofread_llm_call
+    merged_corrections: dict[str, Any] = {}
     try:
-        raw_resp = caller(prompt)
-        report['llm_used'] = True
-        parsed = _extract_first_json_object(raw_resp)
-        corrections = (parsed or {}).get('corrections') if isinstance(parsed, dict) else None
-        if not isinstance(corrections, dict):
-            report['error'] = 'invalid_json_response'
-            srt_path.write_text(_format_srt_blocks(blocks), encoding='utf-8')
-            return report
+        for _batch_indices in batches:
+            numbered = '\n'.join(f'{i + 1}: {blocks[i]["text"]}' for i in _batch_indices)
+            raw_resp = caller(prompt_prefix + numbered + '\n')
+            report['llm_used'] = True
+            parsed = _extract_first_json_object(raw_resp)
+            corrections = (parsed or {}).get('corrections') if isinstance(parsed, dict) else None
+            if not isinstance(corrections, dict):
+                report['error'] = 'invalid_json_response'
+                srt_path.write_text(_format_srt_blocks(blocks), encoding='utf-8')
+                return report
+            merged_corrections.update(corrections)
 
-        for k_raw, new_val in corrections.items():
+        for k_raw, new_val in merged_corrections.items():
             try:
                 idx = int(str(k_raw).strip()) - 1
             except ValueError:
@@ -323,6 +345,8 @@ def proofread_srt_in_place(
 
             blocks[idx]['text'] = candidate
             report['applied'][idx + 1] = {'before': blocks[idx]['orig_text'], 'after': candidate}
+    except (JobDurationExceeded, ProjectDeleted):
+        raise
     except Exception as exc:  # noqa: BLE001
         logger.warning('proofread_srt_in_place LLM failed (%s); falling back to stutter-cleaned SRT', exc)
         report['error'] = f'{type(exc).__name__}: {exc}'

@@ -111,36 +111,70 @@ def process_video_pipeline(
 ) -> Dict[str, Any]:
     """Execute the shared content pipeline synchronously in the current worker thread."""
     run_task_id = task_id or str(uuid.uuid4())
+    cross_lock = None
+    cross_lock_held = False
+
+    def _skipped_result() -> Dict[str, Any]:
+        logger.warning(
+            "项目 %s 已有流水线在运行，跳过重复任务 %s", project_id, run_task_id
+        )
+        if task_row_id is not None:
+            try:
+                with session_scope() as db:
+                    row = db.query(Task).filter(Task.id == task_row_id).first()
+                    if row and row.status in (
+                        TaskStatus.PENDING,
+                        TaskStatus.RUNNING,
+                    ):
+                        row.status = TaskStatus.CANCELLED
+                        row.error_message = "已有流水线在运行，已跳过重复任务"
+                        db.commit()
+            except Exception:
+                logger.warning(
+                    "更新重复跳过任务状态失败: task=%s",
+                    task_row_id,
+                    exc_info=True,
+                )
+        return {
+            "success": False,
+            "skipped": True,
+            "project_id": project_id,
+            "task_id": run_task_id,
+            "message": "已有流水线在运行，已跳过重复任务",
+        }
+
     with _active_pipeline_lock:
         if project_id in _active_pipeline_projects:
-            logger.warning(
-                "项目 %s 已有流水线在运行，跳过重复任务 %s", project_id, run_task_id
-            )
-            if task_row_id is not None:
-                try:
-                    with session_scope() as db:
-                        row = db.query(Task).filter(Task.id == task_row_id).first()
-                        if row and row.status in (
-                            TaskStatus.PENDING,
-                            TaskStatus.RUNNING,
-                        ):
-                            row.status = TaskStatus.CANCELLED
-                            row.error_message = "已有流水线在运行，已跳过重复任务"
-                            db.commit()
-                except Exception:
-                    logger.warning(
-                        "更新重复跳过任务状态失败: task=%s",
-                        task_row_id,
-                        exc_info=True,
-                    )
-            return {
-                "success": False,
-                "skipped": True,
-                "project_id": project_id,
-                "task_id": run_task_id,
-                "message": "已有流水线在运行，已跳过重复任务",
-            }
+            return _skipped_result()
         _active_pipeline_projects.add(project_id)
+
+    # Cross-process admission: the in-memory sets above only see this process, so a
+    # desktop backend and a CLI/MCP process could run the same project concurrently.
+    # store.project_lock is the existing per-project ProcessLock (file_lock.acquire on
+    # the per-project lock path, re-entrant so nested store ops in this thread nest).
+    lock_unavailable = False
+    from backend.core.file_lock import LockTimeout
+
+    try:
+        from backend.services.studio.store import project_lock
+
+        cross_lock = project_lock(project_id)
+        cross_lock_held = bool(cross_lock.acquire(blocking=False))
+    except Exception as exc:
+        if isinstance(exc, LockTimeout):
+            cross_lock_held = False
+        else:
+            # e.g. a legacy id the store lock path cannot sanitize: run unguarded
+            # rather than failing every pipeline for that project.
+            logger.warning(
+                "跨进程流水线锁不可用: project=%s", project_id, exc_info=True
+            )
+            cross_lock = None
+            lock_unavailable = True
+    if cross_lock is not None and not lock_unavailable and not cross_lock_held:
+        with _active_pipeline_lock:
+            _active_pipeline_projects.discard(project_id)
+        return _skipped_result()
 
     resolved_row_id: Any = task_row_id
     try:
@@ -279,6 +313,11 @@ def process_video_pipeline(
     finally:
         with _active_pipeline_lock:
             _active_pipeline_projects.discard(project_id)
+        if cross_lock_held and cross_lock is not None:
+            try:
+                cross_lock.release()
+            except Exception:
+                logger.warning("释放跨进程流水线锁失败: project=%s", project_id, exc_info=True)
 
 
 def submit_video_pipeline_task(

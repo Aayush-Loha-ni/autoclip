@@ -5,6 +5,7 @@ import subprocess
 import json
 import logging
 import re
+import uuid
 from typing import List, Dict, Optional
 from pathlib import Path
 from .ffmpeg_utils import get_ffmpeg_path, get_ffprobe_path
@@ -240,6 +241,7 @@ class VideoProcessor:
         Returns:
             是否成功
         """
+        concat_file = None
         try:
             # 验证输入参数
             if not clips_list:
@@ -261,8 +263,8 @@ class VideoProcessor:
             # 确保输出目录存在
             output_path.parent.mkdir(parents=True, exist_ok=True)
             
-            # 创建concat文件
-            concat_file = output_path.parent / "concat_list.txt"
+            # 创建concat文件: unique per run so concurrent/retried collections never collide
+            concat_file = output_path.parent / f"concat_list_{uuid.uuid4().hex}.txt"
             
             with open(concat_file, 'w', encoding='utf-8') as f:
                 for clip_path in valid_clips:
@@ -312,6 +314,8 @@ class VideoProcessor:
                 
         except Exception as e:
             logger.error(f"视频拼接异常: {str(e)}")
+            if concat_file is not None:
+                Path(concat_file).unlink(missing_ok=True)
             return False
     
     @staticmethod
@@ -396,18 +400,9 @@ class VideoProcessor:
             logger.error(f"获取视频信息异常: {str(e)}")
             return {}
     
-    def batch_extract_clips(self, input_video: Path, clips_data: List[Dict]) -> List[Path]:
-        """
-        批量提取视频片段
-        
-        Args:
-            input_video: 输入视频路径
-            clips_data: 片段数据列表，每个元素包含id、title、start_time、end_time
-            
-        Returns:
-            成功提取的片段路径列表
-        """
-        successful_clips = []
+    def batch_extract_clips_by_id(self, input_video: Path, clips_data: List[Dict]) -> Dict[str, Path]:
+        """Batch-extract clips, returning the exact {clip_id: path} map for collection building."""
+        successful_clips: Dict[str, Path] = {}
         
         for clip_data in clips_data:
             clip_id = clip_data['id']
@@ -429,49 +424,67 @@ class VideoProcessor:
             logger.info(f"提取切片 {clip_id}: {start_time} -> {end_time}, 输出: {output_path}")
             
             if VideoProcessor.extract_clip(input_video, output_path, start_time, end_time):
-                successful_clips.append(output_path)
+                successful_clips[str(clip_id)] = output_path
                 logger.info(f"切片 {clip_id} 提取成功")
             else:
                 logger.error(f"切片 {clip_id} 提取失败")
-        
+
         return successful_clips
-    
-    def create_collections_from_metadata(self, collections_data: List[Dict]) -> List[Dict]:
+
+    def batch_extract_clips(self, input_video: Path, clips_data: List[Dict]) -> List[Path]:
+        """批量提取视频片段（保持旧列表返回；合集拼接请用 batch_extract_clips_by_id 的精确映射）。"""
+        return list(self.batch_extract_clips_by_id(input_video, clips_data).values())
+
+    def create_collections_from_metadata(
+        self,
+        collections_data: List[Dict],
+        clip_paths_by_id: Optional[Dict[str, Path]] = None,
+    ) -> List[Dict]:
         """
         根据元数据创建合集
-        
+
         Args:
             collections_data: 合集数据列表
-            
+            clip_paths_by_id: batch_extract_clips_by_id 的精确 id->Path 映射；
+                传入时只用映射内的文件（不 glob，避免拿到同目录的残留旧切片）。
+                不传时保留旧的 glob 兼容查法（仅供没有本轮提取映射的直调方）。
+
         Returns:
             成功创建的合集信息列表，包含视频路径和缩略图路径
         """
         successful_collections = []
-        
+
         for collection_data in collections_data:
             collection_id = collection_data['id']
             collection_title = collection_data.get('collection_title', f'合集_{collection_id}')
             clip_ids = collection_data['clip_ids']
-            
+
             # 构建片段路径列表
             clips_list = []
             for clip_id in clip_ids:
+                if clip_paths_by_id is not None:
+                    found_clip = clip_paths_by_id.get(str(clip_id))
+                    if found_clip is not None:
+                        clips_list.append(Path(found_clip))
+                        logger.info(f"找到合集 {collection_id} 的切片: {Path(found_clip).name}")
+                    else:
+                        logger.warning(f"未找到合集 {collection_id} 的切片 {clip_id}")
+                    continue
                 # 查找对应的切片文件
                 # 新的文件名格式是: {clip_id}_{title}.mp4
-                clip_path = self.clips_dir / f"{clip_id}_*.mp4"
                 found_clips = list(self.clips_dir.glob(f"{clip_id}_*.mp4"))
-                
+
                 if found_clips:
                     found_clip = found_clips[0]  # 取第一个匹配的文件
                     clips_list.append(found_clip)
                     logger.info(f"找到合集 {collection_id} 的切片: {found_clip.name}")
                 else:
                     logger.warning(f"未找到合集 {collection_id} 的切片 {clip_id}")
-            
+
             if clips_list:
-                # 使用collection_title作为文件名，并清理不合法的字符
+                # collection id 前缀与缩略图一致，避免标题清洗后相同而互相覆盖
                 safe_title = VideoProcessor.sanitize_filename(collection_title)
-                output_path = self.collections_dir / f"{safe_title}.mp4"
+                output_path = self.collections_dir / f"{collection_id}_{safe_title}.mp4"
                 
                 if VideoProcessor.create_collection(clips_list, output_path):
                     # 生成合集缩略图

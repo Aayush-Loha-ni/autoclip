@@ -152,7 +152,7 @@ def _segment_rows(
         seg_start = rows[start_idx]['start']
         # If the remainder is shorter than min_sec * 1.3, merge or emit cleanly.
         rem_dur = rows[-1]['end'] - seg_start
-        if rem_dur <= max_sec and (rem_dur <= target_hi or start_idx == 0):
+        if rem_dur <= max_sec and rem_dur <= target_hi:
             if segments and rem_dur < min_sec * 0.75:
                 prev_s, _prev_e = segments[-1]
                 if rows[-1]['end'] - rows[prev_s]['start'] <= max_sec * 1.15:

@@ -632,9 +632,17 @@ def _deliver_deferred_crash_recoveries():
     if not pending:
         return
     _deferred_crash_recoveries.items = None
+    # Group by dead instance (first-seen order): shutdown_marker.release rescans every
+    # project file under store.lock, so call it once per distinct instance instead of
+    # once per project. Per-instance delivery still reports before that release, since
+    # release deletes the .fault sidecars the crash report reads.
+    grouped: dict = {}
     for dead_instance, recovered_data in pending:
-        _report_crash_recovery(dead_instance, recovered_data)
-        from backend.services.studio.shutdown_marker import release
+        grouped.setdefault(dead_instance, []).append(recovered_data)
+    from backend.services.studio.shutdown_marker import release
+    for dead_instance, recovered_datas in grouped.items():
+        for recovered_data in recovered_datas:
+            _report_crash_recovery(dead_instance, recovered_data)
         release(dead_instance)
 
 

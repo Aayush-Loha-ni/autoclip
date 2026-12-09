@@ -33,6 +33,7 @@ class VideoGenerator:
         
         # 创建VideoProcessor实例，强制使用项目内路径
         self.video_processor = VideoProcessor(clips_dir=str(self.clips_dir), collections_dir=str(self.collections_dir))
+        self.clip_paths_by_id: Dict[str, Path] = {}
     
     def generate_clips(self, clips_with_titles: List[Dict], input_video: Path) -> List[Path]:
         """
@@ -57,26 +58,34 @@ class VideoGenerator:
                 'end_time': clip['end_time']
             })
         
-        # 批量生成切片
-        successful_clips = self.video_processor.batch_extract_clips(input_video, clips_data)
-        
+        # 批量生成切片: keep the exact id->Path map so collections never glob stale files
+        self.clip_paths_by_id = self.video_processor.batch_extract_clips_by_id(input_video, clips_data)
+        successful_clips = list(self.clip_paths_by_id.values())
+
         logger.info(f"切片视频生成完成，共{len(successful_clips)}个切片")
         return successful_clips
-    
-    def generate_collections(self, collections_data: List[Dict]) -> List[Dict]:
+
+    def generate_collections(
+        self,
+        collections_data: List[Dict],
+        clip_paths_by_id: Optional[Dict[str, Path]] = None,
+    ) -> List[Dict]:
         """
         生成合集视频
-        
+
         Args:
             collections_data: 合集数据
-            
+            clip_paths_by_id: 本轮切片 id->Path 映射；不传时用 generate_clips 刚记下的映射
+
         Returns:
             生成的合集信息列表，包含视频路径和缩略图路径
         """
         logger.info("开始生成合集视频...")
-        
+
+        if clip_paths_by_id is None:
+            clip_paths_by_id = self.clip_paths_by_id
         # 生成合集视频和缩略图
-        successful_collections = self.video_processor.create_collections_from_metadata(collections_data)
+        successful_collections = self.video_processor.create_collections_from_metadata(collections_data, clip_paths_by_id)
         
         logger.info(f"合集视频生成完成，共{len(successful_collections)}个合集")
         return successful_collections
@@ -162,8 +171,8 @@ def run_step6_video(clips_with_titles_path: Path, collections_path: Path,
     # 生成切片视频
     successful_clips = generator.generate_clips(clips_with_titles, input_video)
     
-    # 生成合集视频
-    successful_collections = generator.generate_collections(collections_data)
+    # 生成合集视频: thread the exact clip id->Path map from extraction into collections
+    successful_collections = generator.generate_collections(collections_data, generator.clip_paths_by_id)
     
     # 保存元数据到项目目录
     # 注意：clips_metadata.json在这里保存，包含最终的切片元数据（包含视频路径等信息）
