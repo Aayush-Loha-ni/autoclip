@@ -25,8 +25,11 @@ export function readPreference(): LanguagePreference {
     const value = localStorage.getItem(LANGUAGE_STORAGE_KEY)
     if (value === 'system') return 'system'
     if (supportedLanguages.includes(value as Language)) return value as Language
+    // No explicit choice yet: users who already have data in storage keep
+    // the pre-upgrade browser-detection behavior ('system'); a fresh
+    // install (empty storage) defaults to English. Unknown stored values
+    // are treated like no stored key.
+    return localStorage.length > 0 ? 'system' : 'en'
   } catch { /* Storage may be unavailable. */ }
-  // No explicit choice yet: English is the first-launch default. A saved
-  // 'system' choice (above) still follows the OS language.
   return 'en'
 }

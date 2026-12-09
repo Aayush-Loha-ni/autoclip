@@ -30,6 +30,16 @@ export interface PublishJobView {
   job_id: string
   status: 'queued' | 'running' | 'submitted' | 'failed' | string
   error?: string
+  warning?: string
+  warnings?: string[]
+  export_warnings?: string[]
+  contains_synthetic_media?: boolean
+  result?: {
+    warning?: string
+    warnings?: string[]
+    export_warnings?: string[]
+    contains_synthetic_media?: boolean
+  }
   request_id?: string
   remote?: {
     final?: boolean

@@ -27,6 +27,9 @@ export interface YoutubeJobView {
     publish_at?: string
     kept_private?: boolean
     channel_title?: string
+    export_warnings?: string[]
+    contains_synthetic_media?: boolean
+    synthetic_media_verified?: boolean
   }
   results?: PlatformResult[]
 }

@@ -13,9 +13,9 @@ import { connectorsApi, type ConnectorsOverview } from '../publish/connectorsApi
 import {
   PlatformAuthDialog,
   PlatformConnectorsDialog,
-  type AuthDialogTarget,
 } from '../publish/PlatformConnectors'
-import { nextSelectedPlatforms, resolveOverviewChannels } from '../publish/connectorMeta'
+import { nextSelectedPlatforms, resolveOverviewChannels, type AuthDialogTarget } from '../publish/connectorMeta'
+import { youtubeApi } from '../publish/youtubeApi'
 import {
   defaultPlatforms, platformLabel, planWeek, privateExtra, publishDestinations, readApiDetail, remainingClips, renderPreset,
   type WeekClip, type WeekRecord,
@@ -59,6 +59,7 @@ const PublishWeekPage: React.FC = () => {
   const [zernioConfigured, setZernioConfigured] = useState(false)
   const [zernioPlatforms, setZernioPlatforms] = useState<string[]>([])
   const [biliConfigured, setBiliConfigured] = useState(false)
+  const [ytConnected, setYtConnected] = useState(false)
   const [biliPartitions, setBiliPartitions] = useState<BilibiliPartition[]>(() => DEFAULT_BILIBILI_PARTITIONS || [])
   const [biliTid, setBiliTid] = useState<number>(21)
   const [destinations, setDestinations] = useState<string[]>([])
@@ -75,11 +76,12 @@ const PublishWeekPage: React.FC = () => {
 
   const applyOverview = useCallback((data: ConnectorsOverview, autoSelectPlatform?: string) => {
     setOverview(data)
-    const resolved = resolveOverviewChannels(data, { includeBluesky: false })
+    const resolved = resolveOverviewChannels(data, { includeBluesky: false, includeYoutube: true })
     setConfigured(resolved.upConfigured)
     setZernioConfigured(resolved.zernioConfigured)
     setZernioPlatforms(resolved.zernioPlatforms)
     setBiliConfigured(resolved.biliConfigured)
+    setYtConnected(resolved.ytConnected)
     if (data?.channels?.bilibili?.partitions?.length) setBiliPartitions(data.channels.bilibili.partitions)
     setUser(resolved.nextUser)
     setDestinations(resolved.available)
@@ -95,6 +97,7 @@ const PublishWeekPage: React.FC = () => {
       setConfigured(false)
       setZernioConfigured(false)
       setBiliConfigured(false)
+      setYtConnected(false)
       setError(null)
       try {
         const [recordRes, loaded] = await Promise.all([
@@ -158,7 +161,7 @@ const PublishWeekPage: React.FC = () => {
     }
   }, [projectId, applyOverview])
 
-  const ready = configured || zernioConfigured || biliConfigured
+  const ready = configured || zernioConfigured || biliConfigured || ytConnected
   const destinationSet = new Set(destinations)
   const allWeekPlatforms = Array.from(new Set<string>([...destinations, ...WEEK_CATALOG]))
   const needsTiktokConsent = platforms.includes('tiktok') && zernioPlatforms.includes('tiktok')
@@ -185,11 +188,12 @@ const PublishWeekPage: React.FC = () => {
   const confirm = async () => {
     if (!fresh.length || running) return
     const sendBili = platforms.includes('bilibili')
-    const overseasAll = platforms.filter((item) => item !== 'bilibili')
+    const sendYoutubeDirect = platforms.includes('youtube') && ytConnected
+    const overseasAll = platforms.filter((item) => item !== 'bilibili' && !(item === 'youtube' && sendYoutubeDirect))
     const zernioSet = new Set(zernioPlatforms)
     const zernioTargets = overseasAll.filter((item) => zernioSet.has(item))
     const upTargets = overseasAll.filter((item) => !zernioSet.has(item))
-    if (!zernioTargets.length && !upTargets.length && !sendBili) {
+    if (!zernioTargets.length && !upTargets.length && !sendBili && !sendYoutubeDirect) {
       setError(t("至少选一个平台"))
       return
     }
@@ -359,6 +363,50 @@ const PublishWeekPage: React.FC = () => {
             return
           }
           completedStepsRef.current.add(biliStepKey)
+        }
+
+        const ytStepKey = `youtube:${slot.stamp}:${slot.clipId}`
+        if (sendYoutubeDirect && !completedStepsRef.current.has(ytStepKey)) {
+          let jobId = activeJobsRef.current.get(ytStepKey)
+          if (!jobId) {
+            const started = await youtubeApi.start(projectId, slot.clipId!, {
+              preset: renderPreset(['youtube']),
+              subtitles: true,
+              title_card: true,
+              scheduled_date: slot.stamp,
+              timezone,
+              visibility: 'private',
+            })
+            jobId = started.job_id
+            activeJobsRef.current.set(ytStepKey, jobId)
+          }
+          if (runId.current !== session) return
+          const deadline = Date.now() + 30 * 60 * 1000
+          let submitted = false
+          while (Date.now() < deadline) {
+            if (runId.current !== session) return
+            await sleep(2000)
+            if (runId.current !== session) return
+            const job = await youtubeApi.job(jobId)
+            if (runId.current !== session) return
+            if (job.status === 'failed') {
+              activeJobsRef.current.delete(ytStepKey)
+              setError(job.error || t("发布失败"))
+              setRunning(false)
+              return
+            }
+            if (job.status === 'scheduled' || job.status === 'completed' || job.status === 'submitted') {
+              activeJobsRef.current.delete(ytStepKey)
+              submitted = true
+              break
+            }
+          }
+          if (!submitted) {
+            setError(t("发布失败"))
+            setRunning(false)
+            return
+          }
+          completedStepsRef.current.add(ytStepKey)
         }
       }
       if (runId.current !== session) return

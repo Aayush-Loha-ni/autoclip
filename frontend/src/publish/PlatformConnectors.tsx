@@ -14,72 +14,26 @@ import {
   type ConnectorsOverview,
   type PlatformConnectorCard,
 } from './connectorsApi'
-import { platformLabel, readApiDetail } from './uploadPost'
+import { readApiDetail } from './uploadPost'
 import { uploadPostApi } from './uploadPostApi'
 import { PlatformLogo } from './PlatformLogo'
+import {
+  BLUESKY_APP_PASSWORD_URL,
+  FALLBACK_CARDS,
+  UPLOAD_POST_KEY_URL,
+  UPLOAD_POST_USERS_URL,
+  ZERNIO_KEYS_URL,
+  ZERNIO_URL,
+  connectorName,
+  connectorSubtitle,
+  gatewayBadge,
+  type AuthDialogTarget,
+} from './connectorMeta'
 import './connectors.css'
-
-const ZERNIO_URL = 'https://zernio.com'
-const ZERNIO_KEYS_URL = 'https://zernio.com/dashboard/api-keys'
-const UPLOAD_POST_KEY_URL = 'https://app.upload-post.com/api-keys'
-const UPLOAD_POST_USERS_URL = 'https://app.upload-post.com/manage-users'
-const BLUESKY_APP_PASSWORD_URL = 'https://bsky.app/settings/app-passwords'
 
 const emptyYtStatus = (): YoutubeConfigView => ({
   configured_client: false, connected: false, channel_title: '', channel_handle: '', channel_id: '',
 })
-
-export type AuthDialogTarget =
-  | 'bilibili'
-  | 'bluesky'
-  | 'overseas'
-  | 'youtube'
-  | 'tiktok'
-  | 'instagram'
-  | 'x'
-  | 'linkedin'
-  | 'threads'
-
-const FALLBACK_CARDS: PlatformConnectorCard[] = [
-  { platform: 'bilibili', strategy_ids: ['bilibili'], mode: 'direct', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
-  { platform: 'bluesky', strategy_ids: ['bluesky'], mode: 'direct', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
-  { platform: 'youtube', strategy_ids: ['youtube_shorts', 'youtube_long'], mode: 'direct', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
-  { platform: 'tiktok', strategy_ids: ['tiktok'], mode: 'overseas_gateway', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
-  { platform: 'instagram', strategy_ids: ['instagram_reels'], mode: 'overseas_gateway', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
-  { platform: 'x', strategy_ids: ['x'], mode: 'overseas_gateway', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
-  { platform: 'linkedin', strategy_ids: ['linkedin'], mode: 'overseas_gateway', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
-  { platform: 'threads', strategy_ids: ['threads'], mode: 'overseas_gateway', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
-  { platform: 'douyin', strategy_ids: ['douyin'], mode: 'local_launcher', connected: true, gateway: 'local_launcher', account_label: '', needs_reconnect: false, creator_upload_url: 'https://creator.douyin.com/creator-micro/content/upload' },
-  { platform: 'xiaohongshu', strategy_ids: ['xiaohongshu'], mode: 'local_launcher', connected: true, gateway: 'local_launcher', account_label: '', needs_reconnect: false, creator_upload_url: 'https://creator.xiaohongshu.com/publish/publish' },
-  { platform: 'wechat_channels', strategy_ids: ['wechat_channels'], mode: 'local_launcher', connected: true, gateway: 'local_launcher', account_label: '', needs_reconnect: false, creator_upload_url: 'https://channels.weixin.qq.com/platform/post/create' },
-  { platform: 'kuaishou', strategy_ids: ['kuaishou'], mode: 'local_launcher', connected: true, gateway: 'local_launcher', account_label: '', needs_reconnect: false, creator_upload_url: 'https://cp.kuaishou.com/article/publish/video' },
-]
-
-function connectorName(platform: string): string {
-  if (platform === 'douyin') return t('抖音')
-  if (platform === 'xiaohongshu') return t('小红书')
-  if (platform === 'wechat_channels') return t('微信视频号')
-  if (platform === 'kuaishou') return t('快手')
-  if (platform === 'bilibili') return t('B站')
-  return platformLabel(platform)
-}
-
-function connectorSubtitle(card: PlatformConnectorCard): string {
-  if (card.platform === 'bilibili') return t('publish.connectors.bili_sub')
-  if (card.platform === 'bluesky') return t('publish.connectors.bsky_sub')
-  if (card.platform === 'youtube') return t('publish.connectors.youtube_sub')
-  if (card.mode === 'overseas_gateway') return t('publish.connectors.overseas_card_sub')
-  return t('publish.connectors.local_card_sub')
-}
-
-function gatewayBadge(gw: PlatformConnectorCard['gateway']): string {
-  if (gw === 'zernio') return 'Zernio'
-  if (gw === 'upload_post') return 'Upload-Post'
-  if (gw === 'bluesky') return 'ATProto'
-  if (gw === 'youtube') return 'YouTube'
-  if (gw === 'bilibili') return t('publish.connectors.mode_direct')
-  return ''
-}
 
 /* ==========================================================================
    Focused single-platform / overseas-channel in-place authorization dialog
@@ -1127,7 +1081,11 @@ export const PlatformConnectors: React.FC<{
               <Btn
                 size="sm"
                 variant={card.connected ? 'default' : 'cta'}
-                onClick={() => setAuthTarget(card.platform as AuthDialogTarget)}
+                onClick={() => setAuthTarget(
+                  card.platform === 'youtube' && (card.gateway === 'zernio' || card.gateway === 'upload_post')
+                    ? 'overseas'
+                    : card.platform as AuthDialogTarget,
+                )}
               >
                 {card.connected
                   ? t('publish.connectors.manage')

@@ -85,6 +85,15 @@ export interface ZernioPublishJobView {
   post_id?: string
   accepted_post_id?: string
   warning?: string
+  warnings?: string[]
+  export_warnings?: string[]
+  contains_synthetic_media?: boolean
+  result?: {
+    warning?: string
+    warnings?: string[]
+    export_warnings?: string[]
+    contains_synthetic_media?: boolean
+  }
   error?: string
   results?: PlatformResult[]
   remote?: {

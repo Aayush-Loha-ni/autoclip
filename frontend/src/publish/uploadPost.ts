@@ -27,17 +27,18 @@ export function platformLabel(platform: string): string {
   return PLATFORM_LABEL[platform] || platform
 }
 
-/** 没指定预设时的规则：有竖屏平台就用 9:16 shorts，否则原画。命令行未写 --preset 时用这个。 */
-export function pickPreset(platforms: string[]): 'shorts' | 'original' {
-  return platforms.some((p) => (VERTICAL_PLATFORMS as readonly string[]).includes(p)) ? 'shorts' : 'original'
-}
-
 /**
  * 发布页的成片规格跟着要发的账号。
- * 只发 YouTube 时用 shorts 预设（9:16 crop + 180s 上限）；其他竖屏用 9:16 且不截断（douyin）；只发 B 站时用横屏；只有横屏海外账号时按原画。
+ * Mixed-platform preset rule (mirrored in backend platform_strategy /
+ * upload_post_publisher.pick_preset and the frontend): one shared render
+ * must satisfy every selected platform, so solo youtube -> shorts;
+ * youtube present with tiktok -> douyin; youtube with other verticals
+ * but no tiktok -> shorts; no youtube -> existing logic below.
  */
 export function renderPreset(platforms: string[]): 'shorts' | 'douyin' | 'bilibili' | 'original' {
-  if (platforms.length === 1 && platforms[0] === 'youtube') return 'shorts'
+  if (platforms.includes('youtube')) {
+    return platforms.includes('tiktok') ? 'douyin' : 'shorts'
+  }
   if (!platforms.length) return 'douyin'
   if (platforms.some((p) => (VERTICAL_PLATFORMS as readonly string[]).includes(p))) return 'douyin'
   if (platforms.includes('bilibili')) return 'bilibili'

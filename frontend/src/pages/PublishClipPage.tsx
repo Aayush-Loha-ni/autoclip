@@ -26,9 +26,8 @@ import {
 import {
   PlatformAuthDialog,
   PlatformConnectorsDialog,
-  type AuthDialogTarget,
 } from '../publish/PlatformConnectors'
-import { nextSelectedPlatforms, resolveOverviewChannels } from '../publish/connectorMeta'
+import { nextSelectedPlatforms, resolveOverviewChannels, type AuthDialogTarget } from '../publish/connectorMeta'
 import { coverApi, type CoverView } from '../publish/coverApi'
 import {
   buildSchedule, defaultPlatforms, platformLabel, privateExtra, publishDestinations, readApiDetail, renderPreset,
@@ -92,7 +91,28 @@ function settleJob(
   results: PlatformResult[]
   error?: string
 } {
-  const warning = 'warning' in job && job.warning ? job.warning : undefined
+  // Surface job warnings (gateway disclosure alerts, direct-YouTube export
+  // warnings) through the same error line the download flow uses below.
+  const loose = job as {
+    warning?: string
+    warnings?: string[]
+    result?: { warning?: string; warnings?: string[]; export_warnings?: string[] }
+  }
+  const warningParts: string[] = []
+  const addWarnings = (values?: string | string[] | null) => {
+    for (const value of Array.isArray(values) ? values : values ? [values] : []) {
+      const text = value?.trim()
+      if (text && !warningParts.includes(text)) warningParts.push(text)
+    }
+  }
+  addWarnings(loose.result?.export_warnings)
+  addWarnings(loose.result?.warnings)
+  addWarnings(loose.result?.warning)
+  addWarnings(loose.warnings)
+  addWarnings(loose.warning)
+  const warning = warningParts.length
+    ? [...warningParts.slice(0, 3), ...(warningParts.length > 3 ? [`+${warningParts.length - 3} more`] : [])].join('；')
+    : undefined
   if (job.status === 'failed') {
     const accepted = Boolean('accepted_post_id' in job && job.accepted_post_id)
     const reconnectHint = 'reconnect' in job && job.reconnect ? ` ${t("请到设置页重新连接 YouTube。")}` : ''
@@ -101,7 +121,7 @@ function settleJob(
   if (job.status === 'queued' || job.status === 'running') {
     return { pending: true, failed: false, scheduled: false, accepted: false, results: [] }
   }
-  const ytResult = 'result' in job ? job.result : undefined
+  const ytResult = ('result' in job ? job.result : undefined) as YoutubeJobView['result']
   if (ytResult?.video_id) {
     return {
       pending: false, failed: false,
@@ -282,7 +302,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
     setProfiles(resolved.profiles)
     setUser(resolved.nextUser)
     setSelected((cur) => nextSelectedPlatforms(cur, resolved.available, resolved.combinedOverseas, autoSelectPlatform))
-      setYtConnected(Boolean(data?.channels?.youtube?.connected))
+    setYtConnected(resolved.ytConnected)
   }, [])
 
   const refreshOverview = useCallback(async (autoSelectPlatform?: string) => {

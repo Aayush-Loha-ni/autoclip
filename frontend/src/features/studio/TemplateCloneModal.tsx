@@ -336,8 +336,8 @@ export default function TemplateCloneModal({ open, previewFile, onClose, onSaved
             </div>
             <div className="ac-clone-stage-bar">
               <div className="ac-clone-stage-seg">
-                <button type="button" className={previewLang === 'zh' ? 'is-on' : ''} onClick={() => setPreviewLang('zh')}>{t('editing_style.clone.lang_zh')}</button>
                 <button type="button" className={previewLang === 'en' ? 'is-on' : ''} onClick={() => setPreviewLang('en')}>EN</button>
+                <button type="button" className={previewLang === 'zh' ? 'is-on' : ''} onClick={() => setPreviewLang('zh')}>{t('editing_style.clone.lang_zh')}</button>
               </div>
               {refFrameUrl ? (
                 <button

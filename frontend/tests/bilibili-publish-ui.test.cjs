@@ -178,6 +178,7 @@ test('PublishClip passes selected Bilibili partition tid when publishing to bili
     } },
     '../publish/connectorsApi': { connectorsApi: { getOverview: async () => { throw new Error('legacy stub') } } },
     '../publish/PlatformConnectors': { PlatformAuthDialog: () => null, PlatformConnectorsDialog: () => null },
+    '../publish/youtubeApi': { youtubeApi: { start: async () => ({ job_id: 'yt-1' }), job: async () => ({ status: 'submitted' }) } },
   })
 
   host = document.body.appendChild(document.createElement('div'))
@@ -229,6 +230,7 @@ test('PublishWeekPage supports Bilibili-only accounts and schedules via bilibili
     } },
     '../publish/connectorsApi': { connectorsApi: { getOverview: async () => { throw new Error('legacy stub') } } },
     '../publish/PlatformConnectors': { PlatformAuthDialog: () => null, PlatformConnectorsDialog: () => null },
+    '../publish/youtubeApi': { youtubeApi: { start: async () => ({ job_id: 'yt-1' }), job: async () => ({ status: 'submitted' }) } },
     '../publish/bilibiliApi': {
       DEFAULT_BILIBILI_PARTITIONS: [{ tid: 21, name: '生活 · 日常' }, { tid: 188, name: '科技 · 科普' }],
       bilibiliApi: {
@@ -279,6 +281,7 @@ test('PublishWeekPage keeps Bilibili selectable when Upload-Post profile loading
     } },
     '../publish/connectorsApi': { connectorsApi: { getOverview: async () => { throw new Error('legacy stub') } } },
     '../publish/PlatformConnectors': { PlatformAuthDialog: () => null, PlatformConnectorsDialog: () => null },
+    '../publish/youtubeApi': { youtubeApi: { start: async () => ({ job_id: 'yt-1' }), job: async () => ({ status: 'submitted' }) } },
     '../publish/bilibiliApi': {
       DEFAULT_BILIBILI_PARTITIONS: [{ tid: 21, name: '生活 · 日常' }],
       bilibiliApi: {
@@ -321,6 +324,7 @@ test('PublishWeekPage retry after Bilibili failure skips already-accepted Upload
       } },
       '../publish/connectorsApi': { connectorsApi: { getOverview: async () => { throw new Error('legacy stub') } } },
       '../publish/PlatformConnectors': { PlatformAuthDialog: () => null, PlatformConnectorsDialog: () => null },
+      '../publish/youtubeApi': { youtubeApi: { start: async () => ({ job_id: 'yt-1' }), job: async () => ({ status: 'submitted' }) } },
       '../publish/bilibiliApi': {
         DEFAULT_BILIBILI_PARTITIONS: [{ tid: 21, name: '生活 · 日常' }],
         bilibiliApi: {
@@ -384,6 +388,7 @@ test('PublishWeekPage resumes polling an in-flight Bilibili job after a poll err
       } },
       '../publish/connectorsApi': { connectorsApi: { getOverview: async () => { throw new Error('legacy stub') } } },
       '../publish/PlatformConnectors': { PlatformAuthDialog: () => null, PlatformConnectorsDialog: () => null },
+      '../publish/youtubeApi': { youtubeApi: { start: async () => ({ job_id: 'yt-1' }), job: async () => ({ status: 'submitted' }) } },
       '../publish/bilibiliApi': {
         DEFAULT_BILIBILI_PARTITIONS: [{ tid: 21, name: '生活 · 日常' }],
         bilibiliApi: {
