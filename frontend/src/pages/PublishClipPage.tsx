@@ -30,7 +30,7 @@ import {
 import { nextSelectedPlatforms, resolveOverviewChannels, type AuthDialogTarget } from '../publish/connectorMeta'
 import { coverApi, type CoverView } from '../publish/coverApi'
 import {
-  buildSchedule, defaultPlatforms, localizePublishWarning, platformLabel, privateExtra, publishDestinations, readApiDetail, renderPreset,
+  buildSchedule, defaultPlatforms, loadLastPlatforms, localizePublishWarning, pickDefaultPlatforms, platformLabel, privateExtra, publishDestinations, readApiDetail, renderPreset, saveLastPlatforms,
   type PublishVisibility,
 } from '../publish/uploadPost'
 import { uploadPostApi, type PlatformResult, type PublishJobView, type UploadPostProfile } from '../publish/uploadPostApi'
@@ -50,8 +50,8 @@ type SettledOutcome = {
 }
 
 const PUBLISHABLE_CATALOG: readonly AuthDialogTarget[] = [
-  'bilibili',
   'youtube',
+  'bilibili',
   'tiktok',
   'instagram',
   'x',
@@ -102,7 +102,7 @@ export function settleJob(
   const warningParts: string[] = []
   const addWarnings = (values?: string | string[] | null) => {
     for (const value of Array.isArray(values) ? values : values ? [values] : []) {
-      const text = value?.trim()
+      const text = String(value ?? '').trim()
       if (!text) continue
       const localized = localizePublishWarning(text)
       if (!warningParts.includes(localized)) warningParts.push(localized)
@@ -293,6 +293,8 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
     }).catch(() => {})
   }, [])
 
+  useEffect(() => { saveLastPlatforms(selected) }, [selected])
+
   const applyOverview = useCallback((data: ConnectorsOverview, autoSelectPlatform?: string) => {
     overviewReqRef.current += 1
     setOverview(data)
@@ -433,7 +435,8 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
         const connected = list.find((p) => p.username === next)?.connected_platforms || []
         const available = publishDestinations(connected, bili.configured)
         if (ytCfg?.connected && !available.includes('youtube')) available.push('youtube')
-        setSelected(defaultPlatforms(available))
+        const remembered = loadLastPlatforms().filter((p) => available.includes(p))
+        setSelected(remembered.length ? remembered : pickDefaultPlatforms(available))
       } catch (err) {
         if (!cancelled && runId.current === session) setError(readApiDetail(err, t("发布失败")))
       } finally {
@@ -454,6 +457,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
   ]))
   const destinationSet = new Set(destinations)
   const allCatalogPlatforms = Array.from(new Set<string>([...destinations, ...PUBLISHABLE_CATALOG]))
+    .sort((a, b) => (a === 'youtube' ? -1 : b === 'youtube' ? 1 : 0))
 
   const chooseUser = (next: string) => {
     setUser(next)

@@ -862,7 +862,7 @@ export default function CreativeImport({ onImported, blocked = false, onBlocked,
     ? (file ? `file:${file.name}:${file.size}:${file.lastModified}` : null)
     : (url.trim() ? `url:${url.trim()}` : null)
   const platformPillText = platforms.length <= 1
-    ? platformLabel(platforms[0] || 'douyin')
+    ? platformLabel(platforms[0] || 'youtube_shorts')
     : `${platformLabel(platforms[0])} +${platforms.length - 1}`
   const stylePillText = t('风格：{{name}}', {
     name: templatesOn ? styleDisplayName(options.html_template) : portraitStyleDisplayName(options.portrait_style),

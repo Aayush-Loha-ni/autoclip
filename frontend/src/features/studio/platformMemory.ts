@@ -80,13 +80,11 @@ export function markFirstSuccess(at: string = new Date().toISOString(), box: Sto
 }
 
 /**
- * T1: no success history → one platform only (zh → douyin, else → tiktok).
- * After first success → zh keeps 小红书+抖音; other locales keep TikTok.
+ * YouTube Shorts is the default platform for every locale; a remembered
+ * user choice (resolvePlatforms) overrides this.
  */
-export function platformsForLocale(locale: string, successHistory: boolean = hasSuccessHistory()): string[] {
-  const zh = locale.toLowerCase().startsWith('zh')
-  if (!successHistory) return zh ? ['douyin'] : ['tiktok']
-  return zh ? ['xiaohongshu', 'douyin'] : ['tiktok']
+export function platformsForLocale(_locale: string, _successHistory: boolean = hasSuccessHistory()): string[] {
+  return ['youtube_shorts']
 }
 
 export function resolvePlatforms(
@@ -95,7 +93,7 @@ export function resolvePlatforms(
   remembered: string[] | null = readRememberedPlatforms(),
   successHistory: boolean = hasSuccessHistory(),
 ): { platforms: string[]; source: PlatformSource } {
-  if (!enabled) return { platforms: ['douyin'], source: 'user' }
+  if (!enabled) return { platforms: ['youtube_shorts'], source: 'user' }
   if (remembered?.length) return { platforms: knownPlatforms(remembered), source: 'remembered' }
   return { platforms: platformsForLocale(locale, successHistory), source: 'locale' }
 }

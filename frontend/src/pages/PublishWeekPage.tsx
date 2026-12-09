@@ -17,7 +17,7 @@ import {
 import { nextSelectedPlatforms, resolveOverviewChannels, type AuthDialogTarget } from '../publish/connectorMeta'
 import { youtubeApi } from '../publish/youtubeApi'
 import {
-  defaultPlatforms, localizePublishWarning, platformLabel, planWeek, privateExtra, publishDestinations, readApiDetail, remainingClips, renderPreset,
+  loadLastPlatforms, localizePublishWarning, pickDefaultPlatforms, platformLabel, planWeek, privateExtra, publishDestinations, readApiDetail, remainingClips, renderPreset, saveLastPlatforms,
   type WeekClip, type WeekRecord,
 } from '../publish/uploadPost'
 import { uploadPostApi } from '../publish/uploadPostApi'
@@ -25,8 +25,8 @@ import { uploadPostApi } from '../publish/uploadPostApi'
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const WEEK_CATALOG: readonly AuthDialogTarget[] = [
-  'bilibili',
   'youtube',
+  'bilibili',
   'tiktok',
   'instagram',
   'x',
@@ -50,7 +50,7 @@ function collectJobWarnings(job: unknown, into: string[]): void {
   const loose = job as LooseJobWarnings
   const add = (values?: string | string[] | null) => {
     for (const value of Array.isArray(values) ? values : values ? [values] : []) {
-      const text = value?.trim()
+      const text = String(value ?? '').trim()
       if (!text) continue
       const localized = localizePublishWarning(text)
       if (!into.includes(localized)) into.push(localized)
@@ -120,6 +120,8 @@ const PublishWeekPage: React.FC = () => {
     setPlatforms((cur) => nextSelectedPlatforms(cur, resolved.available, resolved.combinedOverseas, autoSelectPlatform))
   }, [])
 
+  useEffect(() => { saveLastPlatforms(platforms) }, [platforms])
+
   useEffect(() => {
     let cancelled = false
     completedStepsRef.current.clear()
@@ -131,6 +133,7 @@ const PublishWeekPage: React.FC = () => {
       setBiliConfigured(false)
       setYtConnected(false)
       setError(null)
+      setCompletedWithWarnings(false)
       try {
         const [recordRes, loaded] = await Promise.all([
           uploadPostApi.records(projectId),
@@ -185,7 +188,8 @@ const PublishWeekPage: React.FC = () => {
         const available = publishDestinations(connected, bili.configured)
         if (ytCfg?.connected && !available.includes('youtube')) available.push('youtube')
         setDestinations(available)
-        setPlatforms(defaultPlatforms(available))
+        const remembered = loadLastPlatforms().filter((p) => available.includes(p))
+        setPlatforms(remembered.length ? remembered : pickDefaultPlatforms(available))
       } catch (err) {
         if (!cancelled) setError(readApiDetail(err, t("发布失败")))
       } finally {
@@ -202,6 +206,7 @@ const PublishWeekPage: React.FC = () => {
   const ready = configured || zernioConfigured || biliConfigured || ytConnected
   const destinationSet = new Set(destinations)
   const allWeekPlatforms = Array.from(new Set<string>([...destinations, ...WEEK_CATALOG]))
+    .sort((a, b) => (a === 'youtube' ? -1 : b === 'youtube' ? 1 : 0))
   const needsTiktokConsent = platforms.includes('tiktok') && zernioPlatforms.includes('tiktok')
   const slots = useMemo(() => planWeek(clips, records, now), [clips, records, now])
   const fresh = slots.filter((slot) => slot.state === 'new' && slot.clipId)
@@ -216,6 +221,7 @@ const PublishWeekPage: React.FC = () => {
 
   const handleAuthorized = (plat: string, next?: ConnectorsOverview) => {
     setError(null)
+    setCompletedWithWarnings(false)
     if (next) {
       applyOverview(next, plat)
     } else {
@@ -228,6 +234,7 @@ const PublishWeekPage: React.FC = () => {
   }
 
   const confirm = async () => {
+    setCompletedWithWarnings(false)
     if (!fresh.length || running) return
     const sendBili = platforms.includes('bilibili')
     const sendYoutubeDirect = platforms.includes('youtube') && ytConnected
@@ -304,6 +311,7 @@ const PublishWeekPage: React.FC = () => {
             const job = await connectorsApi.zernioJob(jobId)
             if (runId.current !== session) return
             if (job.status === 'failed') {
+              collectJobWarnings(job, runWarnings)
               activeJobsRef.current.delete(zStepKey)
               setError(withWarnings(job.error || t("发布失败")))
               setRunning(false)
@@ -351,6 +359,7 @@ const PublishWeekPage: React.FC = () => {
             const job = await uploadPostApi.job(jobId)
             if (runId.current !== session) return
             if (job.status === 'failed') {
+              collectJobWarnings(job, runWarnings)
               activeJobsRef.current.delete(upStepKey)
               setError(withWarnings(job.error || t("发布失败")))
               setRunning(false)
@@ -396,6 +405,7 @@ const PublishWeekPage: React.FC = () => {
             const job = await bilibiliApi.job(jobId)
             if (runId.current !== session) return
             if (job.status === 'failed') {
+              collectJobWarnings(job, runWarnings)
               activeJobsRef.current.delete(biliStepKey)
               setError(withWarnings(job.error || t("发布失败")))
               setRunning(false)
@@ -441,6 +451,7 @@ const PublishWeekPage: React.FC = () => {
             const job = await youtubeApi.job(jobId)
             if (runId.current !== session) return
             if (job.status === 'failed') {
+              collectJobWarnings(job, runWarnings)
               activeJobsRef.current.delete(ytStepKey)
               setError(withWarnings(job.error || t("发布失败")))
               setRunning(false)

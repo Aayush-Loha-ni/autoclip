@@ -5,12 +5,12 @@ const path = require('node:path')
 const { runInSandbox } = require('./vm-sandbox.cjs')
 const ts = require('typescript')
 
-function load(rel) {
+function load(rel, extraGlobals = {}) {
   const code = ts.transpileModule(fs.readFileSync(path.join(__dirname, rel), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText
   const module = { exports: {} }
-  runInSandbox(code, { module, exports: module.exports, Date, require: (id) => {
+  runInSandbox(code, { module, exports: module.exports, Date, ...extraGlobals, require: (id) => {
     if (id === '../i18n') return { t: key => key }
     throw new Error(id)
   } })
@@ -18,7 +18,7 @@ function load(rel) {
 }
 
 const {
-  renderPreset, defaultPlatforms, publishDestinations, platformLabel, privateExtra, readApiDetail, buildSchedule, recordStatusKey, recordTone,
+  renderPreset, defaultPlatforms, pickDefaultPlatforms, publishDestinations, platformLabel, privateExtra, readApiDetail, buildSchedule, recordStatusKey, recordTone,
   monthCells, upcomingWeekSlots, planWeek, dayKey, localStamp, focusMonth,
 } = load('../src/publish/uploadPost.ts')
 
@@ -35,12 +35,13 @@ test('the publish page renders vertical accounts as 9:16 and horizontal-only acc
   assert.equal(renderPreset(['bilibili']), 'bilibili')
   assert.equal(renderPreset(['tiktok', 'bilibili']), 'douyin')
   assert.equal(renderPreset(['bilibili', 'linkedin']), 'bilibili')
+  assert.equal(renderPreset([null, 42, 'YouTube']), 'shorts')
 })
 
 test('Bilibili sits with the connected accounts and keeps its own label', () => {
   assert.deepEqual(publishDestinations(['tiktok', 'youtube'], true), ['tiktok', 'youtube', 'bilibili'])
   assert.deepEqual(publishDestinations(['tiktok'], false), ['tiktok'])
-  assert.deepEqual(defaultPlatforms(publishDestinations(['tiktok', 'youtube'], true)), ['tiktok', 'youtube'])
+  assert.deepEqual(JSON.parse(JSON.stringify(defaultPlatforms(publishDestinations(['tiktok', 'youtube'], true)))), ['youtube'])
   assert.deepEqual(defaultPlatforms(publishDestinations([], true)), ['bilibili'])
   assert.equal(platformLabel('bilibili'), 'B站')
 })
@@ -50,6 +51,35 @@ test('connected vertical platforms are preselected, otherwise every connected pl
   assert.deepEqual(defaultPlatforms(['linkedin', 'tiktok', 'x']), ['tiktok'])
   assert.deepEqual(defaultPlatforms(['tiktok', 'instagram', 'linkedin']), ['tiktok', 'instagram'])
   assert.deepEqual(defaultPlatforms([]), [])
+})
+
+test('youtube is the first-choice default whenever it is available', () => {
+  const plain = (value) => JSON.parse(JSON.stringify(value))
+  assert.deepEqual(plain(defaultPlatforms(['tiktok', 'youtube'])), ['youtube'])
+  assert.deepEqual(plain(pickDefaultPlatforms(['tiktok', 'youtube'])), ['youtube'])
+  assert.deepEqual(plain(defaultPlatforms(['tiktok'])), ['tiktok'])
+  assert.deepEqual(plain(pickDefaultPlatforms(['tiktok', 'instagram', 'linkedin'])), ['tiktok', 'instagram'])
+})
+
+test('last-platform memory round-trips through localStorage and ignores corrupt or empty writes', () => {
+  const data = new Map()
+  const fakeStorage = {
+    getItem: key => data.get(key) ?? null,
+    setItem: (key, value) => { data.set(key, value) },
+    removeItem: key => { data.delete(key) },
+  }
+  const mod = load('../src/publish/uploadPost.ts', { localStorage: fakeStorage })
+  const plain = (value) => JSON.parse(JSON.stringify(value))
+  assert.deepEqual(plain(mod.loadLastPlatforms()), [])
+  mod.saveLastPlatforms(['tiktok', 'youtube'])
+  assert.deepEqual(plain(mod.loadLastPlatforms()), ['tiktok', 'youtube'])
+  // Empty selections (pages start empty before overview resolves) never overwrite memory.
+  mod.saveLastPlatforms([])
+  assert.deepEqual(plain(mod.loadLastPlatforms()), ['tiktok', 'youtube'])
+  data.set('autoclip.publish.lastPlatforms', 'not-json')
+  assert.deepEqual(plain(mod.loadLastPlatforms()), [])
+  data.set('autoclip.publish.lastPlatforms', JSON.stringify(['youtube', 42, null, 'youtube']))
+  assert.deepEqual(plain(mod.loadLastPlatforms()), ['youtube'])
 })
 
 test('private visibility only adds the documented fields for the selected platforms', () => {

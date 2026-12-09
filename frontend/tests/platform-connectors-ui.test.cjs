@@ -91,7 +91,7 @@ test('PlatformPicker shows locale-aware 6 primary platforms, auto-expands on fol
 
   // Overseas locale default 6
   const labels = [...host.querySelectorAll('.studio-platform-option b')].map(el => el.textContent)
-  assert.deepEqual(labels, ['tiktok', 'youtube_shorts', 'instagram_reels', 'youtube_long', 'x', 'linkedin'])
+  assert.deepEqual(labels, ['youtube_shorts', 'tiktok', 'instagram_reels', 'youtube_long', 'x', 'linkedin'])
   // Connected count trigger shows 3 (Bilibili + YouTube + TikTok)
   const trigger = host.querySelector('.studio-connectors-trigger')
   assert.ok(trigger && trigger.textContent.includes('publish.connectors.trigger_connected:3'))

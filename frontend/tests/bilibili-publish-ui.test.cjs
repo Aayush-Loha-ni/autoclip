@@ -407,7 +407,7 @@ test('PublishWeekPage failure in slot 2 surfaces slot 1 warnings', async () => {
           start: async () => { biliStarts.push(1); return { job_id: 'b-' + biliStarts.length } },
           job: async (jobId) => jobId === 'b-1'
             ? { status: 'scheduled', warnings: ['slot1 warn'] }
-            : { status: 'failed', error: 'slot2 boom' },
+            : { status: 'failed', error: 'slot2 boom', warnings: ['slot2 own warn'] },
         },
       },
     })
@@ -425,6 +425,7 @@ test('PublishWeekPage failure in slot 2 surfaces slot 1 warnings', async () => {
     assert.equal(biliStarts.length, 2)
     assert.ok(host.textContent.includes('slot2 boom'), host.textContent)
     assert.ok(host.textContent.includes('slot1 warn'), host.textContent)
+    assert.ok(host.textContent.includes('slot2 own warn'), host.textContent)
     assert.equal(findButton('继续制作'), undefined)
   } finally {
     global.setTimeout = origSetTimeout

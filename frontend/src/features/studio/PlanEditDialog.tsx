@@ -25,7 +25,7 @@ export default function PlanEditDialog({ projectId, plan, remake, initialPlatfor
     if (initialPlatforms?.length) return initialPlatforms
     if (existingPlatforms?.length) return existingPlatforms
     if (plan?.overrides?.platforms?.length) return plan.overrides.platforms
-    return ['douyin']
+    return ['youtube_shorts']
   })
   const [value, setValue] = useState<ImportOptions>(() => {
     const previous = plan?.confirmed_preferences

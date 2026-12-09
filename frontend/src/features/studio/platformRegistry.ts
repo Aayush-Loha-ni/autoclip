@@ -234,17 +234,17 @@ export function creatorUploadUrl(strategyId: string): string | null {
 
 /** First-screen 2x3 high-frequency platform sets by UI language. */
 export const PRIMARY_ZH_PLATFORM_IDS: readonly string[] = [
+  'youtube_shorts',
   'douyin',
   'xiaohongshu',
   'bilibili',
-  'youtube_shorts',
   'tiktok',
   'youtube_long',
 ]
 
 export const PRIMARY_EN_PLATFORM_IDS: readonly string[] = [
-  'tiktok',
   'youtube_shorts',
+  'tiktok',
   'instagram_reels',
   'youtube_long',
   'x',

@@ -18,26 +18,26 @@ function storage() {
 
 const memory = loadTs(path.join(__dirname, '../src/features/studio/platformMemory.ts'))
 
-test('T1: no success history defaults to a single locale platform', () => {
+test('YouTube Shorts is the default platform at every locale before any remembered choice', () => {
   const box = storage()
   memory.bindPlatformStorage(box)
   assert.equal(memory.hasSuccessHistory(), false)
-  assert.deepEqual(plain(memory.platformsForLocale('zh-CN', false)), ['douyin'])
-  assert.deepEqual(plain(memory.platformsForLocale('en-US', false)), ['tiktok'])
-  assert.deepEqual(plain(memory.resolvePlatforms(true, 'zh-CN', null, false).platforms), ['douyin'])
-  assert.deepEqual(plain(memory.resolvePlatforms(true, 'en', null, false).platforms), ['tiktok'])
+  assert.deepEqual(plain(memory.platformsForLocale('zh-CN', false)), ['youtube_shorts'])
+  assert.deepEqual(plain(memory.platformsForLocale('en-US', false)), ['youtube_shorts'])
+  assert.deepEqual(plain(memory.resolvePlatforms(true, 'zh-CN', null, false).platforms), ['youtube_shorts'])
+  assert.deepEqual(plain(memory.resolvePlatforms(true, 'en', null, false).platforms), ['youtube_shorts'])
   assert.equal(memory.resolvePlatforms(true, 'zh-CN', null, false).source, 'locale')
 })
 
-test('T1: after first success locale defaults widen for zh', () => {
+test('YouTube Shorts stays the default after first success for every locale', () => {
   const box = storage()
   memory.bindPlatformStorage(box)
   assert.equal(memory.markFirstSuccess('2026-10-30T00:00:00.000Z'), true)
   assert.equal(memory.hasSuccessHistory(), true)
   assert.equal(memory.markFirstSuccess('2026-10-31T00:00:00.000Z'), false)
-  assert.deepEqual(plain(memory.platformsForLocale('zh-CN', true)), ['xiaohongshu', 'douyin'])
-  assert.deepEqual(plain(memory.platformsForLocale('en', true)), ['tiktok'])
-  assert.deepEqual(plain(memory.resolvePlatforms(true, 'zh-CN', null).platforms), ['xiaohongshu', 'douyin'])
+  assert.deepEqual(plain(memory.platformsForLocale('zh-CN', true)), ['youtube_shorts'])
+  assert.deepEqual(plain(memory.platformsForLocale('en', true)), ['youtube_shorts'])
+  assert.deepEqual(plain(memory.resolvePlatforms(true, 'zh-CN', null).platforms), ['youtube_shorts'])
 })
 
 test('T1: remembered and manual defaults stay unrestricted', () => {
@@ -47,7 +47,7 @@ test('T1: remembered and manual defaults stay unrestricted', () => {
   // Explicit remembered list (manual multi-select) is never clipped by T1.
   assert.deepEqual(plain(memory.resolvePlatforms(true, 'zh-CN', ['bilibili', 'xiaohongshu', 'douyin'], false).platforms), ['bilibili', 'xiaohongshu', 'douyin'])
   assert.equal(memory.resolvePlatforms(true, 'zh-CN').source, 'remembered')
-  assert.deepEqual(plain(memory.resolvePlatforms(false, 'zh-CN', null, false)), { platforms: ['douyin'], source: 'user' })
+  assert.deepEqual(plain(memory.resolvePlatforms(false, 'zh-CN', null, false)), { platforms: ['youtube_shorts'], source: 'user' })
 })
 
 test('T1: reuse stash carries platforms and source meta once', () => {

@@ -45,7 +45,7 @@ export function platformLabel(platform: string): string {
  * douyin; bilibili without any of the above -> bilibili; else original.
  */
 export function renderPreset(platforms: string[]): 'shorts' | 'douyin' | 'bilibili' | 'original' {
-  const normalized = platforms.map((p) => p.trim().toLowerCase())
+  const normalized = platforms.map((p) => String(p ?? '').trim().toLowerCase()).filter(Boolean)
   if (normalized.includes('youtube')) {
     return normalized.includes('tiktok') ? 'douyin' : 'shorts'
   }
@@ -62,10 +62,34 @@ export function publishDestinations(connected: string[], bilibili: boolean): str
   return list
 }
 
-/** 默认勾选已连接的竖屏平台；一个都没有时勾选全部已连接平台。 */
+/** YouTube first: when available, default to YouTube alone; else connected verticals, else all connected. */
+export function pickDefaultPlatforms(available: string[]): string[] {
+  if (available.includes('youtube')) return ['youtube']
+  const vertical = available.filter((p) => (VERTICAL_PLATFORMS as readonly string[]).includes(p))
+  return vertical.length ? vertical : available.slice()
+}
+
+/** 默认勾选已连接的竖屏平台；一个都没有时勾选全部已连接平台。YouTube 可用时只勾 YouTube。 */
 export function defaultPlatforms(connected: string[]): string[] {
-  const vertical = connected.filter((p) => (VERTICAL_PLATFORMS as readonly string[]).includes(p))
-  return vertical.length ? vertical : connected.slice()
+  return pickDefaultPlatforms(connected)
+}
+
+const LAST_PLATFORMS_KEY = 'autoclip.publish.lastPlatforms'
+
+/** Last publish-page platform selection, remembered on this computer only. */
+export function loadLastPlatforms(): string[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(LAST_PLATFORMS_KEY) || 'null')
+    if (!Array.isArray(parsed)) return []
+    return [...new Set(parsed.filter((p): p is string => typeof p === 'string' && !!p))]
+  } catch { return [] }
+}
+
+/** Empty selections never overwrite memory: publish pages start empty before the overview resolves. */
+export function saveLastPlatforms(list: string[]): void {
+  const clean = [...new Set((Array.isArray(list) ? list : []).filter((p): p is string => typeof p === 'string' && !!p))]
+  if (!clean.length) return
+  try { localStorage.setItem(LAST_PLATFORMS_KEY, JSON.stringify(clean)) } catch { /* remembering is optional */ }
 }
 
 /**

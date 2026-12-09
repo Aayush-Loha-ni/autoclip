@@ -1,6 +1,6 @@
 import { t } from '../i18n'
 import type { ConnectorsOverview, PlatformConnectorCard } from './connectorsApi'
-import { defaultPlatforms, platformLabel, publishDestinations } from './uploadPost'
+import { defaultPlatforms, loadLastPlatforms, platformLabel, publishDestinations } from './uploadPost'
 import type { UploadPostProfile } from './uploadPostApi'
 
 export const ZERNIO_URL = 'https://zernio.com'
@@ -21,9 +21,9 @@ export type AuthDialogTarget =
   | 'overseas'
 
 export const FALLBACK_CARDS: PlatformConnectorCard[] = [
+  { platform: 'youtube', strategy_ids: ['youtube_shorts', 'youtube_long'], mode: 'direct', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
   { platform: 'bilibili', strategy_ids: ['bilibili'], mode: 'direct', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
   { platform: 'bluesky', strategy_ids: ['bluesky'], mode: 'direct', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
-  { platform: 'youtube', strategy_ids: ['youtube_shorts', 'youtube_long'], mode: 'direct', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
   { platform: 'tiktok', strategy_ids: ['tiktok'], mode: 'overseas_gateway', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
   { platform: 'instagram', strategy_ids: ['instagram_reels'], mode: 'overseas_gateway', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
   { platform: 'x', strategy_ids: ['x'], mode: 'overseas_gateway', connected: false, gateway: null, account_label: '', needs_reconnect: false, creator_upload_url: null },
@@ -128,5 +128,7 @@ export function nextSelectedPlatforms(
     const freshlyLit = combinedOverseas.filter((p) => available.includes(p))
     if (freshlyLit.length) return Array.from(new Set([...stillValid, ...freshlyLit]))
   }
-  return stillValid.length ? stillValid : defaultPlatforms(available)
+  if (stillValid.length) return stillValid
+  const remembered = loadLastPlatforms().filter((p) => available.includes(p))
+  return remembered.length ? remembered : defaultPlatforms(available)
 }
