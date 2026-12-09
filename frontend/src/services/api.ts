@@ -226,6 +226,15 @@ export interface BilibiliDownloadTask {
   updated_at: string
 }
 
+export interface LabsSettings {
+  automotion_enabled: boolean
+  style_clone_enabled: boolean
+}
+
+export interface LabsSettingsResponse extends LabsSettings {
+  labs_ui_forced?: boolean
+}
+
 export const settingsApi = {
   getOutputBranding: (): Promise<{ enabled: boolean }> => api.get('/settings/output-branding'),
   setOutputBranding: (enabled: boolean): Promise<{ enabled: boolean }> => api.put('/settings/output-branding', { enabled }),
@@ -235,6 +244,8 @@ export const settingsApi = {
     api.get('/settings/output-narration'),
   setOutputNarration: (body: { enabled: boolean; engine: string; voice_id: string; tone: string; duck_db: number; qwen_base_url: string }) =>
     api.put('/settings/output-narration', body),
+  getLabs: (): Promise<LabsSettingsResponse> => api.get('/settings/labs'),
+  setLabs: (body: LabsSettings): Promise<LabsSettings> => api.put('/settings/labs', body),
 
   testApiKey: (
     provider: string,

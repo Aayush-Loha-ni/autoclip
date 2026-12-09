@@ -514,6 +514,56 @@ def _render(project_id, draft, job_id, *, brand_outro=False, html_template=None,
                 else:
                     raise
         elapsed = round((monotonic() - started) * 1000)
+        if getattr(draft, 'aspect', None) == 'portrait':
+            try:
+                from backend.services import labs_settings
+                if labs_settings.is_automotion_enabled():
+                    from backend.services.studio.automotion.studio_bridge import apply_automotion_post_packaging
+                    out_mp4 = store.directory(project_id) / 'output' / 'studio' / f'{job_id}.mp4'
+                    if out_mp4.is_file():
+                        srt_candidate = None
+                        try:
+                            src_video = source(project_id)
+                            if src_video is not None and (src_video.parent / 'input.srt').is_file():
+                                srt_candidate = src_video.parent / 'input.srt'
+                        except Exception:
+                            srt_candidate = None
+                        am_work_dir = store.directory(project_id) / 'output' / 'studio' / f'.automotion_{job_id}'
+                        _, am_meta = apply_automotion_post_packaging(
+                            out_mp4,
+                            srt_candidate,
+                            title=str(getattr(draft, 'title', '') or ''),
+                            language=str(getattr(draft, 'language', '') or ''),
+                            work_dir=am_work_dir,
+                            burn_captions=bool(getattr(draft, 'subtitles', True)),
+                        )
+                        if isinstance(result, dict):
+                            result = {**result, **am_meta}
+
+                        def _record_am_flags(data):
+                            for section_key in ('generation', 'analysis'):
+                                sec = data.get(section_key)
+                                if isinstance(sec, dict):
+                                    sec['automotion_enabled'] = bool(am_meta.get('automotion_enabled', True))
+                                    if am_meta.get('automotion_fallback'):
+                                        sec['automotion_fallback'] = True
+                                    elif 'automotion_fallback' not in sec:
+                                        sec['automotion_fallback'] = False
+
+                        store.change(project_id, _record_am_flags)
+            except Exception as am_err:  # noqa: BLE001 - silent fail-safe, never fail _render
+                logger.warning('AutoMotion post-packaging hook failed (%s); preserving clean render', type(am_err).__name__)
+                try:
+                    def _record_am_fallback(data):
+                        for section_key in ('generation', 'analysis'):
+                            sec = data.get(section_key)
+                            if isinstance(sec, dict):
+                                sec['automotion_enabled'] = True
+                                sec['automotion_fallback'] = True
+
+                    store.change(project_id, _record_am_fallback)
+                except Exception:  # noqa: BLE001
+                    pass
         if isinstance(result, dict) and result.get('template_render'):
             from backend.services.studio.template_telemetry import host_facts, render_event
             # duration_ms on the event is the overlay's own time. The job record keeps the whole render.
@@ -1238,13 +1288,32 @@ def run_content(project_id, video, platform_min_sec=None, platform_min_label='',
         or (result.get('result') or {}).get('result', {}).get('resumed_from')
         or 'none'
     )
+    clip_engine = (
+        result.get('clip_engine')
+        or (result.get('result') or {}).get('clip_engine')
+        or (result.get('result') or {}).get('result', {}).get('clip_engine')
+    )
+    if clip_engine not in ('v2', 'v1') and isinstance(clips, list) and clips:
+        first_clip = clips[0] if isinstance(clips[0], dict) else {}
+        clip_engine = 'v2' if isinstance(first_clip.get('editorial_v2'), dict) else 'v1'
+    raw_fallback = (
+        result.get('fallback_to_v1')
+        if 'fallback_to_v1' in result
+        else (result.get('result') or {}).get(
+            'fallback_to_v1',
+            (result.get('result') or {}).get('result', {}).get('fallback_to_v1'),
+        )
+    )
+    fallback_to_v1 = bool(raw_fallback) if raw_fallback is not None else False
     try:
         from backend.services.studio import store
-        def _note(data, value=resumed_from):
-            if isinstance(data.get('generation'), dict):
-                data['generation']['resumed_from'] = value
-            if isinstance(data.get('analysis'), dict):
-                data['analysis']['resumed_from'] = value
+        def _note(data, value=resumed_from, engine=clip_engine, fb=fallback_to_v1):
+            for section in ('generation', 'analysis'):
+                if isinstance(data.get(section), dict):
+                    data[section]['resumed_from'] = value
+                    if engine in ('v2', 'v1'):
+                        data[section]['clip_engine'] = engine
+                        data[section]['fallback_to_v1'] = fb
         store.change(project_id, _note)
     except Exception:  # noqa: BLE001 - telemetry must not fail the pipeline
         pass
@@ -1457,11 +1526,29 @@ def _drafts_from_content_clips(
     if not picked:
         return []
     clip_spans = [(s, e) for _, s, e in picked]
-    if len(picked) > AUTO_RENDER_LIMIT:
-        top_order = sorted(range(len(picked)), key=lambda i: _score(picked[i][0]), reverse=True)
-        bounds = _complete_thought_bounds(project_id, clip_spans, refine_indices=set(top_order[:AUTO_RENDER_LIMIT]))
+    v2_verified_indices = {
+        i for i, (clip, _s, _e) in enumerate(picked)
+        if isinstance(clip.get('editorial_v2'), dict) and clip['editorial_v2'].get('verified') is True
+    }
+    if len(v2_verified_indices) == len(picked):
+        bounds = list(clip_spans)
     else:
-        bounds = _complete_thought_bounds(project_id, clip_spans)
+        non_v2 = [i for i in range(len(picked)) if i not in v2_verified_indices]
+        if len(non_v2) > AUTO_RENDER_LIMIT:
+            top_order = sorted(non_v2, key=lambda i: _score(picked[i][0]), reverse=True)
+            refine_set = set(top_order[:AUTO_RENDER_LIMIT])
+        elif v2_verified_indices:
+            refine_set = set(non_v2)
+        else:
+            refine_set = None
+        if refine_set is None:
+            bounds = _complete_thought_bounds(project_id, clip_spans)
+        else:
+            refined = _complete_thought_bounds(project_id, clip_spans, refine_indices=refine_set)
+            bounds = [
+                clip_spans[i] if i in v2_verified_indices else refined[i]
+                for i in range(len(picked))
+            ]
     win_start = win_end = None
     if isinstance(window, dict) and window.get('end') is not None:
         try:
