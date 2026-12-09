@@ -1,5 +1,5 @@
 export const supportedLanguages = [
-  'zh', 'zh-TW', 'en', 'ja', 'ko', 'es', 'pt', 'ru', 'fr', 'id', 'tr', 'vi', 'de',
+  'en', 'zh', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'ru', 'fr', 'id', 'tr', 'vi', 'de',
   'it', 'pl', 'th', 'nl', 'uk', 'hi', 'ar',
 ] as const
 export type Language = typeof supportedLanguages[number]
@@ -23,7 +23,10 @@ export function resolveLanguage(preference: string | null, browserLanguages: rea
 export function readPreference(): LanguagePreference {
   try {
     const value = localStorage.getItem(LANGUAGE_STORAGE_KEY)
+    if (value === 'system') return 'system'
     if (supportedLanguages.includes(value as Language)) return value as Language
   } catch { /* Storage may be unavailable. */ }
-  return 'system'
+  // No explicit choice yet: English is the first-launch default. A saved
+  // 'system' choice (above) still follows the OS language.
+  return 'en'
 }

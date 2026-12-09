@@ -118,7 +118,7 @@ export const modelSettingsApi = {
   }),
   discover: (connection: Connection, refresh = false) => api.post<unknown, ModelList>('/settings/ai-models/discover', { connection: wireRequestOptions(connection), refresh }),
   test: (connection: Connection, model: string, vision = false, purpose: 'analysis' | 'vision' | 'cover' | 'transcription' = 'analysis', probeKind: 'quick' | 'trial' = 'quick', opts?: { signal?: AbortSignal; language?: 'zh' | 'en' }) =>
-    api.post<unknown, ValidationResult>('/settings/ai-models/test', { connection: wireRequestOptions(connection), model, vision, purpose, probe_kind: probeKind, language: opts?.language || 'zh' }, opts?.signal ? { signal: opts.signal } : undefined),
+    api.post<unknown, ValidationResult>('/settings/ai-models/test', { connection: wireRequestOptions(connection), model, vision, purpose, probe_kind: probeKind, language: opts?.language || 'en' }, opts?.signal ? { signal: opts.signal } : undefined),
   fetchList: (connection: Connection) => api.post<unknown, FetchListResult>('/settings/ai-models/fetch-list', { connection: wireRequestOptions(connection) }),
   /** T3: stream Ollama pull progress. Caller reads the Response body as SSE. */
   ollamaDetect: (signal?: AbortSignal) =>

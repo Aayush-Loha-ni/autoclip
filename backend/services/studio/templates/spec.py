@@ -38,7 +38,7 @@ class NameSpec(BaseModel):
     en: str = Field(min_length=1, max_length=40)
     locales: dict[str, str] = Field(default_factory=dict)
 
-    def resolve(self, locale: str = 'zh') -> str:
+    def resolve(self, locale: str = 'en') -> str:
         norm = (locale or 'zh').strip().lower()
         if norm in self.locales and self.locales[norm].strip():
             return self.locales[norm].strip()
@@ -56,7 +56,7 @@ class LocalizedText(BaseModel):
     en: str = Field(min_length=1, max_length=160)
     locales: dict[str, str] = Field(default_factory=dict)
 
-    def resolve(self, locale: str = 'zh') -> str:
+    def resolve(self, locale: str = 'en') -> str:
         norm = (locale or 'zh').strip().lower()
         if norm in self.locales and self.locales[norm].strip():
             return self.locales[norm].strip()

@@ -34,9 +34,10 @@ export function pickPreset(platforms: string[]): 'shorts' | 'original' {
 
 /**
  * 发布页的成片规格跟着要发的账号。
- * 竖屏用 9:16 且不截断（douyin）；只发 B 站时用横屏；只有横屏海外账号时按原画。
+ * 只发 YouTube 时用 shorts 预设（9:16 crop + 180s 上限）；其他竖屏用 9:16 且不截断（douyin）；只发 B 站时用横屏；只有横屏海外账号时按原画。
  */
-export function renderPreset(platforms: string[]): 'douyin' | 'bilibili' | 'original' {
+export function renderPreset(platforms: string[]): 'shorts' | 'douyin' | 'bilibili' | 'original' {
+  if (platforms.length === 1 && platforms[0] === 'youtube') return 'shorts'
   if (!platforms.length) return 'douyin'
   if (platforms.some((p) => (VERTICAL_PLATFORMS as readonly string[]).includes(p))) return 'douyin'
   if (platforms.includes('bilibili')) return 'bilibili'

@@ -45,7 +45,7 @@
   function labels(data) {
     var lang = data && data.audience_language;
     if (lang && LABELS[lang]) return LABELS[lang];
-    return lang ? LABELS.en : LABELS.zh;
+    return LABELS.en;
   }
 
   function moments(data) {

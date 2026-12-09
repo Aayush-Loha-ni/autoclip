@@ -29,8 +29,8 @@ const localeLoaders: Record<Language, () => Promise<LocaleModule>> = {
 }
 
 export const languages = [
-  { value: 'zh', label: '简体中文' }, { value: 'zh-TW', label: '繁體中文' },
   { value: 'en', label: 'English' },
+  { value: 'zh', label: '简体中文' }, { value: 'zh-TW', label: '繁體中文' },
   { value: 'ja', label: '日本語' }, { value: 'ko', label: '한국어' },
   { value: 'es', label: 'Español' }, { value: 'pt', label: 'Português (Brasil)' },
   { value: 'ru', label: 'Русский' }, { value: 'fr', label: 'Français' },

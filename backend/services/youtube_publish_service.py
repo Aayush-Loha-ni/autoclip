@@ -92,6 +92,8 @@ class YoutubePublishRequest:
     narration_engine: str | None = None
     narration_voice: str | None = None
     narration_tone: str | None = None
+    # None = auto-detect (AI narration applied during export -> disclose).
+    contains_synthetic_media: bool | None = None
     output_variant_id: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -368,7 +370,8 @@ def publish_clip(req: YoutubePublishRequest,
     category = str(req.extra.get("categoryId") or req.category or "22")
     core.build_metadata(title=title, description=description or "", tags=tags,
                         privacy=privacy, publish_at=publish_at,
-                        made_for_kids=False, category=category)
+                        made_for_kids=False, category=category,
+                        contains_synthetic_media=bool(req.contains_synthetic_media))
 
     if variant is not None:
         export = {"ok": True, "path": variant["video_path"], "preset": variant["strategy_id"],
@@ -383,9 +386,31 @@ def publish_clip(req: YoutubePublishRequest,
     if not video_path.exists() or video_path.stat().st_size == 0:
         raise ValueError(f"成片不存在或为空: {video_path}")
 
+    # Altered-content disclosure: explicit request wins; otherwise disclose
+    # when AI narration was actually applied during export (studio variants
+    # never carry narration — publish_clip rejects it above).
+    if req.contains_synthetic_media is not None:
+        synthetic = bool(req.contains_synthetic_media)
+    elif variant is not None:
+        synthetic = False
+    else:
+        synthetic = bool(export.get("narration_applied"))
+
+    # YouTube blocks Shorts over 60s worldwide while any copyright claim is
+    # active. Warn (never block) so the choice stays visible before upload.
+    export_warnings = list(export.get("warnings") or [])
+    duration_sec = export.get("duration_sec") or clip.get("duration_sec")
+    preset_used = str(export.get("preset") or req.preset or "shorts")
+    if preset_used == "shorts" and duration_sec and float(duration_sec) > 60:
+        export_warnings.append(
+            "Shorts longer than 60s are blocked worldwide while a copyright "
+            "claim is active — keep clips with unclear music/rights at 60s or "
+            "shorter, or use cleared audio.")
+
     result = core.upload_file(
         _data_dir(), video_path, title, description or "", tags,
         privacy=privacy, publish_at=publish_at, category=category,
+        contains_synthetic_media=synthetic,
         on_progress=on_progress,
     )
 
@@ -411,11 +436,12 @@ def publish_clip(req: YoutubePublishRequest,
         "submitted_at": datetime.now(timezone.utc).isoformat(),
         "uploaded_at": result.get("uploaded_at", ""),
         "kept_private": bool(result.get("kept_private")),
+        "contains_synthetic_media": synthetic,
         "channel_title": result.get("channel_title", ""),
         "status": "scheduled" if (publish_at and not result.get("kept_private")) else "published",
     }
     _write_record(req.project_id, record)
-    return {"ok": True, **record, "export_warnings": export.get("warnings") or []}
+    return {"ok": True, **record, "export_warnings": export_warnings}
 
 
 def start_publish(req: YoutubePublishRequest) -> dict[str, Any]:

@@ -19,7 +19,7 @@ export default function LanguageSelect() {
       }}
       suffixIcon={<GlobalOutlined />}
       style={{ width: 150, maxWidth: '38vw' }}
-      options={[{ value: 'system', label: t('跟随系统') }, ...languages]}
+      options={[...languages, { value: 'system', label: t('跟随系统') }]}
       popupMatchSelectWidth={200}
     />
   )

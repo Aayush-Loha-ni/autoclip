@@ -43,6 +43,7 @@ export interface YoutubePublishBody {
   category?: string
   output_variant_id?: string
   narration?: boolean
+  contains_synthetic_media?: boolean
   narration_engine?: string
   narration_voice?: string
   narration_tone?: string

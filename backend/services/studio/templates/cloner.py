@@ -525,7 +525,7 @@ def synthesize_template_dir(template_id: str, bp: StyleBlueprint, dest_dir: Path
         encoding='utf-8',
     )
     (dest_dir / 'index.html').write_text(
-        '<!doctype html><html lang="zh"><head><meta charset="utf-8"><link rel="stylesheet" href="./style.css"></head>\n'
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="./style.css"></head>\n'
         '<body><div id="stage"></div><script src="./ac-template-sdk.js"></script><script src="./template.js"></script></body></html>\n',
         encoding='utf-8',
     )
@@ -558,7 +558,7 @@ def synthesize_template_dir(template_id: str, bp: StyleBlueprint, dest_dir: Path
 
   window.renderFrame = function (tSeconds) {{
     var t = Number(tSeconds) || 0;
-    var lang = state.audience_language || 'zh';
+    var lang = state.audience_language || 'en';
     var accent = M.getVar(state, 'accent_color', CFG.accentColor);
     var scaleKey = M.getVar(state, 'font_scale', 'M');
     var fScale = CFG.scaleMap[scaleKey] || 1.0;
@@ -642,7 +642,7 @@ def synthesize_template_dir(template_id: str, bp: StyleBlueprint, dest_dir: Path
 
     if bp.depth_enabled:
         (dest_dir / 'back.html').write_text(
-            '<!doctype html><html lang="zh"><head><meta charset="utf-8"><link rel="stylesheet" href="./style.css"></head>\n'
+            '<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="./style.css"></head>\n'
             '<body><div id="stage"></div><script src="./ac-template-sdk.js"></script><script src="./back.js"></script></body></html>\n',
             encoding='utf-8',
         )
@@ -663,7 +663,7 @@ def synthesize_template_dir(template_id: str, bp: StyleBlueprint, dest_dir: Path
     }}
     var accent = M.getVar(state, 'accent_color', CFG.accentColor);
     var moment = window.ACTemplate.momentAt(state, t);
-    var lang = state.audience_language || 'zh';
+    var lang = state.audience_language || 'en';
     var chunks = M.chunkCaption(moment, lang, 4);
     var word = (chunks[0] || (state.title_lines && state.title_lines[0]) || 'FOCUS').replace(/[，。！？.,!?]/g, '').slice(0, 9).toUpperCase();
     var mStart = (moment && (moment.t0 != null ? moment.t0 : moment.start)) || 0;
@@ -702,7 +702,7 @@ def render_clone_preview(
     template_dir: Path,
     template_id: str,
     *,
-    lang: Literal['zh', 'en'] = 'zh',
+    lang: Literal['zh', 'en'] = 'en',
     source_video: Path | None = None,
     user_root: Path | None = None,
 ) -> dict[str, Path]:

@@ -2934,5 +2934,7 @@
   "其它类型": "Overige typen",
   "本地模型所需内存超过当前可用内存，请换更小的模型（如 4B/7B）或改用云端模型。": "Het lokale model heeft meer geheugen nodig dan momenteel beschikbaar is. Schakel over naar een kleiner model (zoals 4B/7B) of gebruik een cloudmodel.",
   "当前地区暂不支持直接访问该模型接口，请切换网络地区、使用中转接口或更换其他模型服务商。": "Directe toegang tot deze model-API wordt niet ondersteund in je huidige regio. Wijzig de netwerkregio, gebruik een relay-endpoint of kies een andere provider.",
-  "开启后由本地 AI 按条判断是否需要解说：对白稠密、笑点靠时机的片段自动跳过。单条成片仍可在发布页强制开关。": "Wanneer aan, beslist de lokale AI per clip of narration past — dichte dialogen en punchline-timing worden automatisch overgeslagen. Een enkele clip kan op de publicatiepagina worden geforceerd."
+  "开启后由本地 AI 按条判断是否需要解说：对白稠密、笑点靠时机的片段自动跳过。单条成片仍可在发布页强制开关。": "Wanneer aan, beslist de lokale AI per clip of narration past — dichte dialogen en punchline-timing worden automatisch overgeslagen. Een enkele clip kan op de publicatiepagina worden geforceerd.",
+  "点击加载显示已发布链接。": "Click to load and show published links.",
+  "仅显示前 1000 条，频道视频更多，请到 YouTube Studio 查看全部。": "Showing the first 1000 only — this channel has more; open YouTube Studio to see all."
 }

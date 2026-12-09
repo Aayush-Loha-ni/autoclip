@@ -125,6 +125,7 @@ class YoutubeClientBody(BaseModel):
     client_json: str = Field(..., description="粘贴 Google Cloud 下载的 Desktop app OAuth client JSON")
 
 class YoutubePublishBody(BaseModel):
+    contains_synthetic_media: bool | None = Field(None, description="Altered/synthetic disclosure; omit to auto-detect from applied AI narration")
     narration: bool | None = None
     narration_engine: str | None = None
     narration_voice: str | None = None
@@ -708,7 +709,8 @@ async def start_youtube_publish(project_id: str, clip_id: str, body: YoutubePubl
         subtitles=body.subtitles, narration=body.narration, narration_engine=body.narration_engine, narration_voice=body.narration_voice, narration_tone=body.narration_tone, title_card=body.title_card,
         preset=body.preset, scheduled_date=body.scheduled_date,
         timezone=body.timezone, visibility=body.visibility,
-        category=body.category, output_variant_id=body.output_variant_id, extra=body.extra,
+        category=body.category, contains_synthetic_media=body.contains_synthetic_media,
+        output_variant_id=body.output_variant_id, extra=body.extra,
     ))
 
 

@@ -119,7 +119,7 @@ class ConnectionTestRequest(BaseModel):
     vision: bool = False
     purpose: Literal['analysis', 'vision', 'cover', 'transcription'] = 'analysis'
     probe_kind: Literal['quick', 'trial'] = 'quick'
-    language: Literal['zh', 'en'] = 'zh'
+    language: Literal['zh', 'en'] = 'en'
 
 
 

@@ -39,7 +39,7 @@ export default function TemplateCloneModal({ open, previewFile, onClose, onSaved
   const [job, setJob] = useState<CloneJobState | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [previewLang, setPreviewLang] = useState<'zh' | 'en'>('zh')
+  const [previewLang, setPreviewLang] = useState<'zh' | 'en'>('en')
   const [comparingRef, setComparingRef] = useState(false)
   const [instruction, setInstruction] = useState('')
   const [nameZh, setNameZh] = useState('')

@@ -57,6 +57,13 @@ class BuildMetadataTests(unittest.TestCase):
         self.assertEqual(meta["status"]["privacyStatus"], "public")
         self.assertNotIn("publishAt", meta["status"])
 
+    def test_synthetic_media_disclosure_only_when_true(self):
+        plain = build_metadata("Hello", "Desc", [], "public", None, False, "22")
+        self.assertNotIn("containsSyntheticMedia", plain["status"])
+        disclosed = build_metadata("Hello", "Desc", [], "public", None, False, "22",
+                                   contains_synthetic_media=True)
+        self.assertTrue(disclosed["status"]["containsSyntheticMedia"])
+
     def test_scheduled_is_private_with_utc_publish_at(self):
         when = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
         meta = build_metadata("Hello", "", [], "public", when, True, "20")

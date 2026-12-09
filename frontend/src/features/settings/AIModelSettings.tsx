@@ -148,7 +148,7 @@ export default function AIModelSettings({ requestedSection, requestedProvider = 
   const translation = useTranslation() as { i18n?: { language?: string } }
   const promo = useSponsorPromo()
   const chatgptSubscriptionEnabled = useFlag('chatgpt_subscription_v1') === true
-  const language = (translation?.i18n?.language || 'zh').toLowerCase().split('-')[0]
+  const language = (translation?.i18n?.language || 'en').toLowerCase().split('-')[0]
   const m = useModelSettings('settings_model', returnToImport && requestedProvider === 'cloud')
   const { settings } = m
   const asrReady = useLocalAsrReady(settings, active)

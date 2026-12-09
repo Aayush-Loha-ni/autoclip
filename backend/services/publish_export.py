@@ -638,7 +638,8 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
         result = {"ok": True, "path": str(out_path), "cached": True, "preset": req.preset,
                   "clip_id": req.clip_id, "title": title, "duration_sec": info.get('duration') or round(duration, 2),
                   "width": info.get('width'), "height": info.get('height'),
-                  "fps": info.get('fps'), "video_codec": info.get('video_codec'), "warnings": warnings}
+                  "fps": info.get('fps'), "video_codec": info.get('video_codec'), "warnings": warnings,
+                  "narration_applied": bool(narr_on)}
         return result
 
     font = resolve_cjk_font()
@@ -737,6 +738,7 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
             "width": info.get("width"), "height": info.get("height"),
             "fps": info.get("fps"), "video_codec": info.get("video_codec"),
             "font": str(font) if font else None, "warnings": warnings,
+            "narration_applied": narration_plan is not None,
         }
         meta_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
         return result

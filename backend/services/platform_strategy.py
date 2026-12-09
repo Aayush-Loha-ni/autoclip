@@ -35,7 +35,7 @@ class PlatformStrategy:
     recommended_max_duration_sec: int | None = None
     # Automatic packaging: which template wraps the clip, and the language its audience reads.
     template: Literal["interview_zh", "podcast_en", "landscape", "none"] = "none"
-    audience_language: Literal["zh", "en"] = "zh"
+    audience_language: Literal["zh", "en"] = "en"
     # Unified registry metadata consumed by cover design, loudness QA, and domestic zero-risk launcher.
     cover_size: tuple[int, int] | None = None
     loudness_target: tuple[float, float, float] = (-14.0, 1.0, -1.0)

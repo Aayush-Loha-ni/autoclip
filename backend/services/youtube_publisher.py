@@ -590,7 +590,8 @@ def _check_angles(text: str, what: str) -> None:
 
 def build_metadata(title: str, description: str, tags: object,
                    privacy: str = "public", publish_at: Union[str, datetime, None] = None,
-                   made_for_kids: bool = False, category: str = "22") -> Dict:
+                   made_for_kids: bool = False, category: str = "22",
+                   contains_synthetic_media: bool = False) -> Dict:
     """The body of a videos.insert call, held to YouTube's own limits.
 
     Everything YouTube would reject is refused here, with the reason, so a
@@ -635,6 +636,10 @@ def build_metadata(title: str, description: str, tags: object,
 
     privacy = (privacy or "public").lower()
     status: Dict = {"selfDeclaredMadeForKids": bool(made_for_kids)}
+    # Altered/synthetic disclosure (e.g. AI narration voice-over). Only sent
+    # when true so existing metadata stays byte-identical otherwise.
+    if contains_synthetic_media:
+        status["containsSyntheticMedia"] = True
     if publish_at:
         text = publish_at.isoformat() if isinstance(publish_at, datetime) else str(publish_at)
         try:
@@ -688,7 +693,7 @@ def _resume_offset(data_dir: DataDir, session: str, size: int) -> Optional[int]:
 def upload_file(data_dir: DataDir, path: Union[str, Path], title: str,
                 description: str, tags: object, privacy: str = "public",
                 publish_at: Union[str, datetime, None] = None, category: str = "22",
-                made_for_kids: bool = False,
+                made_for_kids: bool = False, contains_synthetic_media: bool = False,
                 on_progress: Optional[Callable[[int, int], None]] = None) -> Dict:
     """Upload *path* to the connected channel, synchronously, and return:
 
@@ -710,7 +715,7 @@ def upload_file(data_dir: DataDir, path: Union[str, Path], title: str,
     reason -- see ``_HALTING`` for batch-stopping reasons).
     """
     meta = build_metadata(title, description, tags, privacy, publish_at,
-                          made_for_kids, category)
+                          made_for_kids, category, contains_synthetic_media)
     file_path = Path(path)
     try:
         size = file_path.stat().st_size

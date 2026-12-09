@@ -49,10 +49,11 @@ test('locale detection respects saved preference, regional variants and ordered 
   assert.equal(resolveLanguage(null, ['ar-SA']), 'ar')
   assert.equal(resolveLanguage(null, ['sv-SE']), 'en')
 })
-test('unavailable or corrupt storage falls back to system language', () => {
-  assert.equal(loadResolver({getItem:()=>{throw Error('denied')}}).readPreference(), 'system')
-  assert.equal(loadResolver({getItem:()=> 'unknown'}).readPreference(), 'system')
+test('unavailable or corrupt storage falls back to English; explicit system choice is kept', () => {
+  assert.equal(loadResolver({getItem:()=>{throw Error('denied')}}).readPreference(), 'en')
+  assert.equal(loadResolver({getItem:()=> 'unknown'}).readPreference(), 'en')
   assert.equal(loadResolver({getItem:()=> 'ko'}).readPreference(), 'ko')
+  assert.equal(loadResolver({getItem:()=> 'system'}).readPreference(), 'system')
 })
 test('every catalog covers exactly the same messages and preserves interpolation variables', () => {
   const keys = Object.keys(catalogs.zh).sort()

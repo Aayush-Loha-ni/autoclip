@@ -190,7 +190,7 @@ export const PLATFORM_REGISTRY: readonly PlatformRegistryEntry[] = [
     max_duration_sec: null,
     transport: 'download_only',
     transport_platform: null,
-    audience_language: 'zh',
+    audience_language: 'en',
     region: 'other',
     creator_upload_url: null,
   },

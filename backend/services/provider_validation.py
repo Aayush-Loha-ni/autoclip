@@ -1041,7 +1041,7 @@ _PROMPTS_DIR = Path(__file__).resolve().parents[1] / 'prompts'
 _OUTLINE_PROMPT_PATH = Path(__file__).resolve().parents[1] / 'prompt' / '大纲.txt'
 
 
-def _load_trial_sample(*, language: str = 'zh') -> str:
+def _load_trial_sample(*, language: str = 'en') -> str:
     name = 'trial_sample_zh.srt' if language != 'en' else 'trial_sample_en.srt'
     path = _PROMPTS_DIR / name
     if not path.is_file():
@@ -1315,7 +1315,7 @@ def trial_run(
     api_key: str,
     model: str,
     *,
-    language: str = 'zh',
+    language: str = 'en',
     sleep=None,
     provider: str = 'compatible',
     options=None,
@@ -1399,7 +1399,7 @@ def validate_connection_with_probe(
     *,
     purpose: Literal['analysis', 'cover', 'transcription'] = 'analysis',
     probe_kind: Literal['quick', 'trial'] = 'quick',
-    language: str = 'zh',
+    language: str = 'en',
 ) -> ValidationResult:
     """Quick ``_probe`` (default) or F2 trial run after the same address/list checks."""
     result = validate_connection(connection, model, purpose=purpose)

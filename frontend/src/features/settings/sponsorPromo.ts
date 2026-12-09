@@ -374,16 +374,16 @@ export function bundledSponsorPromo(): AppliedSponsorPromo {
   return { choices: [...FIRST_RUN_CHOICES], defaultChoice: FIRST_RUN_DEFAULT, notices: {}, registerUrls: {}, statuses: {} }
 }
 
-export function noticeText(notices: Record<string, string> | undefined, language = 'zh'): string {
+export function noticeText(notices: Record<string, string> | undefined, language = 'en'): string {
   if (!notices) return ''
-  const key = (language || 'zh').toLowerCase().split('-')[0]
+  const key = (language || 'en').toLowerCase().split('-')[0]
   return notices[key] || notices.en || notices.zh || ''
 }
 
 export function providerServiceNotice(
   applied: AppliedSponsorPromo | null,
   provider?: string | null,
-  language = 'zh',
+  language = 'en',
 ): { status: string; text: string } | null {
   if (!applied || typeof applied !== 'object' || !applied.statuses || !provider) return null
   const status = applied.statuses[provider]
@@ -400,7 +400,7 @@ export interface UsageSlot {
 export function enabledUsageNotices(
   slots: UsageSlot[],
   applied: AppliedSponsorPromo | null,
-  language = 'zh',
+  language = 'en',
 ): UsageNotice[] {
   const seen = new Set<string>()
   const notices: UsageNotice[] = []

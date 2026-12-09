@@ -2934,5 +2934,7 @@
   "其它类型": "Diğer türler",
   "本地模型所需内存超过当前可用内存，请换更小的模型（如 4B/7B）或改用云端模型。": "Yerel model şu anda kullanılabilir olandan daha fazla bellek gerektiriyor. Daha küçük bir modele (ör. 4B/7B) geçin veya bulut modeli kullanın.",
   "当前地区暂不支持直接访问该模型接口，请切换网络地区、使用中转接口或更换其他模型服务商。": "Bu model API'sine bulunduğunuz bölgeden doğrudan erişim desteklenmiyor. Ağ bölgesini değiştirin, bir aktarım uç noktası kullanın veya başka bir sağlayıcı seçin.",
-  "开启后由本地 AI 按条判断是否需要解说：对白稠密、笑点靠时机的片段自动跳过。单条成片仍可在发布页强制开关。": "Açıldığında, yerel yapay zeka her klip için anlatımın uygun olup olmadığına karar verir — yoğun diyaloglar ve espri zamanlaması otomatik atlanır. Tek bir klip Yayın sayfasından zorla açılıp kapatılabilir."
+  "开启后由本地 AI 按条判断是否需要解说：对白稠密、笑点靠时机的片段自动跳过。单条成片仍可在发布页强制开关。": "Açıldığında, yerel yapay zeka her klip için anlatımın uygun olup olmadığına karar verir — yoğun diyaloglar ve espri zamanlaması otomatik atlanır. Tek bir klip Yayın sayfasından zorla açılıp kapatılabilir.",
+  "点击加载显示已发布链接。": "Click to load and show published links.",
+  "仅显示前 1000 条，频道视频更多，请到 YouTube Studio 查看全部。": "Showing the first 1000 only — this channel has more; open YouTube Studio to see all."
 }

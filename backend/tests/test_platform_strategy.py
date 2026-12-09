@@ -27,7 +27,7 @@ def test_templates_follow_the_audience_of_each_platform():
     expected = {
         "douyin": ("interview_zh", "zh"), "xiaohongshu": ("interview_zh", "zh"),
         "tiktok": ("podcast_en", "en"), "instagram_reels": ("podcast_en", "en"), "youtube_shorts": ("podcast_en", "en"),
-        "bilibili": ("landscape", "zh"), "youtube_long": ("landscape", "en"), "original": ("none", "zh"),
+        "bilibili": ("landscape", "zh"), "youtube_long": ("landscape", "en"), "original": ("none", "en"),
     }
     for strategy_id, (template, language) in expected.items():
         strategy = platform_strategy(strategy_id)

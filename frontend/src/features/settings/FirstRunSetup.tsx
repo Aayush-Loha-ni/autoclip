@@ -153,7 +153,7 @@ export default function FirstRunSetup({ onStatus, openRequest = 0 }: { onStatus?
     if (showing) applyPromoRef.current?.()
   }, [showing, language])
   const otherDefault = firstRunOtherDefault(language)
-  const noticeLanguage = (language || 'zh').toLowerCase().split('-')[0]
+  const noticeLanguage = (language || 'en').toLowerCase().split('-')[0]
   const otherName = PROVIDERS[otherDefault].short
   const action = (value: 'later' | 'open_settings' | 'one_click' | 'connect_recommended', provider?: string) =>
     trackExperience('setup_action', { placement: 'home_setup', presentation_id: presentation.current, action: value, ...(provider ? { provider } : {}) })

@@ -98,7 +98,7 @@ export function resolveTemplateAssetUrl(url: string | null | undefined): string 
 
 export function resolveLocalizedCopy(copy: LocalizedCopy | undefined, locale: string, fallback = ''): string {
   if (!copy) return fallback
-  const norm = (locale || 'zh').trim().toLowerCase()
+  const norm = (locale || 'en').trim().toLowerCase()
   if (copy.locales?.[norm]) return copy.locales[norm]
   const short = norm.split('-', 1)[0]
   if (copy.locales?.[short]) return copy.locales[short]
