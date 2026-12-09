@@ -316,6 +316,21 @@ def test_import_persists_platform_and_branding_contract_without_auto_start(clien
     assert ImportOptions(platforms=['tiktok', 'reels', 'tiktok']).platforms == ['tiktok', 'instagram_reels']
 
 
+def test_import_defaults_to_youtube_shorts(client, source, monkeypatch):
+    monkeypatch.setattr(jobs, 'executor', Immediate())
+    monkeypatch.setattr(intelligence, 'ready', lambda: False)
+
+    response = client.post(
+        '/studio/import',
+        data={'name': 'Platform default'},
+        files={'video': ('source.mp4', source.read_bytes(), 'video/mp4')},
+    )
+    assert response.status_code == 200, response.text
+    state = client.get('/studio/' + response.json()['project_id']).json()
+    assert state['generation']['requested_platforms'] == ['youtube_shorts']
+    assert ImportOptions().platforms == ['youtube_shorts']
+
+
 def test_ai_plan_samples_real_source_and_explicit_preferences_win(source,monkeypatch):
     inputs=[]
     monkeypatch.setattr(intelligence,'ready',lambda:True)

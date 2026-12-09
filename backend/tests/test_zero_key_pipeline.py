@@ -25,6 +25,13 @@ def test_parse_srt_cues(tmp_path):
     ]
 
 
+def test_external_render_plan_defaults_to_youtube_shorts():
+    plan = zero_key_pipeline.ExternalRenderPlan(
+        clips=[{"title": "t", "start": 0.0, "end": 5.0}]
+    )
+    assert plan.platforms == ["youtube_shorts"]
+
+
 def test_prepare_media_rejects_non_https_and_unknown_hosts():
     with pytest.raises(ValueError, match="HTTPS"):
         zero_key_pipeline.prepare_media("http://www.youtube.com/watch?v=abc")

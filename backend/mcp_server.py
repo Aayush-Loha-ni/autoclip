@@ -129,7 +129,7 @@ def render_from_plan_tool(
             project_id,
             {
                 'clips': clips,
-                'platforms': platforms or ['douyin'],
+                'platforms': platforms or ['youtube_shorts'],
                 'template': template,
                 'subtitles': subtitles,
                 'brand_outro': brand_outro,
@@ -232,7 +232,7 @@ def start_quick_output(source: str, platforms: Optional[List[str]] = None, name:
     try:
         project_id = quick.start(
             source,
-            platforms or ['douyin'],
+            platforms or ['youtube_shorts'],
             name=name,
             srt_path=srt_path,
             instruction=instruction,
@@ -862,7 +862,7 @@ def prompt_clone_viral_style(reference_video: str, target_video: str) -> str:
 )
 def prompt_batch_repurpose_folder(
     directory: str,
-    platform: str = 'douyin',
+    platform: str = 'youtube_shorts',
     template: str = 'editorial',
 ) -> str:
     return (

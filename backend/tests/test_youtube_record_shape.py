@@ -216,6 +216,25 @@ class ParsePublishAtZoneTests(unittest.TestCase):
             parsed = svc._parse_publish_at("2099-01-01T00:00:00", "Bogus/Zone")
         self.assertEqual(parsed.utcoffset(), datetime.now(local).utcoffset())
 
+    def test_gmt_offset_zones_use_posix_inverted_fixed_offset(self):
+        # Fixed-offset GMT names resolve without any tz database (round-4
+        # parity with the gateway publishers): POSIX sign inversion.
+        cases = {
+            "Etc/GMT+5": timedelta(hours=-5),
+            "GMT-5": timedelta(hours=5),
+            "Etc/GMT0": timedelta(0),
+        }
+        for name, expected in cases.items():
+            with self.subTest(name=name):
+                parsed = svc._parse_publish_at("2099-01-01T00:00:00", name)
+                self.assertEqual(parsed.utcoffset(), expected)
+
+    def test_gmt_offset_at_or_beyond_24h_raises(self):
+        for name in ("GMT+24", "Etc/GMT-99"):
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    svc._parse_publish_at("2099-01-01T00:00:00", name)
+
     def test_traversal_zone_keys_rejected(self):
         for name in ("../escape", "/etc/passwd"):
             with self.subTest(name=name):

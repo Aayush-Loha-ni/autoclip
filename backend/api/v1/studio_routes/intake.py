@@ -317,7 +317,7 @@ async def import_visual(
     aspect: Literal["original", "portrait", "landscape"] | None = Form(None),
     duration: int | None = Form(None, ge=10, le=120),
     instruction: str = Form("", max_length=1000),
-    platforms: list[str] = Form(["douyin"]),
+    platforms: list[str] = Form(["youtube_shorts"]),
     auto_start: bool = Form(False),
     portrait_style: Literal["auto", "interview", "podcast"] = Form("auto"),
     html_template: str | None = Form(None),

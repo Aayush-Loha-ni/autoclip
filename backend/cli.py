@@ -90,7 +90,7 @@ def cmd_produce(args: argparse.Namespace) -> int:
         # Providers and ASR may print progress from worker threads. Keep stdout parseable
         # for scripts, just as the MCP stdio entry point keeps its protocol stream clean.
         with contextlib.redirect_stdout(sys.stderr):
-            project_id = quick.start(args.source, args.platform or ['douyin'], name=args.name, srt_path=args.srt,
+            project_id = quick.start(args.source, args.platform or ['youtube_shorts'], name=args.name, srt_path=args.srt,
                                      instruction=args.instruction, browser=args.browser, portrait_style=args.portrait_style,
                                      template=args.template)
             if not args.json:
