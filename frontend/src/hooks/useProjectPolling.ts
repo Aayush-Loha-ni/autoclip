@@ -28,57 +28,51 @@ export const useProjectPolling = ({
 }: UseProjectPollingOptions = {}) => {
   const [isPolling, setIsPolling] = useState(false)
   const intervalRef = useRef<number | null>(null)
+  const generationRef = useRef(0)
+  const inFlightRef = useRef(0) // generation currently in flight; 0 = none
   const [lastUpdateTime, setLastUpdateTime] = useState<number>(Date.now())
 
-    const startPolling = () => {
-    if (!enabled || intervalRef.current) return
+  // Fixed interval on purpose: no adaptive slow-down — a processing project can
+  // appear at any tick (backend auto-starts after a download), so backing off
+  // would only delay seeing it. The generation counter drops stale results
+  // when refreshNow supersedes an in-flight poll (mirrors ProjectDetailPage's
+  // loadVersion); the in-flight guard mirrors useSimpleProgressStore.
+  const fetchAndPublish = async (generation: number) => {
+    const projects = await projectApi.getProjects()
+    const safeProjects = Array.isArray(projects) ? projects : []
+    if (generation !== generationRef.current) return safeProjects
+    if (onProjectsUpdate) onProjectsUpdate(safeProjects)
+    setLastUpdateTime(Date.now())
+    return safeProjects
+  }
 
-    setIsPolling(true)
-    
-    const poll = async () => {
-      try {
-        // 实时获取isDragging状态
-        const currentIsDragging = useProjectStore.getState().isDragging
-        
-        // 如果正在拖拽，跳过这次轮询
-        if (currentIsDragging) {
-          console.log('Skipping poll: dragging in progress')
-          return
-        }
-        
-        console.log('Polling projects...')
-        const projects = await projectApi.getProjects()
-        console.log('Polled projects:', projects)
-        
-        // 确保projects是数组类型
-        const safeProjects = Array.isArray(projects) ? projects : []
-        const hasProcessingProjects = safeProjects.some(p => p.status === 'processing')
-        
-        if (onProjectsUpdate) {
-          console.log('Calling onProjectsUpdate with:', safeProjects)
-          onProjectsUpdate(safeProjects)
-        }
-        
-        setLastUpdateTime(Date.now())
-        
-        // 智能轮询：如果没有正在处理的项目，增加轮询间隔
-        if (!hasProcessingProjects) {
-          // 如果没有活跃项目，可以进一步减少轮询频率
-          console.log('无活跃项目，将减少轮询频率')
-        }
-      } catch (error) {
-        console.error('Polling error:', error)
-      }
+  const poll = async () => {
+    if (inFlightRef.current) return
+    if (useProjectStore.getState().isDragging) {
+      console.log('Skipping poll: dragging in progress')
+      return
     }
+    const generation = ++generationRef.current
+    inFlightRef.current = generation
+    try {
+      await fetchAndPublish(generation)
+    } catch (error) {
+      console.error('Polling error:', error)
+    } finally {
+      if (inFlightRef.current === generation) inFlightRef.current = 0
+    }
+  }
 
-    // 立即执行一次
-    poll()
-    
-    // 设置定时器
+  const startPolling = () => {
+    if (!enabled || intervalRef.current) return
+    setIsPolling(true)
+    void poll()
     intervalRef.current = window.setInterval(poll, interval)
   }
 
   const stopPolling = () => {
+    generationRef.current += 1 // invalidate any in-flight result
+    inFlightRef.current = 0
     if (intervalRef.current) {
       clearInterval(intervalRef.current)
       intervalRef.current = null
@@ -87,18 +81,15 @@ export const useProjectPolling = ({
   }
 
   const refreshNow = async () => {
+    const generation = ++generationRef.current
+    inFlightRef.current = generation
     try {
-      const projects = await projectApi.getProjects()
-      // 确保projects是数组类型
-      const safeProjects = Array.isArray(projects) ? projects : []
-      if (onProjectsUpdate) {
-        onProjectsUpdate(safeProjects)
-      }
-      setLastUpdateTime(Date.now())
-      return safeProjects
+      return await fetchAndPublish(generation)
     } catch (error) {
       console.error('Manual refresh error:', error)
       throw error
+    } finally {
+      if (inFlightRef.current === generation) inFlightRef.current = 0
     }
   }
 

@@ -64,6 +64,7 @@ export default function HomePage() {
   }
   const seenStatus = useRef<Record<string, string>>({})
   const [liveFailure, setLiveFailure] = useState<Project | null>(null)
+  const [projectsTruncated, setProjectsTruncated] = useState(false)
   useEffect(() => {
     const step = nextLiveFailure(seenStatus.current, projects)
     seenStatus.current = step.previous
@@ -73,6 +74,7 @@ export default function HomePage() {
   // 使用项目轮询Hook
   const { refreshNow } = useProjectPolling({
     onProjectsUpdate: (updatedProjects) => {
+      setProjectsTruncated((updatedProjects as Project[] & { truncated?: boolean })?.truncated === true)
       setProjects(updatedProjects || [])
       setLoading(false)
     },
@@ -106,12 +108,13 @@ export default function HomePage() {
       const projects = await projectApi.getProjects()
       // 确保projects是数组类型
       const safeProjects = Array.isArray(projects) ? projects : []
+      setProjectsTruncated((safeProjects as Project[] & { truncated?: boolean }).truncated === true)
       setProjects(safeProjects)
     } catch (error) {
       message.error(t("加载项目失败"))
       console.error('Load projects error:', error)
-      // 如果API调用失败，设置空数组
-      setProjects([])
+      // Keep an already-loaded list on a failed refresh; only clear when nothing was ever loaded.
+      if (useProjectStore.getState().projects.length === 0) setProjects([])
     } finally {
       setLoading(false)
     }
@@ -312,6 +315,11 @@ export default function HomePage() {
                 <Text style={{ color: 'var(--ac-muted)', fontSize: '13px' }}>
                   {filteredProjects.length}
                 </Text>
+                {projectsTruncated && (
+                  <Text style={{ color: 'var(--ac-muted)', fontSize: '13px' }}>
+                    {t('仅显示前 500 个项目')}
+                  </Text>
+                )}
               </div>
               
               {/* 状态筛选移到右侧 */}

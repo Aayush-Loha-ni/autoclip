@@ -9,7 +9,7 @@ const root = path.join(__dirname, '..', '..')
 const catalog = JSON.parse(fs.readFileSync(path.join(root, 'docs/analytics/event_catalog.json'), 'utf8'))
 
 function load() {
-  const file = path.join(__dirname, '../src/analytics/eventCatalog.ts')
+  const file = path.join(__dirname, './eventCatalog.ts')
   const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText

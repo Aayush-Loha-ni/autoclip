@@ -9,7 +9,7 @@ const { loadTs } = require('./load-ts.cjs')
 const ROOT = path.resolve(__dirname, '../..')
 
 function loadEventCatalogApi() {
-  const file = path.join(ROOT, 'frontend/src/analytics/eventCatalog.ts')
+  const file = path.join(ROOT, 'frontend/tests/eventCatalog.ts')
   const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText

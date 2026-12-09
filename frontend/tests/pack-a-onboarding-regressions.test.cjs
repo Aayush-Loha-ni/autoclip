@@ -55,6 +55,7 @@ test('offerPastedKey allows pasting into custom compatible relay after dismissCu
   const key = 'sk-proj-abcdefghijklmnopqrstuvwxyz1234'
 
   assert.equal(watch.offerPastedKey(key, 'compatible', 'https://my-relay.example.com/v1'), true)
+  assert.notEqual(watch.fingerprintSync(key), key) // dismissed keys are stored fingerprinted, never raw
   await watch.dismissCurrentOffer(key)
   bus.clearOffer()
   assert.equal(

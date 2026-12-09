@@ -371,4 +371,21 @@ test('X14: a partial production receipt with no outcome keeps its failure fields
   }, 'p1')
   assert.equal(events.find(e => e.event === 'studio_production_finished'), undefined)
 })
+
+test('rememberProject batches context writes until flushContexts', () => {
+  const store = new Map(); let writes = 0
+  const storage = { getItem: k => store.get(k) ?? null, removeItem: k => store.delete(k), setItem: (k, v) => { writes += 1; store.set(k, v) } }
+  const t = new workflow.WorkflowTracker(storage, () => true, () => true)
+  t.rememberProject('p1', { material_origin: 'user' })
+  t.rememberProject('p2', { material_origin: 'sample' })
+  t.rememberProject('p3', { material_origin: 'user' })
+  assert.equal(writes, 0) // dirty only; no per-project persist in the loop
+  t.flushContexts()
+  assert.equal(writes, 1)
+  t.flushContexts()
+  assert.equal(writes, 1) // clean flush is a no-op
+  const restored = new workflow.WorkflowTracker(storage, () => true, () => true)
+  assert.equal(restored.context('p2').material_origin, 'sample')
+  t.clear()
+})
 })()

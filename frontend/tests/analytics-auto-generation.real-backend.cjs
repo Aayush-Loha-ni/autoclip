@@ -87,7 +87,7 @@ test('automatic failures report the failed stage, HTTP status and route, rejecti
 
 test('automatic auth failures retain their code and pass catalog validation without private content',()=>{
  const {loadTs}=require('./load-ts.cjs')
- const catalogApi=loadTs(path.resolve(__dirname,'../src/analytics/eventCatalog.ts'))
+ const catalogApi=loadTs(path.resolve(__dirname,'./eventCatalog.ts'))
  const catalog=JSON.parse(fs.readFileSync(path.join(__dirname,'../../docs/analytics/event_catalog.json'),'utf8'))
  for(const status of [401,403]){
   const {t,events}=tracker();t.watch('studio-generation','p1')
@@ -163,7 +163,7 @@ const SK=(28*36+20)/1296   // (SK).toString(36) === '0.sk'
 
 test('seeded ids that would spell a secret marker are regenerated and pass catalog validation',{timeout:5000},()=>{
  const {loadTs}=require('./load-ts.cjs')
- const catalogApi=loadTs(path.resolve(__dirname,'../src/analytics/eventCatalog.ts'))
+ const catalogApi=loadTs(path.resolve(__dirname,'./eventCatalog.ts'))
  const catalog=JSON.parse(fs.readFileSync(path.join(__dirname,'../../docs/analytics/event_catalog.json'),'utf8'))
  assert.equal(SK.toString(36),'0.sk')
  for(const values of [[SK,0.25,0.5,0.75],[SK]]){   // second: RNG stuck on the bad value
@@ -184,7 +184,7 @@ test('id markers cover the catalog forbidden substrings (detector not weakened)'
  const catalog=JSON.parse(fs.readFileSync(path.join(__dirname,'../../docs/analytics/event_catalog.json'),'utf8'))
  for(const marker of catalog.privacy.forbidden_substrings) assert.ok(workflow.ID_FORBIDDEN_MARKERS.includes(marker.toLowerCase()),marker)
  const {loadTs}=require('./load-ts.cjs')
- const catalogApi=loadTs(path.resolve(__dirname,'../src/analytics/eventCatalog.ts'))
+ const catalogApi=loadTs(path.resolve(__dirname,'./eventCatalog.ts'))
  // #92: start from a complete, otherwise-valid event so the only possible error is the privacy check.
  const events=[],store=new Map()
  const t=new workflow.WorkflowTracker({getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},()=>true,(name,props)=>{events.push({name,props});return true})

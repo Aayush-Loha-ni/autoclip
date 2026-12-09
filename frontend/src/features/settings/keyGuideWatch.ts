@@ -26,14 +26,20 @@ function remember(hash: string) {
   try { sessionStorage.setItem(DISMISS_KEY, JSON.stringify([...next])) } catch { /* session only */ }
 }
 
+/** Sync djb2 fallback, also the in-memory dismissed-set key: offerPastedKey
+ * must stay synchronous (it gates a paste event), so it cannot await SHA-256. */
+export function fingerprintSync(value: string): string {
+  let hash = 5381
+  for (let i = 0; i < value.length; i += 1) hash = ((hash * 33) ^ value.charCodeAt(i)) >>> 0
+  return hash.toString(16)
+}
+
 export async function fingerprint(value: string): Promise<string> {
   try {
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
     return [...new Uint8Array(digest)].slice(0, 8).map(byte => byte.toString(16).padStart(2, '0')).join('')
   } catch {
-    let hash = 5381
-    for (let i = 0; i < value.length; i += 1) hash = ((hash * 33) ^ value.charCodeAt(i)) >>> 0
-    return hash.toString(16)
+    return fingerprintSync(value)
   }
 }
 
@@ -92,17 +98,18 @@ export async function scanClipboard(source: 'focus' | 'button'): Promise<'offere
   return 'offered'
 }
 
+// Fingerprints only (sync djb2): the raw key is never kept in memory here.
 const dismissedSessionKeys = new Set<string>()
 
 export async function dismissCurrentOffer(key: string) {
-  if (key) dismissedSessionKeys.add(key.trim())
+  if (key) dismissedSessionKeys.add(fingerprintSync(key.trim()))
   remember(await fingerprint(key))
 }
 
 export function offerPastedKey(text: string, currentProviderId: string, baseUrl = ''): boolean {
   const offer = offerFromText(text, 'paste')
   if (!offer) return false
-  if (dismissedSessionKeys.has(offer.key.trim())) return false
+  if (dismissedSessionKeys.has(fingerprintSync(offer.key.trim()))) return false
   const current = currentProviderId === 'compatible' ? inferProviderId('', baseUrl, targets).providerId : currentProviderId
   if (!offer.hintedProviderId || offer.hintedProviderId === current) return false
   publishOffer(offer)

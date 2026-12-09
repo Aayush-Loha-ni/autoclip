@@ -103,30 +103,33 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project, onDelete, onRetry, o
   
   // 生成项目视频缩略图（带缓存）
   useEffect(() => {
+    let cancelled = false
+    let videoEl: HTMLVideoElement | null = null
     const generateThumbnail = async () => {
       // 优先使用后端提供的缩略图
       if (project.thumbnail) {
-        setVideoThumbnail(project.thumbnail)
+        if (!cancelled) setVideoThumbnail(project.thumbnail)
         console.log(`使用后端提供的缩略图: ${project.id}`)
         return
       }
-      
+
       if (!project.video_path) {
         console.log('项目没有视频路径:', project.id)
         return
       }
-      
+
       // 检查缓存
       const cachedThumbnail = localStorage.getItem(thumbnailCacheKey)
       if (cachedThumbnail) {
-        setVideoThumbnail(cachedThumbnail)
+        if (!cancelled) setVideoThumbnail(cachedThumbnail)
         return
       }
-      
-      setThumbnailLoading(true)
-      
+
+      if (!cancelled) setThumbnailLoading(true)
+
       try {
         const video = document.createElement('video')
+        videoEl = video
         video.crossOrigin = 'anonymous'
         video.muted = true
         video.preload = 'metadata'
@@ -183,8 +186,8 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project, onDelete, onRetry, o
                   ctx.drawImage(video, 0, 0, width, height)
                   
                   const thumbnail = canvas.toDataURL('image/jpeg', 0.7)
-                  setVideoThumbnail(thumbnail)
-                  
+                  if (!cancelled) setVideoThumbnail(thumbnail)
+
                   // 缓存缩略图
                   try {
                     localStorage.setItem(thumbnailCacheKey, thumbnail)
@@ -226,11 +229,21 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project, onDelete, onRetry, o
       } catch (error) {
         console.error('生成缩略图时发生错误:', error)
       } finally {
-        setThumbnailLoading(false)
+        if (!cancelled) setThumbnailLoading(false)
       }
     }
-    
+
     generateThumbnail()
+    return () => {
+      cancelled = true
+      if (videoEl) {
+        videoEl.onloadedmetadata = null
+        videoEl.onseeked = null
+        videoEl.onerror = null
+        videoEl.removeAttribute('src')
+        videoEl.load()
+      }
+    }
   }, [project.id, project.video_path, project.thumbnail, thumbnailCacheKey])
 
   // 片源进度在接口的 settings 上（后端字段名 processing_config）。

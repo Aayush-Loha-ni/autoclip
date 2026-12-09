@@ -304,6 +304,8 @@ export class WorkflowTracker {
   private watches: Watch[] = []
   private epoch = 0
   private contexts: Record<string, Context> = {}
+  private contextsDirty = false
+  private contextsTimer: ReturnType<typeof setTimeout> | null = null
   constructor(
     private storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
     private enabled: () => boolean,
@@ -333,16 +335,31 @@ export class WorkflowTracker {
     this.prune()
   }
   private persistContexts(): void {
+    if (this.contextsTimer !== null) { clearTimeout(this.contextsTimer); this.contextsTimer = null }
+    this.contextsDirty = false
     const entries = Object.entries(this.contexts).filter(([,c]) => c.updated > this.now() - 35 * 86400000).sort((a,b) => a[1].updated - b[1].updated).slice(-500)
     this.contexts = Object.fromEntries(entries)
     try { this.storage.setItem(CONTEXT_KEY, JSON.stringify(this.contexts)) } catch { /* best effort */ }
+  }
+  /** Batch context writes: getProjects remembers every project in a loop, so
+   * persisting per call rewrote the whole map hundreds of times. Callers that
+   * know a burst is over (api.ts after its loop) flush explicitly; other
+   * callers are flushed by the 250ms debounce, by persist(), or by an
+   * artifact/first-clip persist. */
+  flushContexts(): void {
+    if (this.contextsDirty) this.persistContexts()
+  }
+  private markContextsDirty(): void {
+    this.contextsDirty = true
+    if (this.contextsTimer !== null || typeof setTimeout === 'undefined') return
+    this.contextsTimer = setTimeout(() => { this.contextsTimer = null; this.flushContexts() }, 250)
   }
   rememberProject(id: string, input: Record<string, unknown>): void {
     if (!this.enabled() || !id) return
     const before = this.contexts[id]
     const props = safeStudioProperties(input)
     this.contexts[id] = { ...before, props: { ...before?.props, ...props, flow_id: before?.props.flow_id || props.flow_id || telemetryId() }, updated: this.now(), artifacts: before?.artifacts || {} }
-    this.persistContexts()
+    this.markContextsDirty()
   }
   context(id?: string, artifact?: string): Properties {
     if (!this.enabled() || !id) return { material_origin: 'unknown' }
@@ -359,12 +376,15 @@ export class WorkflowTracker {
     this.watches = this.watches.filter(w => w.since > this.now() - TTL && w.since <= this.now()).slice(-LIMIT)
   }
   private persist(): void {
+    this.flushContexts()
     try { this.storage.setItem(WORKFLOW_KEY, JSON.stringify(this.watches)) } catch { /* best effort */ }
   }
   clear(): void {
     this.epoch++
     this.watches = []
     this.contexts = {}
+    this.contextsDirty = false
+    if (this.contextsTimer !== null) { clearTimeout(this.contextsTimer); this.contextsTimer = null }
     try { this.storage.removeItem(CONTEXT_KEY) } catch { /* best effort */ }
     try { this.storage.removeItem(WORKFLOW_KEY) } catch { /* best effort */ }
   }

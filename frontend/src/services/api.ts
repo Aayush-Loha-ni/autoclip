@@ -297,8 +297,9 @@ export const settingsApi = {
   listCompatibleModels: (
     params: { provider?: string; baseUrl?: string; apiKey?: string },
   ): Promise<{ reachable: boolean; base_url: string; models: string[]; error?: string }> =>
-    api.get('/settings/compatible-models', {
-      params: { provider: params.provider, base_url: params.baseUrl, api_key: params.apiKey },
+    // POST keeps the api key out of URLs/logs (backend shares the GET handler).
+    api.post('/settings/compatible-models', {
+      provider: params.provider, base_url: params.baseUrl, api_key: params.apiKey,
     }),
 
   getPrivacy: (): Promise<{ crash_reports: boolean }> => api.get('/settings/privacy'),
@@ -381,23 +382,29 @@ export const projectApi = {
         ? [...first]
         : []
     const pagination = (first as any)?.pagination
+    let truncated = false
     if (pagination?.has_next) {
       const maxPages = Math.min(Number(pagination.pages) || 1, 5)
       for (let page = 2; page <= maxPages; page += 1) {
         const next = await api.get('/projects/', { params: { page, size: 100 } })
         if (Array.isArray((next as any)?.items)) items.push(...(next as any).items)
-        if (!(next as any)?.pagination?.has_next) break
+        truncated = Boolean((next as any)?.pagination?.has_next)
+        if (!truncated) break
       }
     }
     const seen = new Set<string>()
     const deduped = items.filter(p => p?.id && !seen.has(p.id) && Boolean(seen.add(p.id)))
     deduped.forEach(p => workflow.rememberProject(p.id, projectProperties(p)))
+    workflow.flushContexts?.()
+    // Plain prop on the array: callers read (projects as any).truncated.
+    ;(deduped as Project[] & { truncated?: boolean }).truncated = truncated
     return deduped
   },
 
   getProject: async (id: string): Promise<Project> => {
     const project = await api.get<unknown, Project>(`/projects/${id}`)
     workflow.rememberProject(id, projectProperties(project))
+    workflow.flushContexts?.()
     return project
   },
 

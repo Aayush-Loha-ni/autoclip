@@ -5,40 +5,31 @@ import { useTranslation } from 'react-i18next'
  * 支持下载中、处理中、完成等状态的统一显示
  */
 
-import React, { useEffect, useRef, useState } from 'react'
-import { Progress, Typography } from 'antd'
-import { useSimpleProgressStore, getStageDisplayName, getStageColor, isCompleted, isFailed } from '../stores/useSimpleProgressStore'
-import { apiConfigManager } from '../utils/apiConfig'
-import { displayedDownloadPercent, readDownloadProgress } from '../utils/downloadProgress'
+import React, { useEffect, useRef } from 'react'
+import { useSimpleProgressStore, getStageDisplayName, isCompleted, isFailed } from '../stores/useSimpleProgressStore'
 import { getKeepAwakeController } from '../features/studio/keepAwake'
-
-const { Text } = Typography
 
 interface UnifiedStatusBarProps {
   projectId: string
   status: string
   downloadProgress?: number
   onStatusChange?: (status: string) => void
-  onDownloadProgressUpdate?: (progress: number) => void
 }
 
 export const UnifiedStatusBar: React.FC<UnifiedStatusBarProps> = ({
   projectId,
   status,
   downloadProgress = 0,
-  onStatusChange,
-  onDownloadProgressUpdate
+  onStatusChange
 }) => {
   useTranslation()
   const progress = useSimpleProgressStore(state => state.byId[projectId] ?? null)
   const notifiedTerminalRef = useRef<string | null>(null)
-  // null：这次还没从接口读到进度。不能用 useState(downloadProgress)，
-  // 否则卡片第一次挂上时的 5% 占位会一直留在这里。
-  const [polledProgress, setPolledProgress] = useState<number | null>(null)
-  const shownDownloadProgress = displayedDownloadPercent(downloadProgress, polledProgress)
+  // Download progress arrives with the 30s project-list poll payload
+  // (ProjectCard reads readDownloadProgress(project)); no per-card poll.
+  const shownDownloadProgress = downloadProgress
 
   useEffect(() => {
-    setPolledProgress(null)
     notifiedTerminalRef.current = null
   }, [projectId])
 
@@ -58,52 +49,6 @@ export const UnifiedStatusBar: React.FC<UnifiedStatusBarProps> = ({
     getKeepAwakeController().setSource(`statusbar:${projectId}`, producing)
     return () => getKeepAwakeController().setSource(`statusbar:${projectId}`, false)
   }, [status, projectId])
-
-  // 下载进度轮询
-  useEffect(() => {
-    if (status === 'downloading') {
-      let cancelled = false
-      const pollDownloadProgress = async () => {
-        try {
-          console.log(`轮询下载进度: ${projectId}`)
-          const response = await fetch(apiConfigManager.buildUrl(`/projects/${projectId}`))
-          if (cancelled || !response.ok) {
-            if (!cancelled && !response.ok) {
-              console.error('获取项目数据失败:', response.status, response.statusText)
-            }
-            return
-          }
-          const projectData = await response.json()
-          if (cancelled) return
-          console.log('项目数据:', projectData)
-          const newProgress = readDownloadProgress(projectData)
-          console.log(`下载进度更新: ${newProgress}%`)
-          setPolledProgress(newProgress)
-          onDownloadProgressUpdate?.(newProgress)
-
-          if (newProgress >= 100) {
-            console.log('下载完成，切换到处理状态')
-            setTimeout(() => {
-              onStatusChange?.('processing')
-            }, 1000)
-          }
-        } catch (error) {
-          if (!cancelled) console.error('获取下载进度失败:', error)
-        }
-      }
-
-      // 立即获取一次
-      pollDownloadProgress()
-      
-      // 每5秒轮询一次，减少频繁请求
-      const interval = setInterval(pollDownloadProgress, 5000)
-      
-      return () => {
-        cancelled = true
-        clearInterval(interval)
-      }
-    }
-  }, [status, projectId, onDownloadProgressUpdate, onStatusChange])
 
   // 处理状态变化
   useEffect(() => {
@@ -154,45 +99,4 @@ export const UnifiedStatusBar: React.FC<UnifiedStatusBarProps> = ({
 
   // 等待
   return <StatusRow label={t("等待中")} dot="var(--ac-muted)" color="var(--ac-muted)" />
-}
-
-// 简化的进度条组件 - 用于详细进度显示
-interface SimpleProgressDisplayProps {
-  projectId: string
-  status: string
-  showDetails?: boolean
-}
-
-export const SimpleProgressDisplay: React.FC<SimpleProgressDisplayProps> = ({
-  projectId,
-  status,
-  showDetails = false
-}) => {
-  useTranslation()
-  const { getProgress } = useSimpleProgressStore()
-  const progress = getProgress(projectId)
-
-  if (status !== 'processing' || !progress || !showDetails) {
-    return null
-  }
-
-  const { stage, percent, message } = progress
-  const stageColor = getStageColor(stage)
-
-  return (
-    <div style={{ marginTop: '8px' }}>
-      <Progress
-        percent={percent}
-        strokeColor={stageColor}
-        showInfo={true}
-        size="small"
-        format={(percent) => `${percent}%`}
-      />
-      {message && (
-        <Text type="secondary" style={{ fontSize: '11px', display: 'block', marginTop: '4px' }}>
-          {message}
-        </Text>
-      )}
-    </div>
-  )
 }

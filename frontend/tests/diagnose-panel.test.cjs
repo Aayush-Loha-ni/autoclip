@@ -98,7 +98,7 @@ test('X1 diagnose panel shows four readiness rows, the failure, one suggestion a
 
 test('X1 diagnose telemetry keeps error_code and the suggestion id', () => {
   const catalog = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../docs/analytics/event_catalog.json'), 'utf8'))
-  const catalogApi = loadTs(path.resolve(__dirname, '../src/analytics/eventCatalog.ts'))
+  const catalogApi = loadTs(path.resolve(__dirname, './eventCatalog.ts'))
   const workflow = loadTs(path.resolve(__dirname, '../src/analytics/workflow.ts'))
   const events = []
   const studio = loadTs(path.resolve(__dirname, '../src/analytics/studio.ts'), {

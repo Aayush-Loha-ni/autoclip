@@ -842,6 +842,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
 
   const downloadFile = async () => {
     if (savingFile || phase === 'running' || phase === 'waiting') return
+    const session = runId.current
     setSavingFile(true)
     setError(null)
     setPercent(8)
@@ -853,10 +854,13 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
       })
       for (let i = 0; i < 1800; i++) {
         await sleep(1000)
+        if (runId.current !== session) return
         const job = await projectApi.getExportJob(projectId, started.job_id)
+        if (runId.current !== session) return
         setPercent(job.percent ?? 20)
         if (job.status === 'completed') {
           await projectApi.downloadExport(projectId, started.job_id)
+          if (runId.current !== session) return
           setPercent(100)
           const warns = job.result?.warnings
           if (warns?.length) setError([...warns.map(localizePublishWarning).slice(0, 3), ...(warns.length > 3 ? [`+${warns.length - 3} more`] : [])].join('；'))
@@ -869,6 +873,7 @@ export function PublishClip({ projectId, clipId, search, preparedPost }: { proje
       }
       setError(t("导出超时，请稍后在输出目录查看"))
     } catch (err) {
+      if (runId.current !== session) return
       setError(readApiDetail(err, t("导出失败")))
     } finally {
       setSavingFile(false)

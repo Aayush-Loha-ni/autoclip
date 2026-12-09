@@ -3024,5 +3024,6 @@
   "Edge TTS 需联网；微软免费语音，支持中英日韩西德法等多语言": "Edge TTS needs internet; free Microsoft voices, supporting Chinese, English, Japanese, Korean, Spanish, German and French, among others",
   "开启后由本地 AI 按条判断是否需要解说：对白稠密、笑点靠时机的片段自动跳过。单条成片仍可在发布页强制开关。": "켜면 로컬 AI가 클립별로 내레이션이 맞는지 판단합니다. 대사 밀도가 높고 펀치라인 타이밍이 중요한 구간은 자동으로 건너뜁니다. 개별 클립은 게시 페이지에서 강제로 켜거나 끌 수 있습니다.",
   "点击加载显示已发布链接。": "Click to load and show published links.",
-  "仅显示前 1000 条，频道视频更多，请到 YouTube Studio 查看全部。": "Showing the first 1000 only — this channel has more; open YouTube Studio to see all."
+  "仅显示前 1000 条，频道视频更多，请到 YouTube Studio 查看全部。": "Showing the first 1000 only — this channel has more; open YouTube Studio to see all.",
+  "仅显示前 500 个项目": "Showing the first 500 projects"
 }
