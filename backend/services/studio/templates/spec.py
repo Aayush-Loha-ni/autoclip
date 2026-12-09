@@ -43,8 +43,10 @@ class NameSpec(BaseModel):
         if norm in self.locales and self.locales[norm].strip():
             return self.locales[norm].strip()
         short = norm.split('-', 1)[0]
-        # zh / zh-CN (and Hans) prefer zh; zh-TW and every other locale
-        # fall back exact -> en -> zh, never simplified zh first.
+        # zh / zh-CN (and Hans) prefer zh (zh-first, then en); zh-TW and
+        # every other locale fall back exact locale -> short locale -> en
+        # [required], never simplified zh first. zh is only reachable when
+        # en is missing, which validation (en is required) prevents.
         zh_first = norm in ('zh', 'zh-cn') or norm.startswith('zh-hans')
         if short in self.locales and self.locales[short].strip() and (zh_first or short != 'zh'):
             return self.locales[short].strip()
@@ -64,8 +66,10 @@ class LocalizedText(BaseModel):
         if norm in self.locales and self.locales[norm].strip():
             return self.locales[norm].strip()
         short = norm.split('-', 1)[0]
-        # zh / zh-CN (and Hans) prefer zh; zh-TW and every other locale
-        # fall back exact -> en -> zh, never simplified zh first.
+        # zh / zh-CN (and Hans) prefer zh (zh-first, then en); zh-TW and
+        # every other locale fall back exact locale -> short locale -> en
+        # [required], never simplified zh first. zh is only reachable when
+        # en is missing, which validation (en is required) prevents.
         zh_first = norm in ('zh', 'zh-cn') or norm.startswith('zh-hans')
         if short in self.locales and self.locales[short].strip() and (zh_first or short != 'zh'):
             return self.locales[short].strip()

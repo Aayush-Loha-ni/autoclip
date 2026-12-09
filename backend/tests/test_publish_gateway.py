@@ -458,6 +458,32 @@ def test_zernio_gmt_aliases_resolve_to_utc_offset_zero():
         assert datetime(2026, 1, 1, tzinfo=zone).utcoffset() == timedelta(0), name
 
 
+def test_zernio_gmt_offset_zones_use_posix_inverted_fixed_offset():
+    cases = {
+        "Etc/GMT+5": timedelta(hours=-5),
+        "Etc/GMT-5": timedelta(hours=5),
+        "GMT-5": timedelta(hours=5),
+        "Etc/GMT0": timedelta(0),
+        "etc/gmt0": timedelta(0),
+        "gmt+12": timedelta(hours=-12),
+    }
+    for name, expected in cases.items():
+        zone = zernio._resolve_schedule_zone(name)
+        assert datetime(2026, 1, 1, tzinfo=zone).utcoffset() == expected, name
+
+
+def test_zernio_traversal_zone_keys_raise_without_fallback(monkeypatch):
+    import zoneinfo
+
+    # Even with no tz database (the local-fallback case for unknown keys),
+    # path-like keys are ValueError-class and must never fall back.
+    monkeypatch.setattr(zernio, "available_timezones", lambda: set())
+    monkeypatch.setattr(zoneinfo, "available_timezones", lambda: set())
+    for name in ("../escape", "../etc/passwd", "/etc/passwd", "/absolute/path"):
+        with pytest.raises(zernio.ZernioError, match="不认识的时区"):
+            zernio._resolve_schedule_zone(name)
+
+
 def test_zernio_bogus_zone_raises_only_when_tz_database_present(monkeypatch):
     import zoneinfo
 

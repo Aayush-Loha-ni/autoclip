@@ -1,7 +1,7 @@
 ﻿# -*- coding: utf-8 -*-
 """Tests for backend.services.youtube_publisher (mocked HTTP, no network)."""
 from backend.services.youtube_publisher import *  # noqa: F401,F403
-from backend.services.youtube_publisher import _HALTING, _access_token, _google_error, _resume_offset  # noqa: F401
+from backend.services.youtube_publisher import _HALTING, _access_token, _explain, _google_error, _resume_offset  # noqa: F401
 import tempfile  # noqa: E402
 import unittest  # noqa: E402
 from unittest import mock  # noqa: E402
@@ -113,6 +113,45 @@ class GoogleErrorTests(unittest.TestCase):
                 err = _google_error(_FakeResponse(400, payload))
                 self.assertEqual(err["reason"], reason)
                 self.assertEqual(err["message"], message)
+
+    def test_non_string_scalars_and_dict_errors_do_not_raise(self):
+        cases = [
+            # non-string (container) reason -> dropped, message kept
+            ({"error": {"errors": [{"reason": {"x": 1}}], "message": "m"}},
+             "", "m"),
+            # errors as a dict: extract its reason/message
+            ({"error": {"errors": {"reason": "quotaExceeded", "message": "m"}}},
+             "quotaExceeded", "m"),
+            # details with non-dict entries
+            ({"error": {"details": [None, "x"], "message": "m"}},
+             "", "m"),
+            ({"error": {"details": [{"reason": {"x": 1}}], "message": "m"}},
+             "", "m"),
+            # non-string message -> stringified scalar
+            ({"error": {"errors": [{"reason": "x"}], "message": 123}},
+             "x", "123"),
+            # non-string (scalar) reason -> stringified, still hashable
+            ({"error": {"errors": [{"reason": 123}], "message": "m"}},
+             "123", "m"),
+            ({"error": {"errors": [{"reason": ["quotaExceeded"]}], "message": "m"}},
+             "", "m"),
+        ]
+        for payload, reason, message in cases:
+            with self.subTest(payload=payload):
+                resp = _FakeResponse(400, payload)
+                err = _google_error(resp)
+                self.assertIsInstance(err["reason"], str)
+                self.assertIsInstance(err["message"], str)
+                self.assertEqual(err["reason"], reason)
+                self.assertEqual(err["message"], message)
+                # _explain must not raise (e.g. unhashable reason in known)
+                self.assertIsInstance(_explain(resp), str)
+                self.assertTrue(_explain(resp))
+
+    def test_explain_uses_dict_shaped_errors_reason(self):
+        resp = _FakeResponse(403, {"error": {"errors": {
+            "reason": "quotaExceeded", "message": "m"}}})
+        self.assertIn("used up", _explain(resp))
 
 
 class TokenRefreshTests(unittest.TestCase):

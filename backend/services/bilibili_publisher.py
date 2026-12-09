@@ -12,13 +12,14 @@ import io
 import json
 import logging
 import os
+import re
 import threading
 import time
 import urllib.parse
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone, tzinfo
+from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
@@ -416,6 +417,7 @@ _UTC_ZONE_NAMES = frozenset({
     "utc", "etc/utc", "gmt", "etc/gmt", "universal", "etc/universal",
     "zulu", "etc/zulu", "gmt0",
 })
+_GMT_OFFSET_RE = re.compile(r"^(?:etc/)?gmt([+-]?\d{1,2})?$", re.IGNORECASE)
 
 
 def _tz_database_present() -> bool:
@@ -430,6 +432,16 @@ def _tz_database_present() -> bool:
 def _resolve_schedule_zone(zone_name: str) -> tzinfo:
     if zone_name.strip().lower() in _UTC_ZONE_NAMES:
         return timezone.utc
+    gmt_match = _GMT_OFFSET_RE.match(zone_name.strip())
+    if gmt_match:
+        # POSIX sign inversion: Etc/GMT+5 is UTC-5, Etc/GMT-5 is UTC+5.
+        gmt_hours = int(gmt_match.group(1) or 0)
+        if gmt_hours == 0:
+            return timezone.utc
+        try:
+            return timezone(timedelta(hours=-gmt_hours))
+        except ValueError as exc:
+            raise BilibiliError(f"不认识的时区: {zone_name}") from exc
     try:
         return ZoneInfo(zone_name)
     except ZoneInfoNotFoundError as exc:

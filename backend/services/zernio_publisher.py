@@ -20,11 +20,12 @@ import hashlib
 import json
 import logging
 import os
+import re
 import threading
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -403,6 +404,7 @@ _UTC_ZONE_NAMES = frozenset({
     "utc", "etc/utc", "gmt", "etc/gmt", "universal", "etc/universal",
     "zulu", "etc/zulu", "gmt0",
 })
+_GMT_OFFSET_RE = re.compile(r"^(?:etc/)?gmt([+-]?\d{1,2})?$", re.IGNORECASE)
 
 
 def _tz_database_present() -> bool:
@@ -417,6 +419,16 @@ def _tz_database_present() -> bool:
 def _resolve_schedule_zone(tz_name: str) -> tzinfo:
     if tz_name.strip().lower() in _UTC_ZONE_NAMES:
         return UTC
+    gmt_match = _GMT_OFFSET_RE.match(tz_name.strip())
+    if gmt_match:
+        # POSIX sign inversion: Etc/GMT+5 is UTC-5, Etc/GMT-5 is UTC+5.
+        gmt_hours = int(gmt_match.group(1) or 0)
+        if gmt_hours == 0:
+            return UTC
+        try:
+            return timezone(timedelta(hours=-gmt_hours))
+        except ValueError as exc:
+            raise ZernioError(f"不认识的时区: {tz_name}", 400) from exc
     try:
         return ZoneInfo(tz_name)
     except ZoneInfoNotFoundError as exc:

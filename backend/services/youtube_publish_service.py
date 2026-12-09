@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from backend.services import youtube_publisher as core
 
@@ -305,6 +306,19 @@ def _read_job(job_id: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+_available_timezones_orig = available_timezones
+
+
+def _tz_database_present() -> bool:
+    # Honor a monkeypatched available_timezones (module attr or zoneinfo's).
+    fn = globals().get("available_timezones")
+    if fn is not None and fn is not _available_timezones_orig:
+        return bool(fn())
+    import zoneinfo
+
+    return bool(zoneinfo.available_timezones())
+
+
 def _parse_publish_at(scheduled_date: str, tz_name: str | None) -> datetime:
     raw = scheduled_date.strip()
     dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
@@ -312,11 +326,16 @@ def _parse_publish_at(scheduled_date: str, tz_name: str | None) -> datetime:
         tzinfo = None
         if tz_name:
             try:
-                from zoneinfo import ZoneInfo
-
                 tzinfo = ZoneInfo(tz_name)
-            except Exception:  # noqa: BLE001 - no tzdata on this Windows install
+            except ZoneInfoNotFoundError as exc:
+                # Only fall back when the tz database is actually absent
+                # (bare Windows, no tzdata): mirror the gateway publishers.
+                # An unknown key with a present database stays an error.
+                if _tz_database_present():
+                    raise ValueError(f"不认识的时区: {tz_name}") from exc
                 tzinfo = None
+            except ValueError as exc:
+                raise ValueError(f"不认识的时区: {tz_name}") from exc
         dt = dt.replace(tzinfo=tzinfo or datetime.now().astimezone().tzinfo or timezone.utc)
     return dt
 

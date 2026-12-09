@@ -118,6 +118,38 @@ def test_submit_body_is_private_by_default_and_truncates_title():
         assert schedule_unix("2026-09-22T06:00:00", name, now=target.timestamp() - 3 * 3600) == int(target.timestamp()), name
 
 
+def test_gmt_offset_zones_use_posix_inverted_fixed_offset():
+    from datetime import datetime, timedelta
+
+    from backend.services import bilibili_publisher as bili
+
+    cases = {
+        "Etc/GMT+5": timedelta(hours=-5),
+        "Etc/GMT-5": timedelta(hours=5),
+        "GMT-5": timedelta(hours=5),
+        "Etc/GMT0": timedelta(0),
+        "etc/gmt0": timedelta(0),
+        "gmt+12": timedelta(hours=-12),
+    }
+    for name, expected in cases.items():
+        zone = bili._resolve_schedule_zone(name)
+        assert datetime(2026, 1, 1, tzinfo=zone).utcoffset() == expected, name
+
+
+def test_traversal_zone_keys_raise_without_fallback(monkeypatch):
+    import zoneinfo
+
+    from backend.services import bilibili_publisher as bili
+
+    # Even with no tz database (the local-fallback case for unknown keys),
+    # path-like keys must never fall back.
+    monkeypatch.setattr(bili, "available_timezones", lambda: set())
+    monkeypatch.setattr(zoneinfo, "available_timezones", lambda: set())
+    for name in ("../escape", "../etc/passwd", "/etc/passwd", "/absolute/path"):
+        with pytest.raises(bili.BilibiliError, match="不认识的时区"):
+            bili._resolve_schedule_zone(name)
+
+
 def test_schedule_unix_bogus_zone_raises_only_when_tz_database_present(monkeypatch):
     import zoneinfo
     from backend.services import bilibili_publisher as bili

@@ -194,5 +194,47 @@ class PublishedLinksTests(unittest.TestCase):
         self.assertTrue(truncated)
 
 
+class ParsePublishAtZoneTests(unittest.TestCase):
+    def test_bogus_zone_raises_when_tz_database_present(self):
+        from unittest.mock import patch
+
+        import zoneinfo
+
+        with patch.object(svc, "available_timezones", lambda: {"America/New_York"}), \
+                patch.object(zoneinfo, "available_timezones", lambda: {"America/New_York"}):
+            with self.assertRaises(ValueError):
+                svc._parse_publish_at("2099-01-01T00:00:00", "Bogus/Zone")
+
+    def test_bogus_zone_falls_back_to_local_when_no_tz_database(self):
+        from unittest.mock import patch
+
+        import zoneinfo
+
+        local = datetime.now().astimezone().tzinfo
+        with patch.object(svc, "available_timezones", lambda: set()), \
+                patch.object(zoneinfo, "available_timezones", lambda: set()):
+            parsed = svc._parse_publish_at("2099-01-01T00:00:00", "Bogus/Zone")
+        self.assertEqual(parsed.utcoffset(), datetime.now(local).utcoffset())
+
+    def test_traversal_zone_keys_rejected(self):
+        for name in ("../escape", "/etc/passwd"):
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    svc._parse_publish_at("2099-01-01T00:00:00", name)
+
+    def test_valid_zone_works_when_tz_database_present(self):
+        # Skip-if-absent: on a tzdata-less interpreter ZoneInfo cannot
+        # resolve the (valid) zone, so this case only runs with a real DB.
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            expected = ZoneInfo("America/New_York")
+        except ZoneInfoNotFoundError:
+            self.skipTest("no tz database in this test environment")
+        parsed = svc._parse_publish_at("2099-01-01T00:00:00", "America/New_York")
+        want = datetime(2099, 1, 1, tzinfo=expected).utcoffset()
+        self.assertEqual(parsed.utcoffset(), want)
+
+
 if __name__ == "__main__":
     unittest.main()

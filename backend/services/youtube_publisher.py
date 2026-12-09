@@ -302,6 +302,15 @@ def set_client(data_dir: DataDir, text: str) -> Dict:
     with _lock:
         return _set_client_unlocked(data_dir, text)
 
+def _error_text(value) -> str:
+    """Reason/message as text: scalars stringified, containers/None dropped."""
+    if isinstance(value, str):
+        return value
+    if value is None or isinstance(value, (dict, list, tuple, set)):
+        return ""
+    return str(value)
+
+
 def _google_error(r: requests.Response) -> Dict:
     """The reason and message out of a Google error body, whichever shape it has."""
     try:
@@ -312,25 +321,34 @@ def _google_error(r: requests.Response) -> Dict:
         return {"reason": "", "message": (getattr(r, "text", "") or "")[:300]}
     err = body.get("error")
     if isinstance(err, str):            # the OAuth endpoints
-        return {"reason": err, "message": body.get("error_description") or err}
+        return {"reason": err, "message": _error_text(body.get("error_description")) or err}
     err = err or {}
     if not isinstance(err, dict):
         err = {}
     raw_items = err.get("errors")
-    items = raw_items if isinstance(raw_items, list) else []
+    if isinstance(raw_items, dict):
+        items = [raw_items]
+    elif isinstance(raw_items, list):
+        items = raw_items
+    else:
+        items = []
     first = items[0] if items else {}
-    reason = (first.get("reason") or "") if isinstance(first, dict) else ""
+    reason = _error_text(first.get("reason")) if isinstance(first, dict) else ""
     raw_details = err.get("details")
     if isinstance(raw_details, list):
         for d in raw_details:
             if isinstance(d, dict):
-                reason = reason or d.get("reason") or ""
-    return {"reason": reason, "message": err.get("message") or ""}
+                reason = reason or _error_text(d.get("reason"))
+    message = _error_text(err.get("message"))
+    if not message and isinstance(first, dict):
+        message = _error_text(first.get("message"))
+    return {"reason": reason, "message": message}
 
 
 def _explain(r: requests.Response) -> str:
     err = _google_error(r)
-    reason, message = err["reason"], err["message"]
+    reason = _error_text(err.get("reason")) if isinstance(err, dict) else ""
+    message = _error_text(err.get("message")) if isinstance(err, dict) else ""
     known = {
         "quotaExceeded": "This Google project has used up today's YouTube allowance. It "
                          "resets at midnight Pacific time.",
