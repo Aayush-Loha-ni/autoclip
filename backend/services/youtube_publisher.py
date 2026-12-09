@@ -43,6 +43,7 @@ example a channel default; Google no longer force-locks unverified apps).
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -55,6 +56,8 @@ from typing import Callable, Dict, List, Optional, Union
 from urllib.parse import urlencode
 
 import requests
+
+logger = logging.getLogger(__name__)
 
 # --- constants (kept from the original) ------------------------------------
 
@@ -821,6 +824,40 @@ def upload_file(data_dir: DataDir, path: Union[str, Path], title: str,
     video_id = video.get("id") if isinstance(video, dict) else None
     if not video_id:
         raise UploadError("YouTube accepted the upload but sent back no video id.")
+
+    # containsSyntheticMedia on insert does not always stick; re-send the
+    # full status object from build_metadata via videos.update. A failed
+    # follow-up never fails the upload (the video already exists): log it
+    # and report synthetic_media_verified=False.
+    synthetic_verified = False
+    if contains_synthetic_media:
+        update_body = {"id": video_id, "status": dict(meta.get("status") or {})}
+        for attempt in range(3):
+            try:
+                ur = requests.put(
+                    f"{API_URL}/videos", params={"part": "status"}, json=update_body,
+                    headers={**_headers(token()), "Content-Type": "application/json"},
+                    timeout=HTTP_TIMEOUT)
+            except requests.RequestException as exc:
+                logger.warning("YouTube synthetic-media follow-up update failed for %s: %s",
+                               video_id, exc)
+                break
+            if ur.ok:
+                synthetic_verified = True
+                try:
+                    upd_status = ur.json().get("status") or {}
+                except ValueError:
+                    upd_status = {}
+                if isinstance(upd_status, dict) and "containsSyntheticMedia" in upd_status:
+                    synthetic_verified = bool(upd_status["containsSyntheticMedia"])
+                break
+            if (ur.status_code == 409 or ur.status_code >= 500) and attempt < 2:
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            logger.warning("YouTube synthetic-media follow-up update failed for %s (%s): %s",
+                           video_id, ur.status_code, _explain(ur))
+            break
+
     cfg = load_config(data_dir)
     asked = meta["status"]
     result = {
@@ -835,6 +872,8 @@ def upload_file(data_dir: DataDir, path: Union[str, Path], title: str,
         "channel_id": (video.get("snippet") or {}).get("channelId", "")
                       or cfg.channel_id,
         "kept_private": False,
+        "contains_synthetic_media": bool(contains_synthetic_media),
+        "synthetic_media_verified": bool(synthetic_verified),
     }
 
     # Read the video back: if YouTube kept it private despite a public or

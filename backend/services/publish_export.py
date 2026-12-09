@@ -391,6 +391,14 @@ def subtitle_line_limit(w: int, h: int, subtitle_style: str = 'clean') -> int:
     return max(1, min(15 if h >= w else 24, int(w / h * 288 * 0.86 / size)))
 
 
+# Portrait MarginV floor on the 288px libass canvas: 100.8 units puts the
+# lowest caption line at y=1248 on a 1920px frame — the clean style's band
+# (215 * 0.47 = 101.1). bold/box/accent raw margins (52-56) would otherwise
+# land at y~=1744, under the Shorts/Reels UI. Portrait only; landscape and
+# the karaoke ASS path keep their own margins.
+_PORTRAIT_MIN_MARGIN_V = 100.8
+
+
 def portrait_subtitle_style(style: str, factor: float = 0.47) -> str:
     """Scale a force_style for 9:16 output.
 
@@ -400,7 +408,12 @@ def portrait_subtitle_style(style: str, factor: float = 0.47) -> str:
     """
     def scale(match):
         return f"{match.group(1)}={float(match.group(2)) * factor:.1f}"
-    return re.sub(r'\b(Fontsize|Outline|Shadow|MarginV)=([0-9.]+)', scale, style)
+    scaled = re.sub(r'\b(Fontsize|Outline|Shadow|MarginV)=([0-9.]+)', scale, style)
+
+    def lift_margin(match):
+        value = max(float(match.group(1)), _PORTRAIT_MIN_MARGIN_V)
+        return f"MarginV={value:.1f}"
+    return re.sub(r'\bMarginV=([0-9.]+)', lift_margin, scaled)
 
 
 def _caption_frame(req: ExportRequest, spec: Dict[str, Any], video: Path) -> tuple[int, int]:
@@ -575,6 +588,7 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
             raise ValueError(f"成片超过 {req.preset} 的 {spec['max_sec']} 秒限制，请回编辑器调整后重新导出")
         return {'ok': True, 'path': clip['video_path'], 'cached': True, 'preset': 'studio',
                 'clip_id': req.clip_id, 'title': clip['title'], 'duration_sec': duration,
+                'narration_applied': False,
                 'studio_job_id': clip['studio_job_id'], 'revision': clip['revision'],
                 'width': clip['width'], 'height': clip['height'],
                 'warnings': [*clip['warnings'], *([auto_skip_note] if auto_skip_note else []), '使用已导出的成片，保留原有画幅、文字和声音，不重复渲染']}

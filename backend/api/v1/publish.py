@@ -47,6 +47,7 @@ class BasePublishBody(BaseModel):
     output_variant_id: str | None = Field(None, pattern=r'^[a-zA-Z0-9_-]{1,100}$', description="已完成的自动平台成片版本；传入时不重新导出")
     title: str | None = Field(None, description="标题；不填用切片标题")
     description: str | None = Field(None, description="平台视频描述")
+    contains_synthetic_media: bool | None = Field(None, description="Altered/synthetic disclosure (YouTube only); omit to auto-detect from applied AI narration")
     narration: bool | None = None
     narration_engine: str | None = None
     narration_voice: str | None = None
@@ -94,22 +95,14 @@ class PublishBody(BasePublishBody):
 class YoutubeClientBody(BaseModel):
     client_json: str = Field(..., description="粘贴 Google Cloud 下载的 Desktop app OAuth client JSON")
 
-class YoutubePublishBody(BaseModel):
-    contains_synthetic_media: bool | None = Field(None, description="Altered/synthetic disclosure; omit to auto-detect from applied AI narration")
-    narration: bool | None = None
-    narration_engine: str | None = None
-    narration_voice: str | None = None
-    narration_tone: str | None = None
-    title: str | None = None
-    description: str | None = None
-    subtitles: bool = True
-    title_card: bool = True
+class YoutubePublishBody(BasePublishBody):
+    # Inherited from BasePublishBody: contains_synthetic_media, narration*,
+    # title, description, subtitles, title_card, scheduled_date, timezone,
+    # output_variant_id (defaults unchanged). Only YouTube-specific fields
+    # stay here; preset is not in BasePublishBody.
     preset: str | None = Field(None, description="导出预设，默认 shorts（竖屏）")
-    scheduled_date: str | None = Field(None, description="ISO-8601 定时发布；不填立即发布")
-    timezone: str | None = Field(None, description="IANA 时区，配合 scheduled_date")
     visibility: str = Field("public", description="public / unlisted / private；定时发布时自动以私密上传、到期转公开")
     category: str = Field("22", description="YouTube 分类 ID，默认 22（People & Blogs）")
-    output_variant_id: str | None = Field(None, pattern=r'^[a-zA-Z0-9_-]{1,100}$', description="已完成的 Studio 成片版本；传入时直接上传该文件，不重新导出")
     extra: dict[str, Any] = Field(default_factory=dict, description="如 privacyStatus / categoryId")
 
 
@@ -270,6 +263,7 @@ async def start_upload_post_publish(project_id: str, clip_id: str, body: Publish
         project_id=project_id, clip_id=clip_id, platforms=platforms, user=body.user, preset=body.preset, output_variant_id=body.output_variant_id,
         title=body.title, description=body.description, subtitles=body.subtitles, narration=body.narration, narration_engine=body.narration_engine, narration_voice=body.narration_voice, narration_tone=body.narration_tone, title_card=body.title_card,
         scheduled_date=body.scheduled_date, timezone=body.timezone, extra=body.extra,
+        contains_synthetic_media=body.contains_synthetic_media if "youtube" in platforms else None,
     ))
 
 
@@ -469,6 +463,7 @@ async def start_zernio_publish(project_id: str, clip_id: str, body: ZernioPublis
         timezone=body.timezone,
         visibility=body.visibility,
         tiktok_consent=body.tiktok_consent,
+        contains_synthetic_media=body.contains_synthetic_media if "youtube" in platforms else None,
     ))
 
 

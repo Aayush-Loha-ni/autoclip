@@ -258,6 +258,8 @@ class PublishRequest:
     narration_tone: str | None = None
     scheduled_date: str | None = None
     timezone: str | None = None
+    # Altered/synthetic disclosure intent for YouTube targets (None = auto).
+    contains_synthetic_media: bool | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -282,7 +284,20 @@ def normalize_platforms(platforms: Sequence[str]) -> list[str]:
 
 
 def pick_preset(platforms: Sequence[str]) -> str:
-    """Compatibility default for legacy publish requests without strategy intent."""
+    """Compatibility default for legacy publish requests without strategy intent.
+
+    Mixed-platform preset rule (mirrored in platform_strategy.
+    default_strategy_for_transport and the frontend): solo youtube ->
+    shorts; youtube present with tiktok -> douyin; youtube with other
+    verticals but no tiktok -> shorts; no youtube -> existing logic via
+    default_strategy_for_transport. Platform names here are transport
+    names (e.g. "youtube", "tiktok"), not strategy ids.
+    """
+    names = {str(platform).strip().lower() for platform in platforms}
+    if "youtube" in names and "tiktok" in names:
+        return "douyin"
+    if "youtube" in names:
+        return "shorts"
     strategy = default_strategy_for_transport(platforms)
     return "shorts" if strategy.id == "youtube_shorts" else strategy.id
 
@@ -454,6 +469,24 @@ def publish_clip(req: PublishRequest, config: UploadPostConfig | None = None,
     if not video_path.exists() or video_path.stat().st_size == 0:
         raise UploadPostError(f"成片不存在或为空: {video_path}")
 
+    # No synthetic/altered disclosure field exists in the Upload-Post
+    # payload (build_form only passes user/title/platform[]/extra etc.),
+    # so for YouTube targets we cannot set it here: record the intended
+    # value and warn loudly instead. An explicit False never suppresses
+    # disclosure when narration was actually applied.
+    narration_applied = bool(export.get("narration_applied"))
+    synthetic_media = bool(getattr(req, "contains_synthetic_media", None)) or narration_applied
+    gateway_warnings: list[str] = []
+    if "youtube" in platforms and synthetic_media:
+        if narration_applied:
+            gateway_warnings.append(
+                "AI narration was applied but this gateway cannot set YouTube's "
+                "Altered-content disclosure — set it manually in YouTube Studio")
+        else:
+            gateway_warnings.append(
+                "Synthetic-media disclosure was requested but this gateway cannot "
+                "set YouTube's Altered-content disclosure — set it manually in YouTube Studio")
+
     request_id = str(uuid.uuid4())
     form = build_form(req, platforms, user, title, request_id)
     headers = _headers(cfg)
@@ -507,6 +540,7 @@ def publish_clip(req: PublishRequest, config: UploadPostConfig | None = None,
         "http_status": resp.status_code,
         "status": "scheduled" if req.scheduled_date else "submitted",
         "response": data,
+        **({"contains_synthetic_media": synthetic_media} if "youtube" in platforms else {}),
     }
     _write_record(req.project_id, record)
     return {
@@ -522,7 +556,10 @@ def publish_clip(req: PublishRequest, config: UploadPostConfig | None = None,
         "path": str(video_path),
         **({'output_variant_id': req.output_variant_id, 'strategy_id': clip['strategy_id']} if req.output_variant_id else {}),
         **({"studio_job_id": clip["studio_job_id"], "revision": clip["revision"]} if clip.get("source_type") == "studio" else {}),
-        "export_warnings": export.get("warnings") or [],
+        **({"contains_synthetic_media": synthetic_media} if "youtube" in platforms else {}),
+        "export_warnings": list(export.get("warnings") or []) + gateway_warnings,
+        **({"warnings": gateway_warnings} if gateway_warnings else {}),
+        **({"warning": gateway_warnings[0]} if gateway_warnings else {}),
         "status": record["status"],
         "hint": "用 get_status(request_id) 查看各平台结果。处理中大约每 10 秒查一次。",
     }

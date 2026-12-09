@@ -27,6 +27,15 @@ def test_shipping_templates_are_the_four_html_styles():
     assert 'podcast' not in loaded
 
 
+def test_name_and_localized_text_resolve_none_to_en():
+    from backend.services.studio.templates.spec import LocalizedText, NameSpec
+
+    assert NameSpec(zh='中文名', en='English name').resolve(None) == 'English name'
+    assert LocalizedText(zh='中文文本', en='English text').resolve(None) == 'English text'
+    assert NameSpec(zh='中文名', en='English name').resolve('zh') == '中文名'
+    assert NameSpec(zh='中文名', en='English name').resolve('en-US') == 'English name'
+
+
 def test_page_contract_exposes_the_three_hooks():
     for name in HTML_TEMPLATE_IDS:
         script = (ROOT / name / 'template.js').read_text(encoding='utf-8')

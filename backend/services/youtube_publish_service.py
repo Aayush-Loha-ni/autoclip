@@ -368,10 +368,10 @@ def publish_clip(req: YoutubePublishRequest,
     tags = [str(t).lstrip("#").strip() for t in (post.get("tags") or []) if str(t).strip()]
     privacy = str(req.extra.get("privacyStatus") or req.visibility or "public").lower()
     category = str(req.extra.get("categoryId") or req.category or "22")
+    # Pre-validate without the disclosure flag: it has no validation effect.
     core.build_metadata(title=title, description=description or "", tags=tags,
                         privacy=privacy, publish_at=publish_at,
-                        made_for_kids=False, category=category,
-                        contains_synthetic_media=bool(req.contains_synthetic_media))
+                        made_for_kids=False, category=category)
 
     if variant is not None:
         export = {"ok": True, "path": variant["video_path"], "preset": variant["strategy_id"],
@@ -386,22 +386,30 @@ def publish_clip(req: YoutubePublishRequest,
     if not video_path.exists() or video_path.stat().st_size == 0:
         raise ValueError(f"成片不存在或为空: {video_path}")
 
-    # Altered-content disclosure: explicit request wins; otherwise disclose
-    # when AI narration was actually applied during export (studio variants
-    # never carry narration — publish_clip rejects it above).
-    if req.contains_synthetic_media is not None:
-        synthetic = bool(req.contains_synthetic_media)
-    elif variant is not None:
-        synthetic = False
-    else:
-        synthetic = bool(export.get("narration_applied"))
+    # Altered-content disclosure: an explicit request discloses, and AI
+    # narration actually applied during a fresh export always discloses —
+    # an explicit False must not suppress that. Studio variants never carry
+    # narration (publish_clip rejects it above), so they only disclose when
+    # explicitly requested.
+    narration_applied = bool(export.get("narration_applied")) if variant is None else False
+    synthetic = bool(req.contains_synthetic_media) or narration_applied
 
     # YouTube blocks Shorts over 60s worldwide while any copyright claim is
     # active. Warn (never block) so the choice stays visible before upload.
+    # Key off actual Shorts eligibility: a youtube_shorts studio variant
+    # counts even though its "preset" is the strategy id, not "shorts".
     export_warnings = list(export.get("warnings") or [])
-    duration_sec = export.get("duration_sec") or clip.get("duration_sec")
+    duration_sec = (export.get("duration_sec")
+                    or (variant.get("duration_sec") if variant is not None else None)
+                    or clip.get("duration_sec"))
     preset_used = str(export.get("preset") or req.preset or "shorts")
-    if preset_used == "shorts" and duration_sec and float(duration_sec) > 60:
+    is_shorts = (preset_used in ("shorts", "youtube_shorts")
+                 or (variant is not None and variant.get("strategy_id") == "youtube_shorts"))
+    try:
+        over_60s = bool(duration_sec) and float(duration_sec) > 60
+    except (TypeError, ValueError):
+        over_60s = False
+    if is_shorts and over_60s:
         export_warnings.append(
             "Shorts longer than 60s are blocked worldwide while a copyright "
             "claim is active — keep clips with unclear music/rights at 60s or "
@@ -437,6 +445,7 @@ def publish_clip(req: YoutubePublishRequest,
         "uploaded_at": result.get("uploaded_at", ""),
         "kept_private": bool(result.get("kept_private")),
         "contains_synthetic_media": synthetic,
+        "synthetic_media_verified": bool(result.get("synthetic_media_verified")),
         "channel_title": result.get("channel_title", ""),
         "status": "scheduled" if (publish_at and not result.get("kept_private")) else "published",
     }

@@ -268,6 +268,96 @@ def test_loudnorm_pass_rejects_near_silence(tmp_path, monkeypatch):
     assert len(calls) == 1 and target.read_bytes() == b"x"
 
 
+def test_studio_early_return_reports_no_narration(data_dir, monkeypatch):
+    from backend.services import publish_export as export
+
+    video = data_dir / "studio.mp4"
+    video.write_bytes(b"x")
+    monkeypatch.setattr(export, "load_clip_meta", lambda *_: {
+        "source_type": "studio", "video_path": str(video), "title": "finished",
+        "duration_sec": 12, "warnings": [], "studio_job_id": "job-1",
+        "revision": 2, "width": 1080, "height": 1920,
+    })
+    result = export.export_clip(
+        export.ExportRequest("spec", "studio-1", preset="original", narration=False))
+    assert result["preset"] == "studio"
+    assert result["narration_applied"] is False
+
+
+def _ffmpeg_source(tmp_path):
+    video = tmp_path / "source.mp4"
+    subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error",
+         "-f", "lavfi", "-i", "color=c=blue:s=1280x720:d=2",
+         "-f", "lavfi", "-i", "sine=f=440:d=2", "-shortest", "-y", str(video)],
+        check=True,
+    )
+    return video
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="本机没有 ffmpeg")
+def test_fresh_narrated_export_reports_narration_applied(data_dir, tmp_path, monkeypatch):
+    from backend.services import narration as narr_svc
+    from backend.services import publish_export as export
+
+    video = _ffmpeg_source(tmp_path)
+    monkeypatch.setattr(export, "find_source_video", lambda _: video)
+    monkeypatch.setattr(export, "load_clip_meta", lambda *_: {
+        "id": "1", "title": "t", "start_time": "00:00:00,000", "end_time": "00:00:02,000",
+    })
+    monkeypatch.setattr(export, "_load_srt_entries", lambda _: [])
+    monkeypatch.setattr(narr_svc, "prepare_narration", lambda **kw: {
+        "warnings": [], "timeline_wav": "fake.wav", "caption_entries": [],
+    })
+    monkeypatch.setattr(narr_svc, "mix_narration", lambda *a, **kw: True)
+    result = export.export_clip(export.ExportRequest(
+        "narr1", "1", preset="original", subtitles=False, title_card=False,
+        narration=True, narration_engine="kokoro", narration_voice="af_heart",
+        narration_tone="explainer"))
+    assert result["narration_applied"] is True
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="本机没有 ffmpeg")
+def test_fresh_clean_export_reports_no_narration(data_dir, tmp_path, monkeypatch):
+    from backend.services import publish_export as export
+
+    video = _ffmpeg_source(tmp_path)
+    monkeypatch.setattr(export, "find_source_video", lambda _: video)
+    monkeypatch.setattr(export, "load_clip_meta", lambda *_: {
+        "id": "1", "title": "t", "start_time": "00:00:00,000", "end_time": "00:00:02,000",
+    })
+    monkeypatch.setattr(export, "_load_srt_entries", lambda _: [])
+    result = export.export_clip(export.ExportRequest(
+        "clean1", "1", preset="original", subtitles=False, title_card=False,
+        narration=False))
+    assert result["narration_applied"] is False
+
+
+def test_portrait_bold_box_accent_marginv_lifts_to_clean_band():
+    import re
+
+    from backend.services.publish_export import (
+        SUBTITLE_STYLES, portrait_subtitle_style,
+    )
+
+    def margin_v(style):
+        return float(re.search(r"MarginV=([0-9.]+)", style).group(1))
+
+    def lowest_line_y(style):
+        # 288px libass canvas mapped onto a 1920px portrait frame.
+        return 1920 - margin_v(style) / 288 * 1920
+
+    clean_y = lowest_line_y(portrait_subtitle_style(SUBTITLE_STYLES["clean"]))
+    assert clean_y <= 1249  # the clean band (~1248)
+    for name in ("bold", "box", "accent"):
+        portrait = portrait_subtitle_style(SUBTITLE_STYLES[name])
+        assert lowest_line_y(portrait) <= 1249, name
+        assert margin_v(portrait) >= margin_v(
+            portrait_subtitle_style(SUBTITLE_STYLES["clean"])) - 1, name
+    # Landscape styles are untouched (raw MarginV unchanged).
+    assert margin_v(SUBTITLE_STYLES["bold"]) == 56
+
+
 def test_loudnorm_pass_resamples_to_48k(tmp_path, monkeypatch):
     from backend.services import publish_export as pe
 

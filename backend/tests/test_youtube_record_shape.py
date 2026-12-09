@@ -11,7 +11,9 @@ from backend.services import youtube_performance as perf
 from backend.services import youtube_publish_service as svc
 from backend.services import youtube_stats as ystats
 
-NOW = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
+# Real-now-relative so "future scheduled" fixtures stay in the future
+# whenever the suite runs (a fixed date becomes a past date-bomb).
+NOW = datetime.now(timezone.utc)
 
 
 def make_record(i):

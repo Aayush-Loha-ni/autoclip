@@ -409,7 +409,7 @@ def _display_units(text: str) -> float:
 def _split_caption_chunks(
     text: str,
     *,
-    language: str = 'zh',
+    language: str = 'en',
     max_zh_units: float = 13.5,
     max_en_words: int = 6,
     max_en_chars: int = 32,
@@ -486,7 +486,7 @@ def resegment_srt_for_shorts(
     srt_path: Path,
     out_path: Path | None = None,
     *,
-    language: str = 'zh',
+    language: str = 'en',
     max_zh_units: float = 13.5,
     max_en_words: int = 6,
     max_en_chars: int = 32,

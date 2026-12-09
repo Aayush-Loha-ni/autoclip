@@ -753,7 +753,7 @@ def resegment_atomic_short_captions(
     srt_path: Path,
     out_path: Path | None = None,
     *,
-    language: str = "zh",
+    language: str = "en",
     max_zh_units: float = 12.5,
     max_en_words: int = 5,
     max_en_chars: int = 26,

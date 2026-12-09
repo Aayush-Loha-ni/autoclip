@@ -148,8 +148,8 @@ def test_publish_clip_builds_multipart_and_writes_record(data_dir, monkeypatch):
         extra={"privacy_level": "SELF_ONLY", "youtube_notify_subscribers": False, "user": "should-be-ignored"},
     ), config=cfg, session=session)
 
-    # 预设按平台自动选，导出走的是既有 export_clip
-    assert calls["export"].preset == "shorts" and calls["export"].clip_id == "2"
+    # 预设按平台自动选（混合平台规则：youtube+tiktok -> douyin），导出走既有 export_clip
+    assert calls["export"].preset == "douyin" and calls["export"].clip_id == "2"
 
     method, url, kw = session.calls[0]
     assert method == "POST" and url == "https://api.example.test/api/upload"
@@ -165,7 +165,7 @@ def test_publish_clip_builds_multipart_and_writes_record(data_dir, monkeypatch):
     assert form["privacy_level"] == "SELF_ONLY" and form["youtube_notify_subscribers"] == "false"
     assert "scheduled_date" not in form
 
-    assert r["ok"] and r["request_id"] == "srv-req-1" and r["preset"] == "shorts" and r["export_warnings"]
+    assert r["ok"] and r["request_id"] == "srv-req-1" and r["preset"] == "douyin" and r["export_warnings"]
     records = up.list_records("p1")
     assert len(records) == 1 and records[0]["request_id"] == "srv-req-1" and records[0]["platforms"] == ["tiktok", "youtube"]
 

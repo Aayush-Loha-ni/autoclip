@@ -165,7 +165,8 @@ _VIDEO_JSON = {"id": "VID1",
 
 
 class UploadTests(unittest.TestCase):
-    def _run_upload(self, data_dir, put_effects, readback_privacy="public"):
+    def _run_upload(self, data_dir, put_effects, readback_privacy="public",
+                    contains_synthetic_media=False):
         _test_config(data_dir)
         clip = Path(data_dir) / "clip.mp4"
         clip.write_bytes(b"abcdefghij")  # 10 bytes, one chunk either way
@@ -179,6 +180,7 @@ class UploadTests(unittest.TestCase):
                 mock.patch.object(time, "sleep") as msleep:
             result = upload_file(
                 data_dir, clip, "Title", "Desc", ["a", "b"], privacy="public",
+                contains_synthetic_media=contains_synthetic_media,
                 on_progress=lambda sent, total: progress.append((sent, total)))
         return result, progress, mpost, mput, msleep
 
@@ -240,6 +242,50 @@ class UploadTests(unittest.TestCase):
                                           readback_privacy="private")
             self.assertTrue(result["kept_private"])
             self.assertEqual(result["privacy"], "private")
+
+    def test_synthetic_followup_update_verified(self):
+        with tempfile.TemporaryDirectory() as d:
+            update_ok = _FakeResponse(200, {"id": "VID1", "status": {
+                "privacyStatus": "public", "selfDeclaredMadeForKids": False,
+                "containsSyntheticMedia": True}})
+            result, _, _, mput, _ = self._run_upload(
+                d, [_FakeResponse(200, _VIDEO_JSON), update_ok],
+                contains_synthetic_media=True)
+            self.assertTrue(result["contains_synthetic_media"])
+            self.assertTrue(result["synthetic_media_verified"])
+            # Second PUT is the videos.update re-sending the full status.
+            upd = mput.call_args_list[1]
+            self.assertEqual(upd.args[0], f"{API_URL}/videos")
+            self.assertEqual(upd.kwargs["params"], {"part": "status"})
+            body = upd.kwargs["json"]
+            self.assertEqual(body["id"], "VID1")
+            self.assertTrue(body["status"]["containsSyntheticMedia"])
+            self.assertEqual(body["status"]["privacyStatus"], "public")
+            self.assertIn("selfDeclaredMadeForKids", body["status"])
+
+    def test_synthetic_followup_retries_5xx_then_verified(self):
+        with tempfile.TemporaryDirectory() as d:
+            update_ok = _FakeResponse(200, {"id": "VID1", "status": {
+                "containsSyntheticMedia": True}})
+            result, _, _, mput, msleep = self._run_upload(
+                d, [_FakeResponse(200, _VIDEO_JSON),
+                    _FakeResponse(500, {"error": "boom"}), update_ok],
+                contains_synthetic_media=True)
+            self.assertTrue(result["synthetic_media_verified"])
+            self.assertEqual(mput.call_count, 3)
+            msleep.assert_called_once()
+
+    def test_synthetic_followup_failure_does_not_fail_upload(self):
+        with tempfile.TemporaryDirectory() as d:
+            result, _, _, mput, _ = self._run_upload(
+                d, [_FakeResponse(200, _VIDEO_JSON),
+                    _FakeResponse(400, {"error": {"errors": [{"reason": "badRequest"}],
+                                                  "message": "nope"}})],
+                contains_synthetic_media=True)
+            self.assertEqual(result["video_id"], "VID1")
+            self.assertTrue(result["contains_synthetic_media"])
+            self.assertFalse(result["synthetic_media_verified"])
+            self.assertEqual(mput.call_count, 2)  # chunk + one update attempt
 
     def test_quota_reason_preserved(self):
         with tempfile.TemporaryDirectory() as d:

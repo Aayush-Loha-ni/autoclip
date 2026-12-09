@@ -393,6 +393,8 @@ class ZernioPublishRequest:
     timezone: str | None = None
     visibility: str = "private"
     tiktok_consent: bool = False
+    # Altered/synthetic disclosure intent for YouTube targets (None = auto).
+    contains_synthetic_media: bool | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -600,6 +602,24 @@ def publish_clip(
     if not video_path.exists() or video_path.stat().st_size == 0:
         raise ZernioError(f"成片不存在或为空: {video_path}")
 
+    # No synthetic/altered disclosure field exists in the Zernio payload
+    # (platformSpecificData for YouTube carries only title/visibility), so
+    # for YouTube targets we cannot set it here: record the intended value
+    # and warn loudly instead. An explicit False never suppresses
+    # disclosure when narration was actually applied.
+    narration_applied = bool(export.get("narration_applied"))
+    synthetic_media = bool(getattr(req, "contains_synthetic_media", None)) or narration_applied
+    gateway_warnings: list[str] = []
+    if "youtube" in platforms and synthetic_media:
+        if narration_applied:
+            gateway_warnings.append(
+                "AI narration was applied but this gateway cannot set YouTube's "
+                "Altered-content disclosure — set it manually in YouTube Studio")
+        else:
+            gateway_warnings.append(
+                "Synthetic-media disclosure was requested but this gateway cannot "
+                "set YouTube's Altered-content disclosure — set it manually in YouTube Studio")
+
     public_url = _upload_presigned_video(http, cfg, video_path)
     content = (req.description or title).strip() or title
     payload: dict[str, Any] = {
@@ -665,6 +685,7 @@ def publish_clip(
         "submitted_at": datetime.now(UTC).isoformat(),
         "status": status,
         "results": results,
+        **({"contains_synthetic_media": synthetic_media} if "youtube" in platforms else {}),
     }
     record_warning: str | None = None
     try:
@@ -686,9 +707,14 @@ def publish_clip(
         "status": status,
         "results": results,
         "strategy_id": clip.get("strategy_id") or default_strategy_for_transport(platforms).id,
+        **({"contains_synthetic_media": synthetic_media} if "youtube" in platforms else {}),
     }
+    if gateway_warnings:
+        out["warnings"] = gateway_warnings
     if record_warning:
         out["warning"] = record_warning
+    elif gateway_warnings:
+        out["warning"] = gateway_warnings[0]
     return out
 
 
