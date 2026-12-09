@@ -2,13 +2,12 @@
 视频处理工具
 """
 import subprocess
-import json
 import logging
 import re
 import uuid
 from typing import List, Dict, Optional
 from pathlib import Path
-from .ffmpeg_utils import get_ffmpeg_path, get_ffprobe_path
+from .ffmpeg_utils import get_ffmpeg_path
 
 # 修复导入问题
 try:
@@ -359,46 +358,6 @@ class VideoProcessor:
         except Exception as e:
             logger.error(f"提取缩略图异常: {str(e)}")
             return False
-    
-    @staticmethod
-    def get_video_info(video_path: Path) -> Dict:
-        """
-        获取视频信息
-        
-        Args:
-            video_path: 视频文件路径
-            
-        Returns:
-            视频信息字典
-        """
-        try:
-            ffprobe_bin = get_ffprobe_path()
-            cmd = [
-                ffprobe_bin,
-                '-v', 'quiet',
-                '-print_format', 'json',
-                '-show_format',
-                '-show_streams',
-                str(video_path)
-            ]
-            
-            result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='ignore')
-            
-            if result.returncode == 0:
-                info = json.loads(result.stdout)
-                return {
-                    'duration': float(info['format']['duration']),
-                    'size': int(info['format']['size']),
-                    'bitrate': int(info['format']['bit_rate']),
-                    'streams': info['streams']
-                }
-            else:
-                logger.error(f"获取视频信息失败: {result.stderr}")
-                return {}
-                
-        except Exception as e:
-            logger.error(f"获取视频信息异常: {str(e)}")
-            return {}
     
     def batch_extract_clips_by_id(self, input_video: Path, clips_data: List[Dict]) -> Dict[str, Path]:
         """Batch-extract clips, returning the exact {clip_id: path} map for collection building."""

@@ -12,25 +12,28 @@ import io
 import json
 import logging
 import os
-import re
 import threading
 import time
 import urllib.parse
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone, tzinfo
+from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
+from zoneinfo import available_timezones
 
 import requests
 
 from backend.services.publish_common import (
+    GMT_OFFSET_RE,
+    UTC_ZONE_NAMES,
     PublishJobStore,
     atomic_write_json,
     clear_secret_json,
     read_secret_json,
+    resolve_schedule_zone,
+    tz_database_present,
     write_secret_json,
 )
 
@@ -414,49 +417,20 @@ def verify_cookie(raw: str, session: requests.Session | None = None) -> dict[str
 
 
 _available_timezones_orig = available_timezones
-_UTC_ZONE_NAMES = frozenset({
-    "utc", "etc/utc", "gmt", "etc/gmt", "universal", "etc/universal",
-    "zulu", "etc/zulu", "gmt0",
-})
-_GMT_OFFSET_RE = re.compile(r"^(?:etc/)?gmt([+-]?\d{1,2})?$", re.IGNORECASE)
+_UTC_ZONE_NAMES = UTC_ZONE_NAMES
+_GMT_OFFSET_RE = GMT_OFFSET_RE
 
 
 def _tz_database_present() -> bool:
-    # Honor a monkeypatched available_timezones (module attr or zoneinfo's).
-    fn = globals().get("available_timezones")
-    if fn is not None and fn is not _available_timezones_orig:
-        return bool(fn())
-    import zoneinfo
-    return bool(zoneinfo.available_timezones())
+    return tz_database_present(globals().get("available_timezones"))
 
 
 def _resolve_schedule_zone(zone_name: str) -> tzinfo:
-    if zone_name.strip().lower() in _UTC_ZONE_NAMES:
-        return timezone.utc
-    gmt_match = _GMT_OFFSET_RE.match(zone_name.strip())
-    if gmt_match:
-        # POSIX sign inversion: Etc/GMT+5 is UTC-5, Etc/GMT-5 is UTC+5.
-        gmt_hours = int(gmt_match.group(1) or 0)
-        if gmt_hours == 0:
-            return timezone.utc
-        try:
-            return timezone(timedelta(hours=-gmt_hours))
-        except ValueError as exc:
-            raise BilibiliError(f"不认识的时区: {zone_name}") from exc
-    try:
-        return ZoneInfo(zone_name)
-    except ZoneInfoNotFoundError as exc:
-        # Only fall back when the tz database is actually absent (bare
-        # Windows, no tzdata): mirror youtube_publish_service's local-offset
-        # fallback. An unknown key with a present database stays an error.
-        if _tz_database_present():
-            raise BilibiliError(f"不认识的时区: {zone_name}") from exc
-        try:
-            return datetime.now().astimezone().tzinfo or timezone.utc
-        except Exception as exc2:  # noqa: BLE001 - keep the clear error below
-            raise BilibiliError(f"不认识的时区: {zone_name}") from exc2
-    except Exception as exc:
-        raise BilibiliError(f"不认识的时区: {zone_name}") from exc
+    return resolve_schedule_zone(
+        zone_name,
+        make_error=BilibiliError,
+        database_present=_tz_database_present,
+    )
 
 
 def schedule_unix(scheduled_date: str | None, timezone_name: str | None, now: float | None = None) -> int | None:

@@ -8,9 +8,11 @@ import os
 from pathlib import Path
 import re
 import threading
+from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any, Callable
 import uuid
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from backend.core.secret_store import decrypt_fields, encrypt_fields
 
@@ -197,3 +199,92 @@ class PublishJobStore:
                 remember_fn(job)
             return job, True
         return job, False
+
+
+# --- shared timezone / HTTP-response helpers for the platform publishers ---
+
+_available_timezones_orig = available_timezones
+UTC_ZONE_NAMES = frozenset({
+    "utc", "etc/utc", "gmt", "etc/gmt", "universal", "etc/universal",
+    "zulu", "etc/zulu", "gmt0",
+})
+GMT_OFFSET_RE = re.compile(r"^(?:etc/)?gmt([+-]?\d{1,2})?$", re.IGNORECASE)
+
+
+def tz_database_present(available_timezones_fn=None) -> bool:
+    # Honor a monkeypatched available_timezones (module attr or zoneinfo's).
+    if available_timezones_fn is not None and available_timezones_fn is not _available_timezones_orig:
+        return bool(available_timezones_fn())
+    import zoneinfo
+
+    return bool(zoneinfo.available_timezones())
+
+
+def resolve_schedule_zone(
+    tz_name: str,
+    *,
+    make_error: Callable[[str], Exception],
+    database_present: Callable[[], bool] | None = None,
+) -> tzinfo:
+    if tz_name.strip().lower() in UTC_ZONE_NAMES:
+        return timezone.utc
+    gmt_match = GMT_OFFSET_RE.match(tz_name.strip())
+    if gmt_match:
+        # POSIX sign inversion: Etc/GMT+5 is UTC-5, Etc/GMT-5 is UTC+5.
+        gmt_hours = int(gmt_match.group(1) or 0)
+        if gmt_hours == 0:
+            return timezone.utc
+        try:
+            return timezone(timedelta(hours=-gmt_hours))
+        except ValueError as exc:
+            raise make_error(f"不认识的时区: {tz_name}") from exc
+    try:
+        return ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError as exc:
+        # Only fall back when the tz database is actually absent (bare
+        # Windows, no tzdata): local-offset fallback. An unknown key with a
+        # present database stays an error.
+        present = database_present or tz_database_present
+        if present():
+            raise make_error(f"不认识的时区: {tz_name}") from exc
+        try:
+            return datetime.now().astimezone().tzinfo or timezone.utc
+        except Exception as exc2:  # noqa: BLE001 - keep the clear error below
+            raise make_error(f"不认识的时区: {tz_name}") from exc2
+    except ValueError as exc:
+        raise make_error(f"不认识的时区: {tz_name}") from exc
+
+
+def http_url(value: Any) -> str | None:
+    if isinstance(value, str) and value.startswith(("http://", "https://")):
+        return value
+    return None
+
+
+def raise_for_response(
+    resp: Any,
+    what: str,
+    *,
+    error_cls: Callable[..., Exception],
+    unauthorized_msg: str = "",
+    extract_message: Callable[[Any], str | None] | None = None,
+    raw_limit: int = 500,
+    check_success: bool = True,
+    wrap_non_dict: bool = False,
+    non_2xx_is_error: bool = False,
+) -> Any:
+    try:
+        payload = resp.json()
+    except ValueError:
+        payload = {"raw": (resp.text or "")[:raw_limit]}
+    if resp.status_code >= 400 or (non_2xx_is_error and not 200 <= resp.status_code < 300):
+        msg = extract_message(payload) if extract_message else None
+        if resp.status_code == 401:
+            msg = msg or unauthorized_msg
+        raise error_cls(f"{what}失败（HTTP {resp.status_code}）: {msg or payload}", resp.status_code, payload)
+    if check_success and isinstance(payload, dict) and payload.get("success") is False:
+        msg = extract_message(payload) if extract_message else None
+        raise error_cls(f"{what}失败: {msg or payload}", resp.status_code, payload)
+    if wrap_non_dict:
+        return payload if isinstance(payload, dict) else {"data": payload}
+    return payload

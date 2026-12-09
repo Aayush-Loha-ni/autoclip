@@ -20,10 +20,16 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
+from zoneinfo import available_timezones
 
 from backend.services import youtube_publisher as core
-from backend.services.publish_common import atomic_write_json
+from backend.services.publish_common import (
+    GMT_OFFSET_RE,
+    UTC_ZONE_NAMES,
+    atomic_write_json,
+    resolve_schedule_zone,
+    tz_database_present,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -308,55 +314,25 @@ def _read_job(job_id: str) -> dict[str, Any] | None:
 
 
 _available_timezones_orig = available_timezones
-_UTC_ZONE_NAMES = frozenset({
-    "utc", "etc/utc", "gmt", "etc/gmt", "universal", "etc/universal",
-    "zulu", "etc/zulu", "gmt0",
-})
-_GMT_OFFSET_RE = re.compile(r"^(?:etc/)?gmt([+-]?\d{1,2})?$", re.IGNORECASE)
+_UTC_ZONE_NAMES = UTC_ZONE_NAMES
+_GMT_OFFSET_RE = GMT_OFFSET_RE
 
 
 def _tz_database_present() -> bool:
-    # Honor a monkeypatched available_timezones (module attr or zoneinfo's).
-    fn = globals().get("available_timezones")
-    if fn is not None and fn is not _available_timezones_orig:
-        return bool(fn())
-    import zoneinfo
-
-    return bool(zoneinfo.available_timezones())
+    return tz_database_present(globals().get("available_timezones"))
 
 
 def _parse_publish_at(scheduled_date: str, tz_name: str | None) -> datetime:
     raw = scheduled_date.strip()
     dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     if dt.tzinfo is None:
-        tzinfo = None
-        if tz_name:
-            if tz_name.strip().lower() in _UTC_ZONE_NAMES:
-                tzinfo = timezone.utc
-            else:
-                gmt_match = _GMT_OFFSET_RE.match(tz_name.strip())
-                if gmt_match:
-                    # POSIX sign inversion: Etc/GMT+5 is UTC-5, Etc/GMT-5 is UTC+5.
-                    gmt_hours = int(gmt_match.group(1) or 0)
-                    if gmt_hours == 0:
-                        tzinfo = timezone.utc
-                    else:
-                        try:
-                            tzinfo = timezone(timedelta(hours=-gmt_hours))
-                        except ValueError as exc:
-                            raise ValueError(f"不认识的时区: {tz_name}") from exc
-                else:
-                    try:
-                        tzinfo = ZoneInfo(tz_name)
-                    except ZoneInfoNotFoundError as exc:
-                        # Only fall back when the tz database is actually absent
-                        # (bare Windows, no tzdata): mirror the gateway publishers.
-                        # An unknown key with a present database stays an error.
-                        if _tz_database_present():
-                            raise ValueError(f"不认识的时区: {tz_name}") from exc
-                        tzinfo = None
-                    except ValueError as exc:
-                        raise ValueError(f"不认识的时区: {tz_name}") from exc
+        tzinfo = (
+            resolve_schedule_zone(
+                tz_name, make_error=ValueError, database_present=_tz_database_present
+            )
+            if tz_name
+            else None
+        )
         dt = dt.replace(tzinfo=tzinfo or datetime.now().astimezone().tzinfo or timezone.utc)
     return dt
 

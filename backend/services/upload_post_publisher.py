@@ -38,7 +38,9 @@ from backend.services.publish_common import (
     PublishJobStore,
     atomic_write_json,
     clear_secret_json,
+    http_url as _http_url,
     publisher_user_agent,
+    raise_for_response,
     read_secret_json,
     validate_https_base_url,
     write_secret_json,
@@ -182,22 +184,12 @@ def _payload_message(payload: Any) -> str | None:
 
 
 def _raise_for_response(resp: Any, what: str) -> dict[str, Any]:
-    try:
-        payload = resp.json()
-    except ValueError:
-        payload = {"raw": (resp.text or "")[:500]}
-    if resp.status_code < 200 or resp.status_code >= 300:
-        msg = _payload_message(payload)
-        if resp.status_code == 401:
-            msg = msg or "API Key 无效或已过期"
-        raise UploadPostError(f"{what}失败（HTTP {resp.status_code}）: {msg or payload}", resp.status_code, payload)
-    if isinstance(payload, dict) and payload.get("success") is False:
-        raise UploadPostError(
-            f"{what}失败: {_payload_message(payload) or payload}",
-            resp.status_code,
-            payload,
-        )
-    return payload if isinstance(payload, dict) else {"data": payload}
+    return raise_for_response(
+        resp, what, error_cls=UploadPostError,
+        unauthorized_msg="API Key 无效或已过期",
+        extract_message=_payload_message,
+        wrap_non_dict=True, non_2xx_is_error=True,
+    )
 
 
 def verify_api_key(config: UploadPostConfig | None = None, session: requests.Session | None = None) -> dict[str, Any]:
@@ -617,12 +609,6 @@ def publish_clip(req: PublishRequest, config: UploadPostConfig | None = None,
         "status": record["status"],
         "hint": "用 get_status(request_id) 查看各平台结果。处理中大约每 10 秒查一次。",
     }
-
-
-def _http_url(value: Any) -> str | None:
-    if isinstance(value, str) and value.startswith(("http://", "https://")):
-        return value
-    return None
 
 
 def _parse_results(rows: Any) -> list[dict[str, Any]]:

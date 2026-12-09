@@ -111,15 +111,6 @@ _lock = threading.RLock()
 _API_OFF = ("The YouTube Data API v3 isn't turned on in your Google Cloud project. Turn it on "
             "under APIs & Services, Library, wait a minute, and try again.")
 
-# Refusals that will refuse every upload after this one too, today. There is
-# no queue here to halt, but ``UploadError.reason`` carries the reason so a
-# caller/job runner can stop a batch the same way.
-_HALTING = ("quotaExceeded", "uploadLimitExceeded", "youtubeSignupRequired",
-            "accessNotConfigured", "SERVICE_DISABLED", "insufficientPermissions")
-# Of those, the ones about the Google project rather than one channel.
-_PROJECT_WIDE = ("quotaExceeded", "accessNotConfigured", "SERVICE_DISABLED")
-
-
 class NotConnected(Exception):
     """No usable YouTube sign-in: never connected, withdrawn, or expired."""
 
@@ -127,7 +118,7 @@ class NotConnected(Exception):
 class UploadError(Exception):
     """An upload (or token/channel call) YouTube refused, with a message a
     person can act on. ``reason`` is Google's machine-readable reason, e.g.
-    ``quotaExceeded``; check it against ``_HALTING`` to abandon a batch."""
+    ``quotaExceeded``."""
 
     def __init__(self, message: str, reason: str = "") -> None:
         super().__init__(message)
@@ -745,7 +736,7 @@ def upload_file(data_dir: DataDir, path: Union[str, Path], title: str,
 
     Raises ``NotConnected``, ``ValueError`` (metadata, from
     ``build_metadata``) or ``UploadError`` (whose ``.reason`` is Google's
-    reason -- see ``_HALTING`` for batch-stopping reasons).
+    machine-readable reason).
     """
     meta = build_metadata(title, description, tags, privacy, publish_at,
                           made_for_kids, category, contains_synthetic_media)

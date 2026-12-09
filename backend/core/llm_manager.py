@@ -517,46 +517,6 @@ class LLMManager:
             return self.settings.get(key_name, "")
         return None
     
-    def update_settings(self, new_settings: Dict[str, Any]):
-        """更新设置"""
-        with _settings_lock:
-            self.settings.update(new_settings)
-            self._save_settings()
-            self._initialize_provider()
-    
-    def set_provider(self, provider_type: ProviderType, api_key: str, model_name: str,
-                     base_url: Optional[str] = None):
-        """设置提供商"""
-        try:
-            # 更新设置
-            provider_settings = {
-                "llm_provider": provider_type.value,
-                "model_name": model_name
-            }
-            
-            # 更新对应提供商的API密钥
-            key_mapping = {
-                ProviderType.DASHSCOPE: "dashscope_api_key",
-                ProviderType.OPENAI: "openai_api_key",
-                ProviderType.GEMINI: "gemini_api_key",
-                ProviderType.SILICONFLOW: "siliconflow_api_key",
-            }
-            
-            key_name = key_mapping.get(provider_type)
-            if key_name:
-                provider_settings[key_name] = api_key
-            if provider_type == ProviderType.OPENAI and base_url is not None:
-                provider_settings["openai_base_url"] = base_url
-
-            # update_settings 会保存并重新初始化 current_provider
-            self.update_settings(provider_settings)
-            
-            logger.info("已切换到%s提供商，模型: %s", provider_type.value, sanitize_model(model_name))
-            
-        except Exception as e:
-            logger.error("设置提供商失败: %s", sanitize_exception_text(e))
-            raise log_safe_exception(e) from None
-    
     def _analysis_endpoint(self, route: _CallRoute) -> tuple[str, str, str]:
         """Catalog slug, base URL, and key for one text-model substitution. The key is not logged."""
         from backend.core.model_recovery import analysis_catalog

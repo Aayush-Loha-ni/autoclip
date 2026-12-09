@@ -31,6 +31,7 @@ from backend.services.publish_common import (
     PublishJobStore,
     clear_secret_json,
     publisher_user_agent,
+    raise_for_response,
     read_secret_json,
     write_secret_json,
 )
@@ -137,16 +138,12 @@ _user_agent = publisher_user_agent
 
 
 def _raise_for_response(resp: requests.Response, what: str) -> dict[str, Any]:
-    try:
-        payload = resp.json()
-    except ValueError:
-        payload = {"raw": (resp.text or "")[:400]}
-    if resp.status_code >= 400:
-        msg = payload.get("message") or payload.get("error") if isinstance(payload, dict) else None
-        if resp.status_code == 401:
-            msg = msg or "Bluesky Handle 或 App Password 无效"
-        raise BlueskyError(f"{what}失败（HTTP {resp.status_code}）: {msg or payload}", resp.status_code, payload)
-    return payload if isinstance(payload, dict) else {"data": payload}
+    return raise_for_response(
+        resp, what, error_cls=BlueskyError,
+        unauthorized_msg="Bluesky Handle 或 App Password 无效",
+        extract_message=lambda payload: (payload.get("message") or payload.get("error")) if isinstance(payload, dict) else None,
+        raw_limit=400, check_success=False, wrap_non_dict=True,
+    )
 
 
 def _extract_pds_from_diddoc(did_doc: Any, fallback: str) -> str:

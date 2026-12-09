@@ -3,21 +3,8 @@
 """
 import json
 import logging
-import re
 from typing import List, Dict, Any, Optional
 from pathlib import Path
-
-# 修复导入问题
-try:
-    from ..core.shared_config import CHUNK_SIZE
-except ImportError:
-    # 如果相对导入失败，尝试绝对导入
-    import sys
-    from pathlib import Path
-    backend_path = Path(__file__).parent.parent
-    if str(backend_path) not in sys.path:
-        sys.path.insert(0, str(backend_path))
-    from core.shared_config import CHUNK_SIZE
 
 import pysrt
 
@@ -25,59 +12,7 @@ logger = logging.getLogger(__name__)
 
 class TextProcessor:
     """文本处理工具类"""
-    
-    @staticmethod
-    def chunk_text(text: str, chunk_size: int = CHUNK_SIZE) -> List[str]:
-        """
-        将长文本按指定大小分块
-        
-        Args:
-            text: 输入文本
-            chunk_size: 分块大小
-            
-        Returns:
-            文本块列表
-        """
-        if len(text) <= chunk_size:
-            return [text]
-        
-        chunks = []
-        current_chunk = ""
-        
-        # 按段落分割
-        paragraphs = text.split('\n')
-        
-        for paragraph in paragraphs:
-            # 如果当前块加上新段落不超过限制，则添加
-            if len(current_chunk) + len(paragraph) + 1 <= chunk_size:
-                current_chunk += paragraph + '\n'
-            else:
-                # 如果当前块不为空，保存它
-                if current_chunk.strip():
-                    chunks.append(current_chunk.strip())
-                
-                # 如果单个段落就超过限制，需要进一步分割
-                if len(paragraph) > chunk_size:
-                    # 按句子分割
-                    sentences = re.split(r'[。！？]', paragraph)
-                    temp_chunk = ""
-                    for sentence in sentences:
-                        if len(temp_chunk) + len(sentence) + 1 <= chunk_size:
-                            temp_chunk += sentence + "。"
-                        else:
-                            if temp_chunk:
-                                chunks.append(temp_chunk.strip())
-                            temp_chunk = sentence + "。"
-                    current_chunk = temp_chunk
-                else:
-                    current_chunk = paragraph + '\n'
-        
-        # 添加最后一个块
-        if current_chunk.strip():
-            chunks.append(current_chunk.strip())
-        
-        return chunks
-    
+
     @staticmethod
     def limit_srt_chunk_size(chunks: List[Dict], max_chars: int) -> List[Dict]:
         """按设置限制模型输入字符数；保留完整字幕 cue 和绝对时间轴。"""
@@ -265,39 +200,6 @@ class TextProcessor:
             return []
     
     @staticmethod
-    def extract_text_by_time_range(text: str, srt_data: List[Dict], 
-                                  start_time: str, end_time: str) -> str:
-        """
-        根据时间范围从文本中提取对应内容
-        
-        Args:
-            text: 完整文本
-            srt_data: SRT字幕数据
-            start_time: 开始时间 (格式: "00:01:25")
-            end_time: 结束时间 (格式: "00:02:53")
-            
-        Returns:
-            对应时间范围的文本内容
-        """
-        # 找到时间范围内的字幕
-        target_subtitles = []
-        
-        for sub in srt_data:
-            sub_start = sub['start_time']
-            sub_end = sub['end_time']
-            
-            # 检查时间重叠
-            if (sub_start <= end_time and sub_end >= start_time):
-                target_subtitles.append(sub)
-        
-        # 提取对应的文本
-        extracted_text = ""
-        for sub in target_subtitles:
-            extracted_text += sub['text'] + " "
-        
-        return extracted_text.strip()
-    
-    @staticmethod
     def time_to_seconds(time_str: str) -> float:
         """
         将SRT时间字符串（HH:MM:SS,mmm）转换为秒数
@@ -320,19 +222,3 @@ class TextProcessor:
             return h * 3600 + m * 60 + s + ms / 1000.0
         
         raise ValueError(f"无效的时间格式: {time_str}")
-    
-    @staticmethod
-    def seconds_to_time(seconds: float) -> str:
-        """
-        将秒数转换为时间字符串
-        
-        Args:
-            seconds: 秒数
-            
-        Returns:
-            时间字符串 (格式: "00:01:25")
-        """
-        hours = int(seconds // 3600)
-        minutes = int((seconds % 3600) // 60)
-        secs = int(seconds % 60)
-        return f"{hours:02d}:{minutes:02d}:{secs:02d}"

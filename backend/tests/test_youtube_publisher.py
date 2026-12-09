@@ -1,7 +1,7 @@
 ﻿# -*- coding: utf-8 -*-
 """Tests for backend.services.youtube_publisher (mocked HTTP, no network)."""
 from backend.services.youtube_publisher import *  # noqa: F401,F403
-from backend.services.youtube_publisher import _HALTING, _access_token, _explain, _google_error, _resume_offset  # noqa: F401
+from backend.services.youtube_publisher import _access_token, _explain, _google_error, _resume_offset  # noqa: F401
 import tempfile  # noqa: E402
 import unittest  # noqa: E402
 from unittest import mock  # noqa: E402
@@ -429,6 +429,5 @@ class UploadTests(unittest.TestCase):
                 self._run_upload(d, [quota])
             self.assertEqual(cm.exception.reason, "quotaExceeded")
             self.assertIn("midnight Pacific", str(cm.exception))
-            self.assertIn("quotaExceeded", _HALTING)
 
 
