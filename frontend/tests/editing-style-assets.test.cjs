@@ -47,6 +47,14 @@ test('remote catalog media routes through the backend proxy; local assets untouc
     `http://127.0.0.1:9/api/v1/studio/templates/remote-media?url=${encodeURIComponent(remote)}`,
   )
   assert.equal(client.remoteTemplateMediaUrl(remote), client.resolveTemplateAssetUrl(remote))
+  // Non-loopback http must never load raw (the backend proxy is https-only); loopback http passes through.
+  assert.equal(client.resolveTemplateAssetUrl('http://192.168.1.5/x.jpg'), null)
+  assert.equal(client.resolveTemplateAssetUrl('http://example.com/x.jpg'), null)
+  assert.equal(client.resolveTemplateAssetUrl('http://127.0.0.1:8000/x.jpg'), 'http://127.0.0.1:8000/x.jpg')
+  assert.equal(client.resolveTemplateAssetUrl('http://localhost:8000/x.jpg'), 'http://localhost:8000/x.jpg')
+  assert.equal(client.resolveTemplateAssetUrl('http://[::1]:8000/x.jpg'), 'http://[::1]:8000/x.jpg')
+  assert.equal(client.resolveTemplateAssetUrl('http://127.5.0.9/x.jpg'), 'http://127.5.0.9/x.jpg')
+  assert.equal(client.resolveTemplateAssetUrl('http://[::1'), null)
   // Installed/local asset_prefix paths keep resolving against the API base, never the proxy.
   const local = '/api/v1/studio/templates/x/assets/poster.webp'
   assert.equal(client.resolveTemplateAssetUrl(local), 'http://127.0.0.1:9/api/v1/studio/templates/x/assets/poster.webp')

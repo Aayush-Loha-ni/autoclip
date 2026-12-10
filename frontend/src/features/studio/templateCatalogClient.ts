@@ -97,7 +97,16 @@ export function remoteTemplateMediaUrl(url: string): string {
 export function resolveTemplateAssetUrl(url: string | null | undefined): string | null {
   if (!url) return null
   if (/^https:\/\//i.test(url)) return remoteTemplateMediaUrl(url)
-  if (/^https?:\/\//i.test(url)) return url
+  if (/^http:\/\//i.test(url)) {
+    // Only loopback http passes through (backend-test catalogs); other http must not load raw.
+    try {
+      const host = new URL(url).hostname.toLowerCase()
+      return host === 'localhost' || host === '::1' || host === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ? url : null
+    } catch {
+      return null
+    }
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith('//')) return null
   if (url.startsWith('/api/v1/')) return buildApiUrl(url.slice('/api/v1'.length))
   return buildApiUrl(url)
 }

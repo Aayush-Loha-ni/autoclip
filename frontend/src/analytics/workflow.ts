@@ -306,7 +306,11 @@ let pageFlushArmed = false
 function armPageFlush(): void {
   if (pageFlushArmed || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
   pageFlushArmed = true
-  const flush = (): void => { for (const tracker of pageFlushTrackers) tracker.flushContexts() }
+  const flush = (): void => {
+    for (const tracker of pageFlushTrackers) {
+      try { tracker.flushContexts() } catch { /* best effort: one tracker must not skip the others */ }
+    }
+  }
   window.addEventListener('pagehide', flush)
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', () => {

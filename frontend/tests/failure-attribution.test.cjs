@@ -420,4 +420,22 @@ test('pagehide and visibilitychange(hidden) flush batched contexts; listener reg
   assert.equal(writes, 2) // hidden flushed the pending debounce
   t.clear()
 })
+
+test('a throwing tracker does not skip later trackers on pagehide flush', () => {
+  const pagehide = []
+  const fakeWindow = { addEventListener: (ev, fn) => { if (ev === 'pagehide') pagehide.push(fn) } }
+  const wf = loadTs(path.join(__dirname, '../src/analytics/workflow.ts'), {
+    __globals: { window: fakeWindow, document: { visibilityState: 'visible', hidden: false, addEventListener() {} } },
+  })
+  const store = new Map(); let writes = 0
+  const storage = { getItem: k => store.get(k) ?? null, removeItem: k => store.delete(k), setItem: (k, v) => { writes += 1; store.set(k, v) } }
+  const bad = new wf.WorkflowTracker(storage, () => true, () => true)
+  bad.flushContexts = () => { throw new Error('boom') }
+  const good = new wf.WorkflowTracker(storage, () => true, () => true)
+  good.rememberProject('p1', { material_origin: 'user' })
+  assert.equal(writes, 0)
+  for (const fn of pagehide) fn() // must not throw, and must still flush the later tracker
+  assert.equal(writes, 1)
+  good.clear()
+})
 })()
