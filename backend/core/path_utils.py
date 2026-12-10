@@ -15,6 +15,10 @@ DESKTOP_TRUE_VALUES = {"1", "true", "yes", "on"}
 _SAFE_PROJECT_ID = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 
 
+class ProjectIdError(ValueError):
+    """Invalid project id (route layer maps this to 400, not 500)."""
+
+
 def is_desktop_mode() -> bool:
     """判断当前是否为桌面运行模式"""
     return (
@@ -67,7 +71,7 @@ def get_output_directory() -> Path:
 def get_project_directory(project_id: str) -> Path:
     """获取项目目录"""
     if not isinstance(project_id, str) or not _SAFE_PROJECT_ID.fullmatch(project_id):
-        raise ValueError(f"invalid project_id: {project_id!r}")
+        raise ProjectIdError(f"invalid project_id: {project_id!r}")
     project_dir = get_projects_directory() / project_id
     project_dir.mkdir(parents=True, exist_ok=True)
     return project_dir

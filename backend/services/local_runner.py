@@ -160,7 +160,9 @@ def configure_llm(override: LLMOverride) -> Dict[str, Any]:
                 settings[key_field] = override.api_key
 
     cli_settings = get_data_directory() / "cli-settings.json"
-    cli_settings.write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
+    from backend.core.secret_store import encrypt_settings_payload
+    from backend.services.publish_common import atomic_write_json
+    atomic_write_json(cli_settings, encrypt_settings_payload(settings), indent=2)
     manager = initialize_llm_manager(cli_settings)
     info = manager.get_current_provider_info()
     if not info.get("available"):

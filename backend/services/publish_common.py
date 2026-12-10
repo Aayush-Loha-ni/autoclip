@@ -45,6 +45,12 @@ def is_valid_job_id(job_id: Any) -> bool:
     return isinstance(job_id, str) and SAFE_JOB_ID.fullmatch(job_id) is not None
 
 
+def validate_safe_segment(value: Any, *, label: str = "id") -> str:
+    if not is_valid_job_id(value):
+        raise ValueError(f"invalid {label}: {value!r}")
+    return value
+
+
 def atomic_write_json(path: Path, payload: Any, *, indent: int | None = None) -> None:
     """Temp file in same dir + fsync + os.replace (mirrors ai_model_settings)."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -208,7 +214,7 @@ UTC_ZONE_NAMES = frozenset({
     "utc", "etc/utc", "gmt", "etc/gmt", "universal", "etc/universal",
     "zulu", "etc/zulu", "gmt0",
 })
-GMT_OFFSET_RE = re.compile(r"^(?:etc/)?gmt([+-]?\d{1,2})?$", re.IGNORECASE)
+GMT_OFFSET_RE = re.compile(r"^(?:etc/)?gmt([+-]?\d+)?$", re.IGNORECASE)
 
 
 def tz_database_present(available_timezones_fn=None) -> bool:

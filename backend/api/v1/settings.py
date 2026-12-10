@@ -473,7 +473,10 @@ async def _load_desktop_settings() -> DesktopSettings:
             try:
                 with open(settings_file, 'r', encoding='utf-8') as f:
                     saved_settings = json.load(f)
-                
+                if isinstance(saved_settings, dict):
+                    from backend.core.secret_store import decrypt_settings_payload
+                    saved_settings = decrypt_settings_payload(saved_settings)
+
                 # 验证并返回保存的设置
                 settings = DesktopSettings(**saved_settings)
                 return settings
@@ -722,6 +725,17 @@ async def test_api_connection(request: TestApiRequest):
 async def update_settings(settings: DesktopSettings):
     """更新设置"""
     try:
+        # Masked round-trip: GET returns mask_secret() values; a PUT echoing
+        # the mask unchanged must not clobber the stored secret with the mask.
+        try:
+            _stored = await _load_desktop_settings()
+            for _field in ApiKeys.model_fields:
+                _incoming = getattr(settings.api.api_keys, _field) or ""
+                _current = getattr(_stored.api.api_keys, _field) or ""
+                if _current and _incoming == ai_models.mask_secret(_current):
+                    setattr(settings.api.api_keys, _field, _current)
+        except Exception:  # noqa: BLE001 - best-effort preserve; write below still validates
+            pass
         config = get_desktop_config()
         
         # 更新配置
@@ -751,7 +765,8 @@ async def update_settings(settings: DesktopSettings):
         # 保存设置到文件 (atomic: a failed write must not truncate the old file)
         settings_file = config.paths.data_dir / "settings.json"
         settings_file.parent.mkdir(parents=True, exist_ok=True)
-        ai_models._atomic_write_json(settings_file, settings.dict())
+        from backend.core.secret_store import encrypt_settings_payload
+        ai_models._atomic_write_json(settings_file, encrypt_settings_payload(settings.dict()))
 
         # 让本进程的 LLM 管理器立刻切到新 provider / base_url / 模型（worker 进程靠 mtime 自动重载）
         try:

@@ -156,6 +156,27 @@ def test_corrupt_chunk_invalidates_step1_on_write_path_resume(tmp_path, monkeypa
     assert pr.has_corrupt_srt_chunks(meta) is False
 
 
+def test_corrupt_manifest_invalidates_step1_on_write_path_resume(tmp_path, monkeypatch):
+    video = _video(tmp_path)
+    srt = _srt(video)
+    meta = _meta(tmp_path)
+    monkeypatch.setattr(pr, 'current_model_stamp', lambda prompt_files=None: {
+        'provider': 'api88', 'model': 'm1', 'prompt_hash': 'abc',
+    })
+    pr.write_stamp(meta, video=video)
+    _write_step(meta, 'step1')
+    _write_step(meta, 'step2')
+    chunks = meta / 'step1_srt_chunks'
+    chunks.mkdir()
+    (chunks / 'manifest.json').write_text('{corrupt manifest', encoding='utf-8')
+
+    assert pr.has_corrupt_srt_chunks(meta) is True
+    decision = pr.decide_resume(video=video, srt=srt, metadata_dir=meta, fresh=False, invalidate=True)
+    assert decision['start_step'] == 'step1'
+    assert decision['reuse_steps'] == frozenset()
+    assert not chunks.exists()
+
+
 def test_model_mismatch_clears_stale_steps_so_retry_is_not_done(tmp_path, monkeypatch):
     """P1 #7: after model change, leftover step2/3/4 must not make a later decide return done.
 

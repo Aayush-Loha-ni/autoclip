@@ -83,8 +83,14 @@ class TrackingInventoryTests(unittest.TestCase):
         self.assertIn("single_os_enum", plan)
 
     def test_current_version_enables_producer_gates(self) -> None:
+        import re
         version = check.app_version(ROOT)
-        self.assertEqual(version, "1.7.2")
+        # Version-agnostic: app_version must read backend.__version__ (no stale literal).
+        backend_version = re.search(
+            r'__version__\s*=\s*["\']([^"\']+)["\']',
+            (ROOT / "backend" / "__init__.py").read_text(encoding="utf-8"),
+        ).group(1)
+        self.assertEqual(version, backend_version)
         self.assertTrue(check.transition_due(version))
         self.assertFalse(check.transition_due("1.5.6"))
         self.assertEqual(check.producer_transition_errors(ROOT), [])

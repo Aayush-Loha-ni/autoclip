@@ -308,48 +308,48 @@ def proofread_srt_in_place(
             corrections = (parsed or {}).get('corrections') if isinstance(parsed, dict) else None
             if not isinstance(corrections, dict):
                 report['error'] = 'invalid_json_response'
-                srt_path.write_text(_format_srt_blocks(blocks), encoding='utf-8')
-                return report
+                logger.warning('proofread batch returned invalid response; applying earlier batches only')
+                break
             merged_corrections.update(corrections)
-
-        for k_raw, new_val in merged_corrections.items():
-            try:
-                idx = int(str(k_raw).strip()) - 1
-            except ValueError:
-                continue
-            if idx < 0 or idx >= len(blocks):
-                continue
-            if not isinstance(new_val, str):
-                report['rejected'][idx + 1] = 'non_string'
-                continue
-            candidate = clean_asr_stutter(re.sub(r'\s+', ' ', new_val).strip())
-            orig = blocks[idx]['text']
-            if not candidate or candidate == orig:
-                continue
-            # Anti-hallucination guard 1: length ratio check
-            if len(orig) >= 8:
-                ratio = len(candidate) / float(len(orig))
-                if ratio < 0.45 or ratio > 2.2:
-                    report['rejected'][idx + 1] = f'length_ratio_out_of_bounds:{ratio:.2f}'
-                    continue
-            elif len(candidate) > max(24, len(orig) * 3):
-                report['rejected'][idx + 1] = 'short_cue_expansion'
-                continue
-            # Anti-hallucination guard 2: never leave/introduce Hangul gibberish or JSON artifacts
-            if _HANGUL_RE.search(candidate) and not _HANGUL_RE.search(str(title or '')):
-                report['rejected'][idx + 1] = 'residual_hangul'
-                continue
-            if any(tok in candidate for tok in ('```', '{"', '"}')):
-                report['rejected'][idx + 1] = 'artifact_tokens'
-                continue
-
-            blocks[idx]['text'] = candidate
-            report['applied'][idx + 1] = {'before': blocks[idx]['orig_text'], 'after': candidate}
     except (JobDurationExceeded, ProjectDeleted):
         raise
     except Exception as exc:  # noqa: BLE001
-        logger.warning('proofread_srt_in_place LLM failed (%s); falling back to stutter-cleaned SRT', exc)
+        logger.warning('proofread_srt_in_place LLM failed (%s); applying earlier batches only', exc)
         report['error'] = f'{type(exc).__name__}: {exc}'
+
+    for k_raw, new_val in merged_corrections.items():
+        try:
+            idx = int(str(k_raw).strip()) - 1
+        except ValueError:
+            continue
+        if idx < 0 or idx >= len(blocks):
+            continue
+        if not isinstance(new_val, str):
+            report['rejected'][idx + 1] = 'non_string'
+            continue
+        candidate = clean_asr_stutter(re.sub(r'\s+', ' ', new_val).strip())
+        orig = blocks[idx]['text']
+        if not candidate or candidate == orig:
+            continue
+        # Anti-hallucination guard 1: length ratio check
+        if len(orig) >= 8:
+            ratio = len(candidate) / float(len(orig))
+            if ratio < 0.45 or ratio > 2.2:
+                report['rejected'][idx + 1] = f'length_ratio_out_of_bounds:{ratio:.2f}'
+                continue
+        elif len(candidate) > max(24, len(orig) * 3):
+            report['rejected'][idx + 1] = 'short_cue_expansion'
+            continue
+        # Anti-hallucination guard 2: never leave/introduce Hangul gibberish or JSON artifacts
+        if _HANGUL_RE.search(candidate) and not _HANGUL_RE.search(str(title or '')):
+            report['rejected'][idx + 1] = 'residual_hangul'
+            continue
+        if any(tok in candidate for tok in ('```', '{"', '"}')):
+            report['rejected'][idx + 1] = 'artifact_tokens'
+            continue
+
+        blocks[idx]['text'] = candidate
+        report['applied'][idx + 1] = {'before': blocks[idx]['orig_text'], 'after': candidate}
 
     report['changed_count'] = len(report['applied'])
     srt_path.write_text(_format_srt_blocks(blocks), encoding='utf-8')

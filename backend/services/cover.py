@@ -26,7 +26,9 @@ from backend.core.image_providers import (
     generate_image,
     read_image_text,
 )
+from backend.core.secret_store import decrypt_secret
 from backend.services import cover_brief as cb
+from backend.services.publish_common import atomic_write_json, is_valid_job_id, validate_safe_segment, write_secret_json
 from backend.services.publish_export import find_source_video, load_clip_meta, resolve_cjk_font, to_seconds
 
 logger = logging.getLogger(__name__)
@@ -207,7 +209,7 @@ def load_config() -> CoverConfig:
                 data = loaded
         except (OSError, ValueError) as exc:
             logger.warning("读取 %s 失败: %s", path, exc)
-    file_key = str(data.get("api_key") or "").strip()
+    file_key = decrypt_secret(str(data.get("api_key") or "").strip()).strip()
     source = "file" if (file_key or data) else "none"
     api_key = env_key or file_key
     key_source = "env" if env_key else "own" if file_key else "none"
@@ -295,11 +297,7 @@ def save_config(
     elif api_key is None and existing.get("api_key"):
         payload["api_key"] = str(existing["api_key"])
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
+    write_secret_json(path, payload)
     return load_config()
 
 
@@ -685,13 +683,16 @@ def _jobs_dir() -> Path:
 
 def _remember_job(job: dict[str, Any]) -> None:
     stored = dict(job)
+    validate_safe_segment(stored.get("job_id"), label="job_id")
     with _jobs_lock:
         _jobs[stored["job_id"]] = stored
         path = _jobs_dir() / f"{stored['job_id']}.json"
-        path.write_text(json.dumps(stored, ensure_ascii=False), encoding="utf-8")
+        atomic_write_json(path, stored)
 
 
 def _read_job(job_id: str) -> dict[str, Any] | None:
+    if not is_valid_job_id(job_id):
+        return None
     with _jobs_lock:
         cached = _jobs.get(job_id)
         if cached is not None:
@@ -711,6 +712,7 @@ def get_job(job_id: str) -> dict[str, Any] | None:
 
 
 def cancel_job(job_id: str) -> dict[str, Any]:
+    validate_safe_segment(job_id, label="job_id")
     event = _cancel.get(job_id)
     if event is not None:
         event.set()

@@ -64,6 +64,9 @@ FROM python:3.11-slim
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONPATH=/app
+# Deliberate non-loopback bind for the container: the local-origin guard exempts
+# non-loopback AUTOCLIP_HOST values (see core/local_origin_guard.py).
+ENV AUTOCLIP_HOST=0.0.0.0
 
 # 创建非root用户
 RUN groupadd -r autoclip && useradd -r -g autoclip autoclip

@@ -43,6 +43,7 @@ from backend.services.publish_common import (
     raise_for_response,
     read_secret_json,
     validate_https_base_url,
+    validate_safe_segment,
     write_secret_json,
 )
 
@@ -321,6 +322,7 @@ def records_dir(project_id: str) -> Path:
 
 
 def _write_record(project_id: str, record: dict[str, Any]) -> Path:
+    validate_safe_segment(record.get("request_id"), label="request_id")
     path = records_dir(project_id) / f"{record['request_id']}.json"
     atomic_write_json(path, record, indent=2)
     return path
@@ -341,6 +343,7 @@ def cancel_scheduled(job_id: str, config: UploadPostConfig | None = None,
 
 def cancel_record(project_id: str, request_id: str, config: UploadPostConfig | None = None,
                   session: requests.Session | None = None) -> dict[str, Any]:
+    validate_safe_segment(request_id, label="request_id")
     path = records_dir(project_id) / f"{request_id}.json"
     if not path.exists():
         raise UploadPostError("没有这条发布记录", 404)
@@ -638,6 +641,8 @@ def get_status(request_id: str | None = None, job_id: str | None = None,
     """GET /api/uploadposts/status。终态是 completed / failed / not_found。"""
     if not request_id and not job_id:
         raise ValueError("request_id 或 job_id 必填一个")
+    if request_id:
+        validate_safe_segment(request_id, label="request_id")
     cfg = _require(config)
     params = {"request_id": request_id} if request_id else {"job_id": job_id}
     resp = (session or requests.Session()).get(

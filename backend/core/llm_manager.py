@@ -195,7 +195,10 @@ class LLMManager:
             try:
                 with open(self.settings_file, 'r', encoding='utf-8') as f:
                     saved_settings = json.load(f)
-                    
+                    if isinstance(saved_settings, dict):
+                        from backend.core.secret_store import decrypt_settings_payload
+                        saved_settings = decrypt_settings_payload(saved_settings)
+
                     # 处理新的配置格式（客户端配置）
                     if "api" in saved_settings and "api_keys" in saved_settings["api"]:
                         api = saved_settings["api"]
@@ -384,9 +387,10 @@ class LLMManager:
         """保存设置"""
         self.settings_file.parent.mkdir(parents=True, exist_ok=True)
         try:
+            from backend.core.secret_store import encrypt_settings_payload
             from backend.services.ai_model_settings import _atomic_write_json
 
-            _atomic_write_json(self.settings_file, self.settings)
+            _atomic_write_json(self.settings_file, encrypt_settings_payload(self.settings))
         except Exception as e:
             logger.error(f"保存设置失败: {sanitize_exception_text(e)}")
             raise

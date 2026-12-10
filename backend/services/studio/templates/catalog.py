@@ -234,6 +234,109 @@ def _http_get(url: str, *, headers: dict[str, str] | None = None, timeout: float
 
 Fetcher = Callable[..., tuple[int, bytes, dict[str, str]]]
 
+REMOTE_MEDIA_MAX_BYTES = 25 * 1024 * 1024
+REMOTE_MEDIA_TIMEOUT_SEC = 12.0
+
+
+def remote_media_urls(manifest: CatalogManifest | None) -> set[str]:
+    if manifest is None:
+        return set()
+    urls: set[str] = set()
+    for entry in manifest.templates:
+        for url in (entry.poster_url, entry.preview_mp4_url, entry.preview_webm_url):
+            if url:
+                urls.add(url)
+    return urls
+
+
+class _LimitedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, max_redirects: int = 2):
+        super().__init__()
+        self._max_redirects = max_redirects
+        self._count = 0
+
+    def redirect_request(self, req, fp, code, newurl, headers, newmethod):
+        if urllib.parse.urlparse(newurl).scheme != 'https':
+            return None
+        self._count += 1
+        if self._count > self._max_redirects:
+            return None
+        return super().redirect_request(req, fp, code, newurl, headers, newmethod)
+
+
+def _remote_media_suffix_type(url: str) -> str:
+    path = urllib.parse.urlparse(url).path.lower()
+    if path.endswith('.webp'):
+        return 'image/webp'
+    if path.endswith(('.jpg', '.jpeg')):
+        return 'image/jpeg'
+    if path.endswith('.png'):
+        return 'image/png'
+    if path.endswith('.mp4'):
+        return 'video/mp4'
+    if path.endswith('.webm'):
+        return 'video/webm'
+    return 'application/octet-stream'
+
+
+def fetch_remote_media(
+    url: str,
+    *,
+    max_bytes: int = REMOTE_MEDIA_MAX_BYTES,
+    timeout: float = REMOTE_MEDIA_TIMEOUT_SEC,
+    opener=None,
+) -> tuple[bytes, str]:
+    """Fetch one allowlisted catalog media URL (https, <=2 https redirects, size-capped)."""
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != 'https' or not parsed.netloc:
+        raise TemplateCatalogError('远端模板媒体地址不安全，仅支持 HTTPS')
+    req = urllib.request.Request(url, headers={'User-Agent': 'AutoClip-TemplateCatalog/1.0'})
+    open_fn = opener or urllib.request.build_opener(
+        urllib.request.ProxyHandler(), _LimitedRedirectHandler()
+    )
+    try:
+        resp_cm = open_fn.open(req, timeout=timeout)
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
+        has_proxy = bool(urllib.request.getproxies()) or any(
+            os.environ.get(k) for k in ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY', 'all_proxy')
+        )
+        if not has_proxy or opener is not None:
+            raise TemplateCatalogError('无法连接远端模板媒体，请稍后重试') from error
+        direct = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), _LimitedRedirectHandler()
+        )
+        try:
+            resp_cm = direct.open(req, timeout=timeout)
+        except (urllib.error.URLError, TimeoutError, OSError) as direct_error:
+            raise TemplateCatalogError('无法连接远端模板媒体，请稍后重试') from direct_error
+    try:
+        with resp_cm as resp:
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise TemplateCatalogError('远端模板媒体超过体积上限')
+                chunks.append(chunk)
+            headers = getattr(resp, 'headers', None)
+            upstream = ''
+            if headers is not None:
+                try:
+                    upstream = str(headers.get('Content-Type') or headers.get('content-type') or '')
+                except Exception:  # noqa: BLE001
+                    upstream = ''
+            content_type = upstream.split(';', 1)[0].strip() or _remote_media_suffix_type(url)
+            return b''.join(chunks), content_type
+    except TemplateCatalogError:
+        raise
+    except urllib.error.HTTPError as error:
+        raise TemplateCatalogError(f'拉取远端模板媒体失败（HTTP {error.code}）') from error
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
+        raise TemplateCatalogError('无法连接远端模板媒体，请稍后重试') from error
+
 
 _bg_sync_lock = threading.Lock()
 _bg_sync_running = False

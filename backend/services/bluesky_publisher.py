@@ -158,9 +158,15 @@ def _extract_pds_from_diddoc(did_doc: Any, fallback: str) -> str:
             parsed = urlparse(endpoint)
             host = (parsed.hostname or "").lower()
             # Only trust the didDoc PDS when it is our configured PDS or a *.bsky.network host;
-            # later calls send the account's accessJwt to this host.
+            # later calls send the account's accessJwt to this host. A present but
+            # untrusted PDS is an explicit error, never a silent fallback.
             if parsed.scheme == "https" and host and (host == fallback_host or host.endswith(".bsky.network")):
                 return endpoint
+            if endpoint:
+                raise BlueskyError(
+                    f"didDoc 中的 PDS 地址不受信任，已拒绝使用该主机: {host or endpoint}",
+                    400,
+                )
     return fallback
 
 

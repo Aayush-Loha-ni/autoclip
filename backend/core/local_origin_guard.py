@@ -11,10 +11,13 @@
 
 CLI、curl、Tauri 的 reqwest 不带 Origin，照常放行。
 Docker 通过局域网 IP 或自定义域名访问时，用 AUTOCLIP_ALLOWED_ORIGINS 追加来源（逗号分隔）。
+注意：守卫是否拦 Host 取决于 AUTOCLIP_HOST；Dockerfile 镜像 ENV 已设 AUTOCLIP_HOST=0.0.0.0
+（非回环 bind，守卫不拦 Host），本地直接运行未设该变量时默认按回环 bind 处理并拦截非本地 Host。
 """
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import os
 from collections.abc import Iterable
@@ -44,13 +47,23 @@ DRAIN_TIMEOUT_SEC = 5.0
 LOOPBACK_BINDS = {"", "127.0.0.1", "localhost", "::1", "[::1]"}
 
 
+def _is_loopback_bind(value: str) -> bool:
+    if value in LOOPBACK_BINDS:
+        return True
+    try:
+        return ipaddress.ip_address(value).is_loopback
+    except ValueError:
+        return False
+
+
 def should_enforce_local_host(mode: str) -> bool:
     """Desktop always enforces. Web enforces only when bound to loopback
-    (AUTOCLIP_HOST unset or a loopback value, as in main.py's default);
-    a deliberate LAN/Docker bind (e.g. AUTOCLIP_HOST=0.0.0.0) keeps working."""
+    (AUTOCLIP_HOST unset or a loopback value incl. the whole 127.0.0.0/8
+    range, as in main.py's default); a deliberate LAN/Docker bind
+    (e.g. AUTOCLIP_HOST=0.0.0.0, set by the Docker image ENV) keeps working."""
     if mode == "desktop":
         return True
-    return os.getenv("AUTOCLIP_HOST", "").strip().lower() in LOOPBACK_BINDS
+    return _is_loopback_bind(os.getenv("AUTOCLIP_HOST", "").strip().lower())
 
 
 def allowed_origins() -> list[str]:

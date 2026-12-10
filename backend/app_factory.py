@@ -99,6 +99,15 @@ def create_app(mode: str = "web") -> FastAPI:
     # 否则 FastAPI 默认 handler 会把 detail[].input 里的 api_key 原样回给客户端）
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(HTTPException, http_exception_handler_safe)
+    from backend.core.path_utils import ProjectIdError
+
+    async def _project_id_error_handler(request, exc):
+        return JSONResponse(
+            status_code=400,
+            content={"detail": str(exc), "error_code": "invalid_project_id"},
+        )
+
+    app.add_exception_handler(ProjectIdError, _project_id_error_handler)
     app.add_exception_handler(Exception, global_exception_handler)
     
     # 启动事件

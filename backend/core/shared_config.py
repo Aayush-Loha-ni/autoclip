@@ -226,6 +226,9 @@ class ConfigManager:
             try:
                 with open(config_file, 'r', encoding='utf-8') as f:
                     config_data = json.load(f)
+                    if isinstance(config_data, dict):
+                        from backend.core.secret_store import decrypt_settings_payload
+                        config_data = decrypt_settings_payload(config_data)
                     for key, value in config_data.items():
                         if hasattr(self.settings, key):
                             setattr(self.settings, key, value)
@@ -329,9 +332,10 @@ class ConfigManager:
         config_file.parent.mkdir(parents=True, exist_ok=True)
         
         try:
+            from backend.core.secret_store import encrypt_settings_payload
             from backend.services.ai_model_settings import _atomic_write_json
 
-            _atomic_write_json(config_file, self.settings.dict())
+            _atomic_write_json(config_file, encrypt_settings_payload(self.settings.dict()))
         except Exception as e:
             print(f"保存配置文件失败: {e}")
     

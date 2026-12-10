@@ -262,6 +262,8 @@ jobs:
               new_text, cnt = re.subn(r'(^name = "autoclip-desktop"\nversion = ")[^"]+(")', rf"\g<1>{base}\g<2>", lock_text, count=1, flags=re.MULTILINE)
               if cnt == 1:
                   lock_path.write_text(new_text, encoding="utf-8")
+              elif 'name = "autoclip-desktop"' in lock_text:
+                  raise SystemExit("::error::src-tauri/Cargo.lock: autoclip-desktop entry present but its version line was not updated")
               else:
                   print("WARNING: Cargo.lock has no autoclip-desktop package version; skipping")
           sub_section(pathlib.Path("pyproject.toml"), "project")

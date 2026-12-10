@@ -68,7 +68,7 @@ def test_pipeline_cross_process_lock_skips_without_running(tmp_path, monkeypatch
         lambda *a: Adapter(),
     )
 
-    handle = file_lock.acquire(store._project_lock_path("p-lock"), timeout=0)
+    handle = file_lock.acquire(store._pipeline_lock_path("p-lock"), timeout=0)
     try:
         result = runner.process_video_pipeline(
             project_id="p-lock", input_video_path="x.mp4"
@@ -87,6 +87,25 @@ def test_pipeline_cross_process_lock_skips_without_running(tmp_path, monkeypatch
     assert ran == [1]
     runner.reset_runner_for_tests()
     engine.dispose()
+
+
+def test_project_lock_not_blocked_by_held_pipeline_lock(tmp_path, monkeypatch):
+    from backend.core import file_lock
+    from backend.services.studio import store
+
+    monkeypatch.setenv("AUTOCLIP_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AUTOCLIP_APP_DIR", str(tmp_path))
+    handle = file_lock.acquire(store._pipeline_lock_path("p-free"), timeout=0)
+    try:
+        lock = store.project_lock("p-free")
+        assert lock.acquire(blocking=False) is True
+        try:
+            assert store._pipeline_lock_path("p-free").name == "p-free.pipeline.lock"
+            assert store._project_lock_path("p-free").name == "p-free.lock"
+        finally:
+            lock.release()
+    finally:
+        file_lock.release(handle)
 
 
 # ---------------------------------------------------------------- 2. step6 collections ---
@@ -163,6 +182,27 @@ def test_step6_video_generator_threads_exact_clip_map(tmp_path, monkeypatch):
     assert captured["clips"] == [clips_dir / "1_real.mp4"]
 
 
+def test_step6_fresh_generator_collections_fall_back_to_glob(tmp_path, monkeypatch):
+    from backend.pipeline.step6_video import VideoGenerator
+    from backend.utils.video_processor import VideoProcessor
+
+    clips_dir = tmp_path / "clips"
+    coll_dir = tmp_path / "collections"
+    clips_dir.mkdir(parents=True)
+    stale = clips_dir / "1_stale.mp4"
+    stale.write_bytes(b"stale")
+    gen = VideoGenerator(clips_dir=str(clips_dir), collections_dir=str(coll_dir))
+    assert gen.clip_paths_by_id is None
+    captured = {}
+    monkeypatch.setattr(
+        VideoProcessor, "create_collection",
+        lambda clips, out: captured.update(clips=list(clips)) or True,
+    )
+    monkeypatch.setattr(VideoProcessor, "extract_thumbnail", lambda *a, **k: True)
+    gen.generate_collections([{"id": "c1", "collection_title": "T", "clip_ids": ["1"]}])
+    assert captured["clips"] == [stale]
+
+
 def test_step6_collection_titles_sanitizing_identical_stay_distinct(tmp_path, monkeypatch):
     from backend.utils.video_processor import VideoProcessor
 
@@ -224,6 +264,16 @@ def test_corrupt_srt_chunk_raises_naming_file(tmp_path):
     (chunks_dir / "chunk_1.json").write_text("{corrupt", encoding="utf-8")
     (chunks_dir / "chunk_2.json").write_text(json.dumps([good]), encoding="utf-8")
     with pytest.raises(ValueError, match="chunk_1"):
+        load_srt_chunks(tmp_path)
+
+
+def test_corrupt_manifest_raises_naming_manifest(tmp_path):
+    from backend.pipeline.quality import load_srt_chunks
+
+    chunks_dir = tmp_path / "step1_srt_chunks"
+    chunks_dir.mkdir(parents=True)
+    (chunks_dir / "manifest.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(ValueError, match="manifest"):
         load_srt_chunks(tmp_path)
 
 
@@ -311,6 +361,26 @@ def test_proofread_batches_by_chars(tmp_path):
     report = proofread_srt_in_place(path, llm_call=_first_cue_fixer(calls))
     assert len(calls) >= 3
     assert report["changed_count"] >= 3
+
+
+def test_proofread_partial_later_batch_invalid_keeps_earlier(tmp_path):
+    from backend.services.studio.automotion._asr_helpers import proofread_srt_in_place
+
+    path = tmp_path / "in.srt"
+    path.write_text(_srt_text(250, lambda i: f"original cue text {i + 1}"), encoding="utf-8")
+    calls = {"n": 0}
+
+    def flaky(prompt):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return json.dumps({"corrections": {"1": "original cue text 1 fixed"}})
+        return "definitely not json"
+
+    report = proofread_srt_in_place(path, llm_call=flaky)
+    assert report["error"] == "invalid_json_response"
+    assert report["applied"][1]["after"].endswith("fixed")
+    assert report["changed_count"] == 1
+    assert "original cue text 1 fixed" in path.read_text(encoding="utf-8")
 
 
 def test_proofread_reraises_job_duration_exceeded(tmp_path):

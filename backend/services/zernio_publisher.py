@@ -44,6 +44,7 @@ from backend.services.publish_common import (
     resolve_schedule_zone,
     tz_database_present,
     validate_https_base_url,
+    validate_safe_segment,
     write_secret_json,
 )
 from backend.services.upload_post_publisher import (
@@ -751,6 +752,7 @@ def get_post_status(
     session: requests.Session | None = None,
     project_id: str | None = None,
 ) -> dict[str, Any]:
+    validate_safe_segment(post_id, label="post_id")
     cfg = _require(config)
     resp = (session or requests.Session()).get(
         f"{cfg.base_url}/posts/{post_id}",

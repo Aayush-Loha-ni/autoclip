@@ -49,6 +49,7 @@ import re
 import secrets
 import threading
 import time
+import uuid
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -166,13 +167,17 @@ def _coerce_config(data: object) -> YoutubeConfig:
 
 
 def _write_private(path: Path, data: object) -> None:
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        os.chmod(tmp, 0o600)       # it can upload to someone's channel
-    except OSError:
-        pass
-    os.replace(tmp, path)
+        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)       # it can upload to someone's channel
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def load_config(data_dir: DataDir) -> YoutubeConfig:

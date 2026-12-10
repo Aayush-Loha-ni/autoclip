@@ -106,3 +106,38 @@ def decrypt_fields(payload: dict[str, Any], fields: Iterable[str]) -> dict[str, 
         if isinstance(value, str) and value:
             out[field] = decrypt_secret(value)
     return out
+
+
+# settings.json shapes: nested DesktopSettings ``api.api_keys.<provider>`` and
+# the flat llm_manager/shared_config ``<provider>_api_key`` spellings.
+API_KEY_FIELDS = (
+    "dashscope", "openai", "gemini", "siliconflow", "deepseek", "kimi", "glm",
+    "grok", "infistar", "api88", "apimart", "cometapi", "novita", "poyo",
+    "seed", "jimeng_access", "jimeng_secret",
+)
+FLAT_API_KEY_FIELDS = (
+    "dashscope_api_key", "openai_api_key", "gemini_api_key", "siliconflow_api_key",
+    "deepseek_api_key", "kimi_api_key", "glm_api_key", "grok_api_key",
+    "infistar_api_key", "api88_api_key", "apimart_api_key", "cometapi_api_key",
+    "novita_api_key", "poyo_api_key", "seed_api_key",
+)
+
+
+def _transform_settings_payload(payload: dict[str, Any], fn) -> dict[str, Any]:
+    out = dict(payload)
+    api = out.get("api")
+    if isinstance(api, dict):
+        api = dict(api)
+        keys = api.get("api_keys")
+        if isinstance(keys, dict):
+            api["api_keys"] = fn(keys, API_KEY_FIELDS)
+        out["api"] = api
+    return fn(out, FLAT_API_KEY_FIELDS)
+
+
+def encrypt_settings_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    return _transform_settings_payload(payload, encrypt_fields)
+
+
+def decrypt_settings_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    return _transform_settings_payload(payload, decrypt_fields)

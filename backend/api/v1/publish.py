@@ -781,4 +781,7 @@ async def get_cover_job(job_id: str):
 
 @router.post("/covers/jobs/{job_id}/cancel")
 async def cancel_cover_job(job_id: str):
-    return cover_svc.cancel_job(job_id)
+    try:
+        return cover_svc.cancel_job(job_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

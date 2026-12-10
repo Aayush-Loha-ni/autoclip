@@ -290,9 +290,7 @@ def _remember_job(job: dict[str, Any]) -> None:
     with _jobs_lock:
         _jobs[stored["job_id"]] = stored
     path = _jobs_dir() / f"yt_{stored['job_id']}.json"
-    tmp = path.with_name(f".yt_{stored['job_id']}.{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps(stored, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    atomic_write_json(path, stored, indent=2)
 
 
 def _read_job(job_id: str) -> dict[str, Any] | None:

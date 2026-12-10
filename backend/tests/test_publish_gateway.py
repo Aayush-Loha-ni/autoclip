@@ -318,9 +318,11 @@ def test_bluesky_diddoc_pds_trusted_hosts_only():
     doc = lambda ep: {"service": [{"id": "#atproto_pds", "serviceEndpoint": ep}]}
     assert bsky._extract_pds_from_diddoc(doc("https://morel.us-east.host.bsky.network"), "https://bsky.social") == "https://morel.us-east.host.bsky.network"
     assert bsky._extract_pds_from_diddoc(doc("https://pds.example.com"), "https://pds.example.com") == "https://pds.example.com"
-    # Attacker host: falls back to configured PDS (accessJwt must not go to didDoc host)
-    assert bsky._extract_pds_from_diddoc(doc("https://evil.example"), "https://bsky.social") == "https://bsky.social"
-    assert bsky._extract_pds_from_diddoc(doc("http://morel.us-east.host.bsky.network"), "https://bsky.social") == "https://bsky.social"
+    # Attacker host: explicit error naming the rejected host (no silent fallback)
+    with pytest.raises(bsky.BlueskyError, match="evil.example"):
+        bsky._extract_pds_from_diddoc(doc("https://evil.example"), "https://bsky.social")
+    with pytest.raises(bsky.BlueskyError, match="bsky.network"):
+        bsky._extract_pds_from_diddoc(doc("http://morel.us-east.host.bsky.network"), "https://bsky.social")
 
 
 def test_connectors_overview_aggregates_all_modes_and_isolates_errors(isolated_data_dir: Path):

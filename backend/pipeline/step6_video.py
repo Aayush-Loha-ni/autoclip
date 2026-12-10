@@ -33,7 +33,7 @@ class VideoGenerator:
         
         # 创建VideoProcessor实例，强制使用项目内路径
         self.video_processor = VideoProcessor(clips_dir=str(self.clips_dir), collections_dir=str(self.collections_dir))
-        self.clip_paths_by_id: Dict[str, Path] = {}
+        self.clip_paths_by_id: Optional[Dict[str, Path]] = None
     
     def generate_clips(self, clips_with_titles: List[Dict], input_video: Path) -> List[Path]:
         """

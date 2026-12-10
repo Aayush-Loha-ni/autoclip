@@ -69,6 +69,15 @@ def _saved():
     if not path.exists():
         return None
     value = json.loads(path.read_text(encoding='utf-8'))
+    if isinstance(value, dict):
+        from backend.core.secret_store import decrypt_secret
+        if isinstance(value.get('api_key'), str) and value['api_key']:
+            value['api_key'] = decrypt_secret(value['api_key'])
+        if isinstance(value.get('http_headers'), dict):
+            value['http_headers'] = {
+                k: decrypt_secret(v) if isinstance(v, str) else v
+                for k, v in value['http_headers'].items()
+            }
     value.setdefault('mode', 'custom')
     return value
 
@@ -181,14 +190,17 @@ def merge(body: VisionSettingsInput):
 def _write(config):
     path = _path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix('.' + uuid.uuid4().hex + '.tmp')
-    try:
-        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-            json.dump(config, stream, ensure_ascii=False, indent=2)
-        os.replace(temp, path)
-    finally:
-        temp.unlink(missing_ok=True)
+    from backend.core.secret_store import encrypt_secret
+    from backend.services.publish_common import atomic_write_json
+    payload = dict(config)
+    if isinstance(payload.get('api_key'), str) and payload['api_key']:
+        payload['api_key'] = encrypt_secret(payload['api_key'])
+    if isinstance(payload.get('http_headers'), dict):
+        payload['http_headers'] = {
+            k: encrypt_secret(v) if isinstance(v, str) else v
+            for k, v in payload['http_headers'].items()
+        }
+    atomic_write_json(path, payload, indent=2)
 
 
 def save(body):

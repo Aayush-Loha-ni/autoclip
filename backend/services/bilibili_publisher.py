@@ -34,6 +34,7 @@ from backend.services.publish_common import (
     read_secret_json,
     resolve_schedule_zone,
     tz_database_present,
+    validate_safe_segment,
     write_secret_json,
 )
 
@@ -760,6 +761,7 @@ def upload_video(
 
 
 def _write_record(project_id: str, record: dict[str, Any]) -> None:
+    validate_safe_segment(record.get("request_id"), label="request_id")
     from backend.services.upload_post_publisher import records_dir
     path = records_dir(project_id) / f"{record['request_id']}.json"
     atomic_write_json(path, record, indent=2)
@@ -847,6 +849,7 @@ def publish_clip(req: BilibiliPublishRequest, session: requests.Session | None =
 
 def cancel_record(project_id: str, request_id: str, session: requests.Session | None = None) -> dict[str, Any]:
     """取消还没到点的 B 站定时稿。已经公开的不从这里删。"""
+    validate_safe_segment(request_id, label="request_id")
     from backend.services.upload_post_publisher import records_dir
 
     path = records_dir(project_id) / f"{request_id}.json"

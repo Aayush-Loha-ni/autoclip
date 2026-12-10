@@ -80,7 +80,7 @@ def run(base, root, resources, source_video, source_srt):
             settings.raise_for_status()
             legacy = settings.json()
             legacy['api'].update(api_provider='openai',api_base_url=connection['base_url'],api_model='installed-smoke-model')
-            legacy['api']['api_keys']['openai']=''
+            # Masked keys from GET are preserved by the PUT handler; do not blank them.
             saved = requests.put(base+'/api/v1/settings/',json=legacy,headers=headers,timeout=20)
             saved.raise_for_status()
             persisted = requests.get(base+'/api/v1/settings/',timeout=20).json()

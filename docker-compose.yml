@@ -1,5 +1,6 @@
 services:
   # 单内核主应用服务（Web UI + API + SQLite 持久批量队列 + 有界线程池）
+  # AUTOCLIP_HOST=0.0.0.0 is set via ENV in the Dockerfile image (non-loopback bind exempt from the local-origin Host guard); override here only if you need a different bind.
   autoclip:
     build:
       context: .

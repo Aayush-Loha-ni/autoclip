@@ -53,6 +53,25 @@ def list_templates(include_remote: bool = True, locale: str | None = None):
     return catalog.list_template_items(include_remote=include_remote, locale=locale)
 
 
+@router.get("/templates/remote-media")
+def template_remote_media(url: str):
+    """Proxy one exact catalog poster/preview URL (allowlist = cached catalog)."""
+    from backend.services.studio.templates import catalog
+
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise HTTPException(400, "仅支持 HTTPS 的模板媒体地址")
+    manifest, _meta = catalog.read_cached_catalog()
+    if manifest is None or url not in catalog.remote_media_urls(manifest):
+        raise HTTPException(404, "模板媒体地址不在目录中")
+    try:
+        body, content_type = catalog.fetch_remote_media(url)
+    except catalog.TemplateCatalogError as error:
+        code = 413 if "超过体积上限" in str(error) else 502
+        raise HTTPException(code, str(error)) from None
+    return Response(content=body, media_type=content_type or "application/octet-stream")
+
+
 @router.post("/templates/sync")
 def sync_templates(force: bool = True, locale: str | None = None):
     """Refresh remote template catalog metadata from GitHub Releases / configured URL."""

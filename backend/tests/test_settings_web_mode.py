@@ -93,7 +93,8 @@ def test_update_then_get_roundtrip_and_manager_reload(web_mode):
     assert result["settings_file"] == str(tmp_path / "settings.json")
     saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
     assert saved["api"]["api_provider"] == "gemini"
-    assert saved["api"]["api_keys"]["gemini"] == "AIza-test-key-1234567890"
+    from backend.core.secret_store import decrypt_settings_payload
+    assert decrypt_settings_payload(saved)["api"]["api_keys"]["gemini"] == "AIza-test-key-1234567890"
 
     reloaded = asyncio.run(settings_api.get_settings())
     assert reloaded.api.api_provider == "gemini"

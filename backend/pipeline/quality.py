@@ -202,8 +202,7 @@ def load_srt_chunks(metadata_dir: Path) -> List[Dict[str, Any]]:
                 raise ValueError("invalid chunk manifest")
             files = [chunks_dir / name for name in names]
         except (ValueError, OSError) as error:
-            logger.warning("读取当前字幕块清单失败: %s", error)
-            return []
+            raise ValueError(f"corrupt SRT chunk manifest {manifest.name}: {error}") from error
     else:
         files = sorted(chunks_dir.glob("chunk_*.json"), key=lambda p: int(p.stem.split("_")[1]) if p.stem.split("_")[1].isdigit() else 0)
     for f in files:

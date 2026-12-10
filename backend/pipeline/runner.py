@@ -150,15 +150,17 @@ def process_video_pipeline(
 
     # Cross-process admission: the in-memory sets above only see this process, so a
     # desktop backend and a CLI/MCP process could run the same project concurrently.
-    # store.project_lock is the existing per-project ProcessLock (file_lock.acquire on
-    # the per-project lock path, re-entrant so nested store ops in this thread nest).
+    # The dedicated pipeline lock (separate lock file) is held for the whole run;
+    # store.project_lock stays free for brief store ops inside the run and from
+    # other threads/processes. Contention here means a real duplicate pipeline,
+    # so the non-blocking skip below is correct (no retry).
     lock_unavailable = False
     from backend.core.file_lock import LockTimeout
 
     try:
-        from backend.services.studio.store import project_lock
+        from backend.services.studio.store import pipeline_lock
 
-        cross_lock = project_lock(project_id)
+        cross_lock = pipeline_lock(project_id)
         cross_lock_held = bool(cross_lock.acquire(blocking=False))
     except Exception as exc:
         if isinstance(exc, LockTimeout):

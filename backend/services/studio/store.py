@@ -255,6 +255,40 @@ def project_lock(project_id: str) -> ProcessLock:
                 if old_key != key and old_lock._depth == 0 and not old_lock._is_owned() and old_lock._admitted_tid is None:
                     _project_locks.pop(old_key, None)
         return plock
+
+
+# Dedicated whole-run pipeline lock: deliberately NOT project_lock (which carries
+# the store RW barrier and would starve brief store ops for the whole run).
+_pipeline_locks_guard = threading.Lock()
+_pipeline_locks: OrderedDict[tuple[str, str], ProcessLock] = OrderedDict()
+
+
+def _pipeline_lock_path(project_id: str) -> Path:
+    safe = _sanitize_project_id(project_id)
+    return Path(get_projects_directory()).parent / '.studio-locks' / f'{safe}.pipeline.lock'
+
+
+def pipeline_lock(project_id: str) -> ProcessLock:
+    """Return the dedicated per-project pipeline ProcessLock (separate file from project_lock)."""
+    safe = _sanitize_project_id(project_id)
+    root_key = str(Path(get_projects_directory()).resolve())
+    key = (root_key, safe)
+    with _pipeline_locks_guard:
+        plock = _pipeline_locks.get(key)
+        if plock is not None:
+            _pipeline_locks.move_to_end(key)
+            return plock
+        plock = ProcessLock(lambda _pid=safe: _pipeline_lock_path(_pid))
+        _pipeline_locks[key] = plock
+        if len(_pipeline_locks) > _MAX_PROJECT_LOCKS:
+            for old_key, old_lock in list(_pipeline_locks.items()):
+                if len(_pipeline_locks) <= _MAX_PROJECT_LOCKS:
+                    break
+                if old_key != key and old_lock._depth == 0 and not old_lock._is_owned():
+                    _pipeline_locks.pop(old_key, None)
+        return plock
+
+
 from backend.core.launch_token import instance_id as _shell_instance_id  # noqa: E402
 INSTANCE = _shell_instance_id() or uuid.uuid4().hex  # shell-assigned when launched by the desktop app
 

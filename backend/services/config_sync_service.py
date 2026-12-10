@@ -46,8 +46,10 @@ class ConfigSyncService:
             with open(self.client_config_path, "r", encoding="utf-8") as source:
                 data = json.load(source)
             self.backup_config_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.backup_config_path, "w", encoding="utf-8") as target:
-                json.dump(data, target, ensure_ascii=False, indent=2)
+            from backend.core.secret_store import encrypt_settings_payload
+            from backend.services.publish_common import atomic_write_json
+            payload = encrypt_settings_payload(data) if isinstance(data, dict) else data
+            atomic_write_json(self.backup_config_path, payload, indent=2)
             return True
         except Exception as exc:
             logger.warning("同步客户端配置失败: %s", exc)
