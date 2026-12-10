@@ -122,24 +122,34 @@ def _page_contract(folder: Path) -> None:
     for filename, content in (('index.html', html), ('template.js', script), ('style.css', style)):
         if _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(content)):
             raise TemplateRegistryError(f'{folder.name}: {filename} 不能引用外部网络资源')
-    # Extend the same scan to every other .js/.html file the template ships
-    # (e.g. back.js/back.html): extra files must not smuggle network calls or
-    # external URLs past the page contract. _shared/ is shipped-trusted
-    # (served from the app's own assets, never scanned here).
+    # Extend the same scan to every other .js/.mjs/.html/.css file the template
+    # ships (e.g. back.js/back.html): extra files must not smuggle network
+    # calls or external URLs past the page contract. Only the ROOT-level
+    # _shared/ is shipped-trusted (served from the app's own assets, never
+    # scanned here); a nested _shared/ inside a subfolder is scanned.
     for path in sorted(folder.rglob('*')):
-        if not path.is_file() or path.suffix.lower() not in ('.js', '.html'):
+        if not path.is_file() or path.suffix.lower() not in ('.js', '.mjs', '.html', '.css'):
             continue
         rel = path.relative_to(folder)
-        if '_shared' in rel.parts or rel.as_posix() in PAGE_FILES:
+        if rel.parts[0] == '_shared' or rel.as_posix() in PAGE_FILES:
             continue
         content = path.read_text(encoding='utf-8', errors='replace')
         rel_text = rel.as_posix()
-        bodies = [content] if path.suffix.lower() == '.js' else re.findall(
-            r'<script[^>]*>(.*?)</script>', content, flags=re.IGNORECASE | re.DOTALL)
+        suffix = path.suffix.lower()
+        bodies = [content] if suffix in ('.js', '.mjs') else re.findall(
+            r'<script[^>]*>(.*?)</script>', content, flags=re.IGNORECASE | re.DOTALL) if suffix == '.html' else []
         for body in bodies:
             for token in _FORBIDDEN_SCRIPT_TOKENS:
                 if token in body:
                     raise TemplateRegistryError(f'{folder.name}: {rel_text} 包含禁止的调用 {token}')
+        if suffix == '.css' and re.search(
+                r'@import[^;]*(?:url\(\s*[\'"]?\s*(?:https?:)?//|url\(\s*[\'"]?\s*/|[\'"]\s*(?:https?:)?//)',
+                content, flags=re.IGNORECASE):
+            raise TemplateRegistryError(f'{folder.name}: {rel_text} 不能引用外部网络资源')
+        if suffix == '.html' and (
+                re.search(r'\bon\w+\s*=', content, flags=re.IGNORECASE)
+                or re.search(r'javascript\s*:', content, flags=re.IGNORECASE)):
+            raise TemplateRegistryError(f'{folder.name}: {rel_text} 包含禁止的调用 inline 事件处理器')
         if _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(content)):
             raise TemplateRegistryError(f'{folder.name}: {rel_text} 不能引用外部网络资源')
 

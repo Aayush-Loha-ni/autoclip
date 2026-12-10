@@ -282,6 +282,8 @@ def test_bilibili_chunk_and_cover_disable_redirects(tmp_path):
     puts = [c[1] for c in session.calls if c[0] == "PUT"]
     assert puts and all(kw.get("allow_redirects") is False for kw in puts)
     assert posts and all(kw.get("allow_redirects") is False for kw in posts)
+    preupload_gets = [c[1] for c in session.calls if c[0] == "GET"]
+    assert preupload_gets and all(kw.get("allow_redirects") is False for kw in preupload_gets)
 
     with pytest.raises(BilibiliError):
         _upload_via_line(Session(put_status=302), "cookie", video, 10, "bda2")
@@ -312,10 +314,11 @@ def test_catalog_http_get_blocks_private_dns_and_redirects(monkeypatch):
         catalog._http_get("https://example.com/catalog.json", opener=ExplodingOpener())
 
     # Redirect hops to private targets are blocked by the redirect handler.
+    # Stdlib order: (req, fp, code, msg, headers, newurl).
     monkeypatch.setattr(catalog.socket, "getaddrinfo", _public_dns)
     handler = catalog._LimitedRedirectHandler(max_redirects=3)
-    assert handler.redirect_request(None, None, 302, "https://127.0.0.1/x.json", {}, "GET") is None
-    assert handler.redirect_request(None, None, 302, "http://example.com/x.json", {}, "GET") is None
+    assert handler.redirect_request(None, None, 302, "Found", {}, "https://127.0.0.1/x.json") is None
+    assert handler.redirect_request(None, None, 302, "Found", {}, "http://example.com/x.json") is None
 
     # A normal public fetch still works through the opener seam.
     class FakeResp:
@@ -370,6 +373,7 @@ def test_dpapi_encrypt_failure_fails_closed(tmp_path, monkeypatch):
 
 
 def test_dpapi_decrypt_garbage_warns_with_field(caplog, monkeypatch):
+    monkeypatch.setattr(secret_store, "_warned_nonwindows_pass_through", False)
     monkeypatch.setattr(secret_store, "dpapi_protect", lambda data: data)
     with caplog.at_level(logging.WARNING, logger="backend.core.secret_store"):
         out = secret_store.decrypt_fields({"api_key": "dpapi:AAAA"}, ["api_key"])
@@ -528,3 +532,412 @@ def test_host_guard_loopback_edges(monkeypatch):
         assert client.get("/settings", headers={"Host": host}).status_code == 200, host
     for host in ("attacker.example:8000", "192.168.1.5:8000", "10.0.0.1:8000"):
         assert client.get("/settings", headers={"Host": host}).status_code == 403, host
+
+
+# ------------------------------------------------------------- Round 8 ---
+def test_redirect_handler_stdlib_order_validates_location(monkeypatch):
+    import urllib.request
+
+    from backend.services.studio.templates import catalog
+
+    monkeypatch.setattr(catalog.socket, "getaddrinfo", _public_dns)
+
+    def make_req():
+        return urllib.request.Request("https://example.com/start.json")
+
+    # Swap-catcher: stdlib order is (req, fp, code, msg, headers, newurl).
+    # msg="Found" + public newurl passes (the old wrong-order code validated
+    # the reason phrase "Found" and blocked legit redirects).
+    ok = catalog._LimitedRedirectHandler(max_redirects=3).redirect_request(
+        make_req(), None, 302, "Found", {}, "https://example.com/final.json")
+    assert ok is not None and ok.full_url == "https://example.com/final.json"
+    # msg="Found" + private/loopback/http newurl blocks (old code never saw it).
+    for bad in ("https://127.0.0.1/x", "https://192.168.0.9/x", "https://10.0.0.1/x",
+                "https://[::1]/x", "https://2130706433/x", "http://example.com/x"):
+        assert catalog._LimitedRedirectHandler(max_redirects=3).redirect_request(
+            make_req(), None, 302, "Found", {}, bad) is None, bad
+    # Count cap: the (max+1)-th hop is blocked.
+    handler = catalog._LimitedRedirectHandler(max_redirects=2)
+    assert handler.redirect_request(make_req(), None, 302, "Found", {}, "https://example.com/a") is not None
+    assert handler.redirect_request(make_req(), None, 302, "Found", {}, "https://example.com/b") is not None
+    assert handler.redirect_request(make_req(), None, 302, "Found", {}, "https://example.com/c") is None
+
+
+def test_http_get_redirect_chain_validates_location(monkeypatch):
+    import urllib.error
+
+    from backend.services.studio.templates import catalog
+
+    monkeypatch.setattr(catalog.socket, "getaddrinfo", _public_dns)
+
+    class FakeResp:
+        status = 200
+        headers = {}
+
+        def __init__(self):
+            self._done = False
+
+        def read(self, _n=-1):
+            if self._done:
+                return b""
+            self._done = True
+            return b'{"schema_version": 1}'
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+    class ChainOpener:
+        """Simulates the stdlib opener dispatching a 302 through the handler."""
+
+        def __init__(self, target):
+            self.target = target
+            self.handler = catalog._LimitedRedirectHandler(max_redirects=3)
+
+        def open(self, req, timeout=None):
+            new_req = self.handler.redirect_request(
+                req, None, 302, "Found", {"Location": self.target}, self.target)
+            if new_req is None:
+                raise urllib.error.HTTPError(req.full_url, 302, "Found", {}, None)
+            return FakeResp()
+
+    status, body, _headers = catalog._http_get(
+        "https://example.com/catalog.json", opener=ChainOpener("https://example.com/final.json"))
+    assert status == 200 and body == b'{"schema_version": 1}'
+    with pytest.raises(catalog.TemplateCatalogError):
+        catalog._http_get(
+            "https://example.com/catalog.json", opener=ChainOpener("https://127.0.0.1/secret.json"))
+
+
+@pytest.mark.parametrize("host", ["2130706433", "0x7f000001", "0177.0.0.1", "127.1", "0x7f.1"])
+def test_catalog_shorthand_ip_hosts_blocked(host):
+    from backend.services.studio.templates import catalog
+
+    assert catalog._host_literal_blocked(host) is True
+    assert catalog._allowed_url(f"https://{host}/x.json") is False
+
+
+def test_catalog_public_and_named_hosts_not_literal_blocked():
+    from backend.services.studio.templates import catalog
+
+    assert catalog._host_literal_blocked("example.com") is False
+    assert catalog._host_literal_blocked("1572395042") is False  # decimal 93.184.216.34
+    assert catalog._allowed_url("https://example.com/x.json") is True
+
+
+def test_host_guard_empty_and_bare_ipv6_edges():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.core.local_origin_guard import LocalOriginGuard, _is_loopback_host
+
+    assert _is_loopback_host("") is False
+    assert _is_loopback_host(".") is False
+    assert _is_loopback_host("..") is False
+    assert _is_loopback_host("::1") is True
+    assert _is_loopback_host("[::1]") is True
+    assert _is_loopback_host("[::1]:8000") is True
+    assert _is_loopback_host("localhost.") is True
+    assert _is_loopback_host("localhost.:8000") is True
+
+    app = FastAPI()
+    app.add_middleware(LocalOriginGuard, origins=[], enforce_local_host=True)
+
+    @app.get("/settings")
+    def read():
+        return {"ok": True}
+
+    client = TestClient(app, base_url="http://127.0.0.1:8000")
+    for host in ("::1", "[::1]", "[::1]:8000", "localhost.:8000"):
+        assert client.get("/settings", headers={"Host": host}).status_code == 200, host
+    for host in (".", "..", "attacker.example:8000"):
+        assert client.get("/settings", headers={"Host": host}).status_code == 403, host
+
+
+def test_run_pipeline_contention_register_db_never_touches_status(tmp_path, monkeypatch):
+    _data_env(tmp_path, monkeypatch)
+    from backend.core import file_lock
+    from backend.services import local_runner
+    from backend.services.studio import store
+
+    ran = []
+    status_calls = []
+
+    class FakeAdapter:
+        def __init__(self, *args, **kwargs):
+            ran.append("init")
+
+        async def process_project_sync(self, video, srt, **kwargs):
+            ran.append("run")
+            return {"status": "succeeded"}
+
+    monkeypatch.setattr("backend.services.simple_pipeline_adapter.SimplePipelineAdapter", FakeAdapter)
+    monkeypatch.setattr(local_runner, "_set_project_status",
+                        lambda *a, **k: status_calls.append((a, k)))
+    req = local_runner.RunRequest(
+        video=tmp_path / "v.mp4", project_id="p-lock-db-1", register_db=True)
+    handle = file_lock.acquire(store._pipeline_lock_path("p-lock-db-1"), timeout=0)
+    try:
+        result = local_runner.run_pipeline(req, tmp_path / "raw" / "input.mp4")
+        assert result["status"] == "failed" and "already running" in result["error"]
+        # run_pipeline itself neither ran the adapter nor mutated DB status;
+        # any pre-created shell came from the caller's prepare_project.
+        assert ran == [] and status_calls == []
+    finally:
+        file_lock.release(handle)
+
+
+def test_dpapi_nonwindows_passthrough_warns_once_per_process(caplog, monkeypatch):
+    monkeypatch.setattr(secret_store, "dpapi_available", lambda: False)
+    monkeypatch.setattr(secret_store, "_warned_nonwindows_pass_through", False)
+    with caplog.at_level(logging.WARNING, logger="backend.core.secret_store"):
+        assert secret_store.decrypt_secret("dpapi:AAAA", field="api_key") == "dpapi:AAAA"
+        assert secret_store.decrypt_secret("dpapi:BBBB", field="other_key") == "dpapi:BBBB"
+        out = secret_store.decrypt_fields({"a": "dpapi:CCC", "b": "dpapi:DDD"}, ["a", "b"])
+        assert out == {"a": "dpapi:CCC", "b": "dpapi:DDD"}
+    warns = [r for r in caplog.records if "cannot be decrypted on this platform" in r.getMessage()]
+    assert len(warns) == 1 and "api_key" in warns[0].getMessage()
+
+
+def test_put_ai_models_dpapi_runtime_error_is_safe_500(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.api.v1 import settings as settings_api
+
+    def boom(*_a, **_k):
+        raise RuntimeError("DPAPI encrypt failed secret-value-123")
+
+    monkeypatch.setattr(settings_api.ai_models, "save", boom)
+    app = FastAPI()
+    app.include_router(settings_api.router)
+    client = TestClient(app, raise_server_exceptions=False)
+    resp = client.put("/settings/ai-models", json={})
+    assert resp.status_code == 500
+    assert "密钥加密失败" in resp.text
+    assert "secret-value-123" not in resp.text
+
+
+def test_put_cover_and_bilibili_config_dpapi_runtime_error_is_safe_500(tmp_path, monkeypatch):
+    _data_env(tmp_path, monkeypatch)
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.api.v1 import publish as publish_api
+
+    def boom(*_a, **_k):
+        raise RuntimeError("DPAPI encrypt failed secret-value-123")
+
+    monkeypatch.setattr(publish_api.cover_svc, "save_config", boom)
+    monkeypatch.setattr(publish_api.bili, "verify_cookie",
+                        lambda _c: {"cookie": "c", "nickname": "n", "uid": "1"})
+    monkeypatch.setattr(publish_api.bili, "save_config", boom)
+    app = FastAPI()
+    app.include_router(publish_api.router, prefix="/api/v1")
+    client = TestClient(app, raise_server_exceptions=False)
+
+    cover_resp = client.put("/api/v1/publish/covers/config", json={"api_key": "sk-should-not-leak"})
+    assert cover_resp.status_code == 500
+    assert "密钥加密失败" in cover_resp.text and "sk-should-not-leak" not in cover_resp.text
+    assert "secret-value-123" not in cover_resp.text
+
+    bili_resp = client.put("/api/v1/publish/bilibili/config", json={"cookie": "SESSDATA=x"})
+    assert bili_resp.status_code == 500
+    assert "密钥加密失败" in bili_resp.text and "secret-value-123" not in bili_resp.text
+
+
+def test_registry_scan_mjs_css_nested_shared_and_html_handlers(tmp_path):
+    from backend.services.studio.templates.registry import TemplateRegistryError, _page_contract
+
+    folder = _minimal_template(tmp_path / "mytpl8")
+    (folder / "extra.css").write_text('@import url("local.css"); body{}', encoding="utf-8")
+    (folder / "sub").mkdir(exist_ok=True)
+    (folder / "sub" / "_shared").mkdir(parents=True, exist_ok=True)
+    _page_contract(folder)  # clean extra files (incl. relative @import) pass
+
+    (folder / "evil.mjs").write_text('await fetch("https://x.example")', encoding="utf-8")
+    with pytest.raises(TemplateRegistryError) as excinfo:
+        _page_contract(folder)
+    assert "evil.mjs" in str(excinfo.value)
+    (folder / "evil.mjs").unlink()
+
+    (folder / "extra.css").write_text('@import url(http://evil.example/x.css);', encoding="utf-8")
+    with pytest.raises(TemplateRegistryError) as excinfo:
+        _page_contract(folder)
+    assert "extra.css" in str(excinfo.value)
+    (folder / "extra.css").unlink()
+
+    # Nested _shared is scanned (only the root-level _shared is skipped).
+    (folder / "sub" / "_shared" / "evil.js").write_text('fetch("https://evil.example")', encoding="utf-8")
+    with pytest.raises(TemplateRegistryError) as excinfo:
+        _page_contract(folder)
+    assert "_shared/evil.js" in str(excinfo.value)
+    (folder / "sub" / "_shared" / "evil.js").unlink()
+
+    shared = folder / "_shared"
+    shared.mkdir(exist_ok=True)
+    (shared / "evil.js").write_text('fetch("https://evil.example")', encoding="utf-8")
+    _page_contract(folder)  # root-level _shared still skipped
+
+    page = folder / "sub" / "page.html"
+    page.write_text('<button onClick="steal()">x</button>', encoding="utf-8")
+    with pytest.raises(TemplateRegistryError) as excinfo:
+        _page_contract(folder)
+    assert "page.html" in str(excinfo.value)
+    page.write_text('<a href="javascript:alert(1)">x</a>', encoding="utf-8")
+    with pytest.raises(TemplateRegistryError):
+        _page_contract(folder)
+    page.write_text("<html><body>ok</body></html>", encoding="utf-8")
+    _page_contract(folder)
+
+
+def test_block_websockets_registers_on_context_like_target():
+    import asyncio
+
+    from backend.services.studio import packaging_html as html
+
+    class FakeWS:
+        closed = False
+
+        async def close(self):
+            self.closed = True
+
+    class FakeTarget:
+        def __init__(self):
+            self.calls = []
+
+        async def route_web_socket(self, pattern, handler):
+            self.calls.append((pattern, handler))
+
+    target = FakeTarget()
+    assert asyncio.run(html._block_websockets(target)) is True
+    pattern, handler = target.calls[0]
+    assert pattern == "**/*"
+    ws = FakeWS()
+    asyncio.run(handler(ws))
+    assert ws.closed
+    assert asyncio.run(html._block_websockets(object())) is False
+
+
+def test_bilibili_submit_and_cancel_disable_redirects(tmp_path, monkeypatch):
+    _data_env(tmp_path, monkeypatch)
+    from backend.services import bilibili_publisher as bili
+
+    class Sess:
+        def __init__(self):
+            self.calls = []
+
+        def get(self, url, **kw):
+            self.calls.append(("GET", url, kw))
+            return _Resp({"OK": 1, "auth": "a", "biz_id": 7, "chunk_size": 10,
+                          "endpoint": "//up.bilivideo.com", "upos_uri": "upos://ugc/movie.mp4"})
+
+        def post(self, url, **kw):
+            self.calls.append(("POST", url, kw))
+            if kw.get("params", {}).get("uploads") == "":
+                return _Resp({"OK": 1, "upload_id": "u1"})
+            if "/cover/up" in url:
+                return _Resp({"code": 0, "data": {"url": "https://i0.hdslb.com/x.jpg"}})
+            if "web/add/v3" in url:
+                return _Resp({"code": 0, "data": {"bvid": "BV1x", "aid": 5}})
+            return _Resp({"OK": 1, "key": "upos://ugc/movie.mp4"})
+
+        def put(self, url, **kw):
+            self.calls.append(("PUT", url, kw))
+            r = _Resp({})
+            r.text = "MULTIPART_PUT_SUCCESS"
+            return r
+
+    monkeypatch.setattr(bili, "extract_cover_jpeg", lambda *_a, **_k: b"jpeg")
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"x" * 10)
+    sess = Sess()
+    uploaded = bili.upload_video(
+        "SESSDATA=sess; bili_jct=jct; DedeUserID=42", video,
+        title="t", description="d", private=True, dtime=None, session=sess)
+    assert uploaded["bvid"] == "BV1x"
+    preupload = [kw for m, url, kw in sess.calls if m == "GET" and "preupload" in url]
+    submit = [kw for m, url, kw in sess.calls if "web/add/v3" in url]
+    assert preupload and all(kw.get("allow_redirects") is False for kw in preupload)
+    assert submit and all(kw.get("allow_redirects") is False for kw in submit)
+
+    bili._write_record("p1", {"request_id": "req.1.2", "provider": "bilibili",
+                              "status": "scheduled", "aid": "999"})
+    monkeypatch.setattr(bili, "load_config", lambda: SimpleNamespace(
+        configured=True, cookie="SESSDATA=sess; bili_jct=jct; DedeUserID=42"))
+    cancel_sess = _RecordingSession(post_payload={"code": 0, "data": {}})
+    assert bili.cancel_record("p1", "req.1.2", session=cancel_sess)["ok"] is True
+    assert cancel_sess.posts[-1][1].get("allow_redirects") is False
+
+
+def test_cover_start_generate_traversal_writes_no_job_file(tmp_path, monkeypatch):
+    _data_env(tmp_path, monkeypatch)
+    from backend.services import cover
+
+    jobs_dir = cover._jobs_dir()
+    before_files = {p.name for p in jobs_dir.glob("*.json")}
+    before_jobs = set(cover._jobs)
+    with pytest.raises(ValueError):
+        cover.start_generate(project_id="p1", clip_id="../evil", platform="bilibili")
+    assert {p.name for p in jobs_dir.glob("*.json")} == before_files
+    assert set(cover._jobs) == before_jobs
+
+
+def test_remote_media_error_responses_carry_safety_headers(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.api.v1.studio_routes import templates as tpl_routes
+    from backend.services.studio.templates import catalog
+
+    url = "https://example.com/p.webp"
+    manifest = catalog.CatalogManifest(schema_version=1, templates=[catalog.CatalogEntry(
+        id="demo1", version="1.0.0", name={"zh": "x", "en": "x"}, sha256="0" * 64,
+        download_url="https://example.com/a.zip", poster_url=url)])
+    monkeypatch.setattr(catalog, "read_cached_catalog", lambda **_k: (manifest, {}))
+    app = FastAPI()
+    app.include_router(tpl_routes.router)
+    client = TestClient(app, raise_server_exceptions=False)
+
+    def assert_headers(resp):
+        assert resp.headers.get("x-content-type-options") == "nosniff"
+        assert resp.headers.get("content-security-policy") == "sandbox"
+
+    resp400 = client.get("/templates/remote-media", params={"url": "http://example.com/p.webp"})
+    assert resp400.status_code == 400
+    assert_headers(resp400)
+    resp404 = client.get("/templates/remote-media", params={"url": "https://example.com/other.webp"})
+    assert resp404.status_code == 404
+    assert_headers(resp404)
+
+    def raise_size(_u):
+        raise catalog.TemplateCatalogError("远端模板媒体超过体积上限")
+
+    def raise_conn(_u):
+        raise catalog.TemplateCatalogError("无法连接远端模板媒体，请稍后重试")
+
+    monkeypatch.setattr(catalog, "fetch_remote_media", raise_size)
+    resp413 = client.get("/templates/remote-media", params={"url": url})
+    assert resp413.status_code == 413
+    assert_headers(resp413)
+    monkeypatch.setattr(catalog, "fetch_remote_media", raise_conn)
+    resp502 = client.get("/templates/remote-media", params={"url": url})
+    assert resp502.status_code == 502
+    assert_headers(resp502)
+    monkeypatch.setattr(catalog, "fetch_remote_media", lambda _u: (b"img-bytes", "image/webp"))
+    resp_ok = client.get("/templates/remote-media", params={"url": url})
+    assert resp_ok.status_code == 200 and resp_ok.content == b"img-bytes"
+    assert_headers(resp_ok)
+
+
+def test_write_cached_catalog_fsyncs_temp_file(tmp_path, monkeypatch):
+    from backend.services.studio.templates import catalog
+
+    calls = []
+    monkeypatch.setattr(catalog.os, "fsync", lambda fd: calls.append(fd))
+    catalog._write_cached_catalog(catalog.CatalogManifest(schema_version=1), user_root=tmp_path)
+    assert calls  # temp file fsynced before replace
+    manifest, _meta = catalog.read_cached_catalog(user_root=tmp_path)
+    assert manifest is not None and manifest.schema_version == 1

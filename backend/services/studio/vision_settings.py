@@ -72,10 +72,10 @@ def _saved():
     if isinstance(value, dict):
         from backend.core.secret_store import decrypt_secret
         if isinstance(value.get('api_key'), str) and value['api_key']:
-            value['api_key'] = decrypt_secret(value['api_key'])
+            value['api_key'] = decrypt_secret(value['api_key'], field='api_key')
         if isinstance(value.get('http_headers'), dict):
             value['http_headers'] = {
-                k: decrypt_secret(v) if isinstance(v, str) else v
+                k: decrypt_secret(v, field=f'http_headers.{k}') if isinstance(v, str) else v
                 for k, v in value['http_headers'].items()
             }
     value.setdefault('mode', 'custom')

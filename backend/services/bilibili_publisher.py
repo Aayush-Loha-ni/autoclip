@@ -590,6 +590,8 @@ def _upload_via_line(
             "probe_version": "20221109",
         },
         timeout=30,
+        # Cookie header must not follow a redirect to another host.
+        allow_redirects=False,
     )
     preupload = _json_body(pre, "预上传")
     if preupload.get("code") not in (None, 0):
@@ -760,6 +762,7 @@ def upload_video(
         params={"csrf": parsed["bili_jct"], "ts": int(time.time() * 1000)},
         json=body,
         timeout=60,
+        allow_redirects=False,
     )
     result = _json_body(submitted, "投稿")
     if result.get("code") != 0:
@@ -889,6 +892,7 @@ def cancel_record(project_id: str, request_id: str, session: requests.Session | 
         headers=_headers(cookie_header(parsed)),
         data={"aid": aid, "csrf": parsed["bili_jct"]},
         timeout=30,
+        allow_redirects=False,
     )
     data = _json_body(resp, "取消排期")
     if data.get("code") not in (0, None):

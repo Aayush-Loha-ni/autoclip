@@ -76,9 +76,16 @@ def _host_literal_blocked(host: str | None) -> bool:
     if not host:
         return True
     cleaned = host.strip().lower().rstrip('.')
-    if cleaned == 'localhost' or cleaned.endswith('.localhost'):
+    if not cleaned or cleaned == 'localhost' or cleaned.endswith('.localhost'):
         return True
-    return _ip_is_blocked(cleaned)
+    if _ip_is_blocked(cleaned):
+        return True
+    # Numeric shorthand forms ipaddress rejects (2130706433, 0x7f000001,
+    # 0177.0.0.1, 127.1): inet_aton parses them; names raise OSError.
+    try:
+        return _ip_is_blocked(socket.inet_ntoa(socket.inet_aton(cleaned)))
+    except (OSError, ValueError):
+        return False
 
 
 def _allowed_url(url: str) -> bool:
@@ -253,7 +260,10 @@ def _write_cached_catalog(manifest: CatalogManifest, *, etag: str = '', user_roo
     with _cache_write_lock:
         tmp = path.with_name(f'{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp')
         try:
-            tmp.write_text(encoded, encoding='utf-8')
+            with tmp.open('w', encoding='utf-8') as handle:
+                handle.write(encoded)
+                handle.flush()
+                os.fsync(handle.fileno())
             tmp.replace(path)
             _fsync_dir(path.parent)
         except Exception:
@@ -280,9 +290,10 @@ def _open_with_proxy_fallback(req: urllib.request.Request, *, timeout: float):
 
 def _http_get(url: str, *, headers: dict[str, str] | None = None, timeout: float = CATALOG_TIMEOUT_SEC, max_bytes: int = MAX_CATALOG_BYTES, opener=None) -> tuple[int, bytes, dict[str, str]]:
     # Same hardening as fetch_remote_media: https-only, literal + DNS-resolved
-    # public-IP check, every redirect hop re-validated. When a proxy env is
-    # present the local DNS check is best-effort only (the proxy resolves
-    # remotely), and the usual DNS-rebinding TOCTOU residual applies.
+    # public-IP check, every redirect hop re-validated. The local DNS check is
+    # unconditional (it runs even when a proxy env is present); with a proxy
+    # the proxy resolves remotely, so a DNS-rebinding TOCTOU residual remains
+    # (see _validate_public_https_url).
     _validate_public_https_url(url)
     req = urllib.request.Request(url, headers={'User-Agent': 'AutoClip-TemplateCatalog/1.0', **(headers or {})})
     try:
@@ -334,7 +345,9 @@ class _LimitedRedirectHandler(urllib.request.HTTPRedirectHandler):
         self._max_redirects = max_redirects
         self._count = 0
 
-    def redirect_request(self, req, fp, code, newurl, headers, newmethod):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Stdlib order is (req, fp, code, msg, headers, newurl): newurl is the
+        # Location header, already urljoin-resolved against the request URL.
         # Every hop re-validated with the same rules as the initial URL.
         try:
             _validate_public_https_url(newurl)
@@ -343,7 +356,7 @@ class _LimitedRedirectHandler(urllib.request.HTTPRedirectHandler):
         self._count += 1
         if self._count > self._max_redirects:
             return None
-        return super().redirect_request(req, fp, code, newurl, headers, newmethod)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 _REMOTE_MEDIA_SUFFIX_TYPES = {

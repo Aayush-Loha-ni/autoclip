@@ -53,6 +53,18 @@ def list_templates(include_remote: bool = True, locale: str | None = None):
     return catalog.list_template_items(include_remote=include_remote, locale=locale)
 
 
+_REMOTE_MEDIA_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "sandbox",
+}
+
+
+def _remote_media_error(status_code: int, detail: str) -> HTTPException:
+    # Every remote-media response (success and error) goes through the same
+    # header set so error bodies are never sniffed/rendered as active content.
+    return HTTPException(status_code, detail, headers=dict(_REMOTE_MEDIA_HEADERS))
+
+
 @router.get("/templates/remote-media")
 def template_remote_media(url: str):
     """Proxy one exact catalog poster/preview URL (allowlist = cached catalog)."""
@@ -60,22 +72,19 @@ def template_remote_media(url: str):
 
     parsed = urlparse(url)
     if parsed.scheme != "https" or not parsed.netloc:
-        raise HTTPException(400, "仅支持 HTTPS 的模板媒体地址")
+        raise _remote_media_error(400, "仅支持 HTTPS 的模板媒体地址")
     manifest, _meta = catalog.read_cached_catalog()
     if manifest is None or url not in catalog.remote_media_urls(manifest):
-        raise HTTPException(404, "模板媒体地址不在目录中")
+        raise _remote_media_error(404, "模板媒体地址不在目录中")
     try:
         body, content_type = catalog.fetch_remote_media(url)
     except catalog.TemplateCatalogError as error:
         code = 413 if "超过体积上限" in str(error) else 502
-        raise HTTPException(code, str(error)) from None
+        raise _remote_media_error(code, str(error)) from None
     return Response(
         content=body,
         media_type=content_type or "application/octet-stream",
-        headers={
-            "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "sandbox",
-        },
+        headers=dict(_REMOTE_MEDIA_HEADERS),
     )
 
 

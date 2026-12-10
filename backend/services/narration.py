@@ -331,11 +331,11 @@ def _direct_llm_json(prompt: str, data: Any):
             model = str(file_assignment["model"])
             from backend.core.secret_store import decrypt_secret
 
-            api_key = decrypt_secret(str(file_conn.get("api_key") or "")) or "EMPTY"
+            api_key = decrypt_secret(str(file_conn.get("api_key") or ""), field="api_key") or "EMPTY"
             file_headers = file_conn.get("http_headers")
             if isinstance(file_headers, dict):
                 extra_headers.update({
-                    str(k): decrypt_secret(v) if isinstance(v, str) else str(v)
+                    str(k): decrypt_secret(v, field=f"http_headers.{k}") if isinstance(v, str) else str(v)
                     for k, v in file_headers.items()
                 })
     except Exception:  # noqa: BLE001 - fall through to the synthesized endpoint

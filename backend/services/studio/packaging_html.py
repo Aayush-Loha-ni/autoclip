@@ -662,6 +662,23 @@ def _make_route_handler(shared_dir: Path, template_root: Path | None = None):
     return _handler
 
 
+async def _block_websockets(target) -> bool:
+    """Close every websocket on ``target`` (page or BrowserContext).
+
+    Context-level registration also covers Web Workers, which page-level
+    routing misses. Returns False when the installed Playwright has no
+    ``route_web_socket`` on this target type.
+    """
+    if not hasattr(target, 'route_web_socket'):
+        return False
+
+    async def _close_ws(ws):
+        await ws.close()
+
+    await target.route_web_socket('**/*', _close_ws)
+    return True
+
+
 async def _playwright_frames(template: str, fill: dict, frame_count: int, fps: int, *, entry: str = 'index.html') -> list[dict]:
     from playwright.async_api import async_playwright
 
@@ -683,15 +700,21 @@ async def _playwright_frames(template: str, fill: dict, frame_count: int, fps: i
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(**launch_kwargs())
         try:
+            # Context-level websocket blocking covers workers; page-level is
+            # kept below as well (harmless). Bundled Playwright BrowserContext
+            # has route_web_socket; fall back to page-only if a version lacks it.
+            context = None
+            if hasattr(browser, 'new_context'):
+                context = await browser.new_context(viewport={'width': width, 'height': height}, device_scale_factor=1)
+                await _block_websockets(context)
             pages = []
             for _ordinal in range(min(PAGES, max(1, frame_count))):
-                page = await browser.new_page(viewport={'width': width, 'height': height}, device_scale_factor=1)
+                if context is not None:
+                    page = await context.new_page()
+                else:
+                    page = await browser.new_page(viewport={'width': width, 'height': height}, device_scale_factor=1)
                 await page.route('**/*', route_handler)
-                if hasattr(page, 'route_web_socket'):
-                    async def _close_ws(ws):
-                        await ws.close()
-
-                    await page.route_web_socket('**/*', _close_ws)
+                await _block_websockets(page)
                 await page.goto(page_url)
                 await page.evaluate('(fill) => window.setData(fill)', effective_fill)
                 # Ask for the sliced families with the glyphs on the line. check(font)

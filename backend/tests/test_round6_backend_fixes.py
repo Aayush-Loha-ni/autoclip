@@ -209,9 +209,10 @@ def test_remote_media_redirect_to_private_blocked(monkeypatch):
 
     monkeypatch.setattr(catalog.socket, "getaddrinfo", _public_dns)
     handler = catalog._LimitedRedirectHandler()
-    assert handler.redirect_request(None, None, 302, "https://192.168.1.1/x.webp", {}, "GET") is None
-    assert handler.redirect_request(None, None, 302, "http://example.com/x.webp", {}, "GET") is None
-    assert handler.redirect_request(None, None, 302, "https://127.0.0.1/x.webp", {}, "GET") is None
+    # Stdlib order: (req, fp, code, msg, headers, newurl).
+    assert handler.redirect_request(None, None, 302, "Found", {}, "https://192.168.1.1/x.webp") is None
+    assert handler.redirect_request(None, None, 302, "Found", {}, "http://example.com/x.webp") is None
+    assert handler.redirect_request(None, None, 302, "Found", {}, "https://127.0.0.1/x.webp") is None
 
 
 def test_remote_media_suffix_type_and_proxy_headers(monkeypatch):

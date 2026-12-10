@@ -395,10 +395,10 @@ def load(*, persist_migration: bool = False) -> ModelSettings | None:
         from backend.core.secret_store import decrypt_secret
         for conn in settings.connections:
             if isinstance(conn.api_key, str) and conn.api_key:
-                conn.api_key = decrypt_secret(conn.api_key)
+                conn.api_key = decrypt_secret(conn.api_key, field=f"connections[{conn.id}].api_key")
             if conn.http_headers:
                 conn.http_headers = {
-                    k: decrypt_secret(v) if isinstance(v, str) else v
+                    k: decrypt_secret(v, field=f"connections[{conn.id}].http_headers.{k}") if isinstance(v, str) else v
                     for k, v in conn.http_headers.items()
                 }
         try:

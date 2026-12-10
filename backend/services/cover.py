@@ -758,13 +758,16 @@ def start_generate(
         active = _jobs.get(_active_requests.get(key))
         if active and active["status"] in ("queued", "running"):
             return {"ok": True, "job_id": active["job_id"], "status": active["status"]}
+        # Validate clip_id (via meta_path) before writing any queued job, so a
+        # traversal id raises with no orphan job file for service-direct callers.
+        job_meta_path = meta_path(project_id, clip_id, params["platform"])
         job_id = str(uuid.uuid4())
         _remember_job(
             dict(
                 job_id=job_id, status="queued", project_id=project_id, clip_id=clip_id, platform=params["platform"]
             )
         )
-        params["request_token"] = cb.begin(meta_path(project_id, clip_id, params["platform"]))
+        params["request_token"] = cb.begin(job_meta_path)
         _cancel[job_id] = threading.Event()
         _active_requests[key] = job_id
         try:

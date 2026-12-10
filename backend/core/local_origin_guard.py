@@ -105,6 +105,10 @@ def _hostname(host: str) -> str:
     host = host.strip().lower()
     if host.startswith("["):
         return host.split("]")[0] + "]"
+    # Bare IPv6 literal (no brackets, e.g. "::1"): multiple colons are part
+    # of the address, not a port separator; a port only appears bracketed.
+    if host.count(":") >= 2:
+        return host
     return host.rsplit(":", 1)[0] if ":" in host else host
 
 
@@ -115,10 +119,15 @@ def _is_loopback_host(host: str) -> bool:
     shorthand numerics like 127.1 (inet_aton/getaddrinfo fallback inside
     _is_loopback_bind), localhost., and ::1. Non-numeric hostnames other
     than localhost are never resolved, so DNS-rebinding names still fail.
+
+    Empty-after-strip hosts ('', '.', '..') are never loopback here, even
+    though _is_loopback_bind('') means "unset bind" for classification.
     """
     cleaned = _hostname(host).rstrip('.')
     if cleaned.startswith("[") and cleaned.endswith("]"):
         cleaned = cleaned[1:-1]
+    if not cleaned:
+        return False
     return _is_loopback_bind(cleaned)
 
 

@@ -371,7 +371,16 @@ ProgressFn = Callable[[Dict[str, Any]], None]
 
 
 def run_pipeline(req: RunRequest, video_in_raw: Path, on_progress: Optional[ProgressFn] = None) -> Dict[str, Any]:
-    """同步跑完整条流水线（阻塞）。返回 adapter 的结果 dict（status: succeeded / failed）。"""
+    """同步跑完整条流水线（阻塞）。返回 adapter 的结果 dict（status: succeeded / failed）。
+
+    Lock scope: the pipeline lock keys on ``req.project_id``. This protects
+    pinned-id re-runs and desktop-vs-CLI/MCP same-project overlap. Fresh
+    CLI/MCP ingests mint a new uuid per run (RunRequest default), so they do
+    not contend with each other by design. Note callers run
+    ``prepare_project`` BEFORE this lock check, so a contention failure here
+    leaves that pre-created project shell (files/DB row) behind; the lock
+    check itself does not mutate DB status (the adapter is never invoked).
+    """
     # Cross-process admission (same lock the desktop runner holds): a CLI/MCP
     # run must not race a desktop run of the same project. Non-blocking —
     # contention is reported as a failed result (existing caller convention)

@@ -135,6 +135,9 @@ def put_ai_models(body: ModelSettingsUpdate):
         return saved
     except ai_models.SettingsConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        # DPAPI encrypt failure (fail-closed): safe detail, never the secret.
+        raise HTTPException(status_code=500, detail="密钥加密失败，保存设置失败，请重试") from exc
     except ValueError as exc:
         from backend.core.log_redaction import redact_text
         raise HTTPException(status_code=422, detail=redact_text(str(exc))) from exc

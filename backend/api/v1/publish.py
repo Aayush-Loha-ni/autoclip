@@ -229,7 +229,10 @@ async def put_upload_post_config(body: UploadPostConfigBody):
             raise _http_error(e)
     else:
         verified = None
-    cfg = up.save_config(api_key=body.api_key, user=body.user)
+    try:
+        cfg = up.save_config(api_key=body.api_key, user=body.user)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail="密钥加密失败，保存配置失败，请重试") from exc
     if cfg.source == "env":
         # 环境变量优先于文件：文件写了但不会生效，如实告诉调用方
         note = "已保存到文件，但当前进程用的是环境变量 UPLOAD_POST_API_KEY"
@@ -347,7 +350,10 @@ async def put_bilibili_config(body: BilibiliConfigBody):
         account = bili.verify_cookie(cookie)
     except bili.BilibiliError as e:
         raise _bili_error(e)
-    cfg = bili.save_config(account["cookie"], account["nickname"], account["uid"])
+    try:
+        cfg = bili.save_config(account["cookie"], account["nickname"], account["uid"])
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail="密钥加密失败，保存配置失败，请重试") from exc
     payload = {"ok": True, **cfg.public()}
     if cfg.source == "env":
         payload["note"] = "已保存到文件，但当前进程用的是环境变量 BILIBILI_COOKIE"
@@ -404,7 +410,10 @@ async def put_zernio_config(body: ZernioConfigBody):
         )
     except Exception as exc:
         raise _zernio_error(exc) from exc
-    cfg = zernio.save_config(key)
+    try:
+        cfg = zernio.save_config(key)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail="密钥加密失败，保存配置失败，请重试") from exc
     note = "已保存到文件，但当前进程用的是环境变量 ZERNIO_API_KEY" if cfg.source == "env" else None
     return {
         "ok": True,
@@ -501,12 +510,15 @@ async def put_bluesky_config(body: BlueskyConfigBody):
         verified = await asyncio.to_thread(bsky.verify_credentials, handle, app_password, pds)
     except Exception as exc:
         raise _bsky_error(exc) from exc
-    cfg = bsky.save_config(
-        verified["handle"],
-        app_password,
-        did=verified["did"],
-        pds_url=verified["pds_url"],
-    )
+    try:
+        cfg = bsky.save_config(
+            verified["handle"],
+            app_password,
+            did=verified["did"],
+            pds_url=verified["pds_url"],
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail="密钥加密失败，保存配置失败，请重试") from exc
     payload = {"ok": True, **cfg.public()}
     if cfg.source == "env":
         payload["note"] = "已保存到文件，但当前进程用的是环境变量 BLUESKY_HANDLE / BLUESKY_APP_PASSWORD"
@@ -719,16 +731,19 @@ async def put_cover_config(body: CoverConfigBody):
         raise HTTPException(status_code=400, detail="mode 只能是 text_model 或 custom")
     if body.mode != "text_model" and body.provider is not None and body.provider.strip().lower() not in ("openai", "seedream", "dashscope"):
         raise HTTPException(status_code=400, detail="生图提供商只能是 openai、seedream 或 dashscope")
-    cfg = cover_svc.save_config(
-        enabled=body.enabled,
-        provider=body.provider,
-        model=body.model,
-        api_key=body.api_key,
-        base_url=body.base_url,
-        ocr_model=body.ocr_model,
-        allow_send_frame=body.allow_send_frame,
-        mode=body.mode,
-    )
+    try:
+        cfg = cover_svc.save_config(
+            enabled=body.enabled,
+            provider=body.provider,
+            model=body.model,
+            api_key=body.api_key,
+            base_url=body.base_url,
+            ocr_model=body.ocr_model,
+            allow_send_frame=body.allow_send_frame,
+            mode=body.mode,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail="密钥加密失败，保存配置失败，请重试") from exc
     payload = {"ok": True, **cfg.public()}
     if cfg.source == "env":
         payload["note"] = "密钥来自环境变量 IMAGE_API_KEY，这里的修改不会覆盖它。"

@@ -16,6 +16,8 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+_warned_nonwindows_pass_through = False
+
 PREFIX = "dpapi:"
 _CRYPTPROTECT_UI_FORBIDDEN = 0x1
 
@@ -78,15 +80,19 @@ def encrypt_secret(value: str) -> str:
 
 
 def decrypt_secret(value: str, *, field: str | None = None) -> str:
+    global _warned_nonwindows_pass_through
     if not value or not is_encrypted(value):
         return value or ""
     if not dpapi_available():
         # Dev pass-through on non-Windows (documented behavior): the stored
         # ciphertext is returned as-is, so warn instead of silently using it.
-        logger.warning(
-            "DPAPI ciphertext cannot be decrypted on this platform (field=%s); returning ciphertext as-is",
-            field or "unknown",
-        )
+        # Once per process: a load with many fields must not spam per field.
+        if not _warned_nonwindows_pass_through:
+            _warned_nonwindows_pass_through = True
+            logger.warning(
+                "DPAPI ciphertext cannot be decrypted on this platform (field=%s); returning ciphertext as-is",
+                field or "unknown",
+            )
         return value
     try:
         return dpapi_unprotect(base64.b64decode(value[len(PREFIX):])).decode("utf-8")
