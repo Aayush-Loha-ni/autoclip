@@ -299,6 +299,22 @@ export function firstClipReady(snapshot: StudioSnapshot): Record<string, unknown
   }
 }
 
+/** Pagehide/hidden flushes batched contexts before the 250ms debounce can be dropped on unload.
+ * One listener pair per module load, however many trackers tests construct. */
+const pageFlushTrackers = new Set<WorkflowTracker>()
+let pageFlushArmed = false
+function armPageFlush(): void {
+  if (pageFlushArmed || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
+  pageFlushArmed = true
+  const flush = (): void => { for (const tracker of pageFlushTrackers) tracker.flushContexts() }
+  window.addEventListener('pagehide', flush)
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden' || document.hidden) flush()
+    })
+  }
+}
+
 /** Storage and capture are injected so offline/privacy/replay behavior is testable. */
 export class WorkflowTracker {
   private watches: Watch[] = []
@@ -333,6 +349,8 @@ export class WorkflowTracker {
     } catch { /* unavailable storage */ }
     if (!this.enabled()) this.clear()
     this.prune()
+    pageFlushTrackers.add(this)
+    armPageFlush()
   }
   private persistContexts(): void {
     if (this.contextsTimer !== null) { clearTimeout(this.contextsTimer); this.contextsTimer = null }

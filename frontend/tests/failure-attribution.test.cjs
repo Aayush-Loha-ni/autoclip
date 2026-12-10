@@ -388,4 +388,36 @@ test('rememberProject batches context writes until flushContexts', () => {
   assert.equal(restored.context('p2').material_origin, 'sample')
   t.clear()
 })
+
+test('pagehide and visibilitychange(hidden) flush batched contexts; listener registered once', () => {
+  const pagehide = [], visibility = []
+  const fakeWindow = { addEventListener: (ev, fn) => { if (ev === 'pagehide') pagehide.push(fn) } }
+  const fakeDocument = {
+    visibilityState: 'visible', hidden: false,
+    addEventListener: (ev, fn) => { if (ev === 'visibilitychange') visibility.push(fn) },
+  }
+  const wf = loadTs(path.join(__dirname, '../src/analytics/workflow.ts'), {
+    __globals: { window: fakeWindow, document: fakeDocument },
+  })
+  const store = new Map(); let writes = 0
+  const storage = { getItem: k => store.get(k) ?? null, removeItem: k => store.delete(k), setItem: (k, v) => { writes += 1; store.set(k, v) } }
+  const t = new wf.WorkflowTracker(storage, () => true, () => true)
+  // A second tracker must not double-register the page listeners.
+  new wf.WorkflowTracker(storage, () => true, () => true)
+  assert.equal(pagehide.length, 1)
+  assert.equal(visibility.length, 1)
+
+  t.rememberProject('p1', { material_origin: 'user' })
+  assert.equal(writes, 0)
+  for (const fn of pagehide) fn()
+  assert.equal(writes, 1) // pagehide flushed the pending debounce
+
+  t.rememberProject('p2', { material_origin: 'sample' })
+  for (const fn of visibility) fn() // still visible: no flush
+  assert.equal(writes, 1)
+  fakeDocument.visibilityState = 'hidden'; fakeDocument.hidden = true
+  for (const fn of visibility) fn()
+  assert.equal(writes, 2) // hidden flushed the pending debounce
+  t.clear()
+})
 })()

@@ -2,6 +2,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
+const { loadTs } = require('./load-ts.cjs')
 
 const src = path.join(__dirname, '../src')
 const read = rel => fs.readFileSync(path.join(src, rel), 'utf8')
@@ -29,4 +30,31 @@ test('picker keeps a static poster under the video and hides the video on load e
   const css = read('features/studio/styles/quick-output-style-picker.css')
   assert.match(css, /\.studio-style-thumb video \{\s*opacity: 0;/)
   assert.match(css, /\.studio-style-thumb video\.is-playing \{\s*opacity: 1;/)
+})
+
+test('remote catalog media routes through the backend proxy; local assets untouched', () => {
+  const client = loadTs(path.join(src, 'features/studio/templateCatalogClient.ts'), {
+    '../../i18n': { getLocale: () => 'en' },
+    '../../utils/apiConfig': {
+      buildApiUrl: p => `http://127.0.0.1:9/api/v1${p.startsWith('/') ? p : '/' + p}`,
+      isApiReady: () => true,
+      waitForApiReady: async () => true,
+    },
+  })
+  const remote = 'https://cdn.example.com/posters/x.webp?a=1&b=2'
+  assert.equal(
+    client.resolveTemplateAssetUrl(remote),
+    `http://127.0.0.1:9/api/v1/studio/templates/remote-media?url=${encodeURIComponent(remote)}`,
+  )
+  assert.equal(client.remoteTemplateMediaUrl(remote), client.resolveTemplateAssetUrl(remote))
+  // Installed/local asset_prefix paths keep resolving against the API base, never the proxy.
+  const local = '/api/v1/studio/templates/x/assets/poster.webp'
+  assert.equal(client.resolveTemplateAssetUrl(local), 'http://127.0.0.1:9/api/v1/studio/templates/x/assets/poster.webp')
+  assert.equal(client.resolveTemplateAssetUrl(null), null)
+  assert.equal(client.resolveTemplateAssetUrl(undefined), null)
+  assert.equal(client.resolveTemplateAssetUrl(''), null)
+  // Remote card must not hand raw catalog URLs to <video>/<img>.
+  const card = read('features/studio/EditingStyleRemoteCard.tsx')
+  assert.ok(card.includes('resolveTemplateAssetUrl(item.preview_mp4_url)'), 'remote preview via proxy resolver')
+  assert.ok(card.includes('resolveTemplateAssetUrl(item.preview_webm_url)'), 'remote preview via proxy resolver')
 })

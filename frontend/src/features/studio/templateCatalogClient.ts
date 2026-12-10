@@ -89,8 +89,14 @@ async function ensureApi(): Promise<void> {
   }
 }
 
+/** Catalog poster/preview URLs load via the backend proxy, so the webview never leaks IP/UA to catalog hosts. */
+export function remoteTemplateMediaUrl(url: string): string {
+  return buildApiUrl(`/studio/templates/remote-media?url=${encodeURIComponent(url)}`)
+}
+
 export function resolveTemplateAssetUrl(url: string | null | undefined): string | null {
   if (!url) return null
+  if (/^https:\/\//i.test(url)) return remoteTemplateMediaUrl(url)
   if (/^https?:\/\//i.test(url)) return url
   if (url.startsWith('/api/v1/')) return buildApiUrl(url.slice('/api/v1'.length))
   return buildApiUrl(url)

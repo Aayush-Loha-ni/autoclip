@@ -1,6 +1,6 @@
 import { t } from '../../i18n'
 import { posterForTemplate } from './editingStyleMedia'
-import { resolveLocalizedCopy, type TemplateCatalogItem } from './templateCatalogClient'
+import { resolveLocalizedCopy, resolveTemplateAssetUrl, type TemplateCatalogItem } from './templateCatalogClient'
 
 interface EditingStyleRemoteCardProps {
   item: TemplateCatalogItem
@@ -23,7 +23,7 @@ export default function EditingStyleRemoteCard({
   const name = resolveLocalizedCopy(item.name, locale, id)
   const desc = resolveLocalizedCopy(item.desc, locale, '')
   const poster = posterForTemplate(id, item)
-  const remoteVideo = item.preview_mp4_url || item.preview_webm_url || ''
+  const remoteVideo = resolveTemplateAssetUrl(item.preview_mp4_url) || resolveTemplateAssetUrl(item.preview_webm_url) || ''
   const busy = installingId === id
   return (
     <div

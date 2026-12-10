@@ -485,6 +485,64 @@ test('PublishWeekPage success with warnings shows warnings and Continue anyway n
   }
 })
 
+test('PublishWeekPage polling timeout surfaces warnings from the last poll', async () => {
+  let polls = 0
+  // Poll-count-driven clock: each job poll jumps 10 minutes, so the 30-minute deadline
+  // expires deterministically after a few polls instead of taking real minutes.
+  class AdvancingDate extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [FIXED_SUNDAY_MS])) }
+    static now() { return FIXED_SUNDAY_MS + polls * 10 * 60 * 1000 }
+  }
+  const origSetTimeout = global.setTimeout
+  global.setTimeout = (fn) => origSetTimeout(fn, 0)
+  try {
+    const { default: PublishWeekPage } = loadTs(src('pages/PublishWeekPage.tsx'), {
+      __globals: { Date: AdvancingDate },
+      '../i18n': { getLocale: () => 'zh-CN', t: key => key },
+      'react-i18next': { useTranslation() {} },
+      'react-router-dom': { useParams: () => ({ id: 'p1' }), useNavigate: () => {} },
+      '../services/api': { projectApi: {
+        getClips: async () => [{ id: 'c1', title: '高分切片1', final_score: 0.95 }],
+      } },
+      '../ui': ui,
+      './publish-week.css': {},
+      '../publish/uploadPostApi': { uploadPostApi: {
+        getConfig: async () => ({ configured: false, user: '' }),
+        profiles: async () => ({ profiles: [] }),
+        records: async () => ({ records: [] }),
+      } },
+      '../publish/connectorsApi': { connectorsApi: { getOverview: async () => { throw new Error('legacy stub') } } },
+      '../publish/PlatformConnectors': { PlatformAuthDialog: () => null, PlatformConnectorsDialog: () => null },
+      '../publish/youtubeApi': { youtubeApi: { getConfig: async () => ({ connected: false }) } },
+      '../publish/bilibiliApi': {
+        DEFAULT_BILIBILI_PARTITIONS: [{ tid: 21, name: '生活 · 日常' }],
+        bilibiliApi: {
+          getConfig: async () => ({ configured: true, nickname: 'UP', partitions: [{ tid: 21, name: '生活 · 日常' }] }),
+          start: async () => ({ job_id: 'b-timeout-1' }),
+          job: async () => { polls += 1; return { status: 'submitted', warnings: ['timeout warn'] } },
+        },
+      },
+    })
+    host = document.body.appendChild(document.createElement('div'))
+    root = require('react-dom/client').createRoot(host)
+    await React.act(async () => root.render(React.createElement(PublishWeekPage)))
+    const waitUntil = async (predicate, timeoutMs = 2000) => {
+      const deadline = Date.now() + timeoutMs
+      while (!predicate() && Date.now() < deadline) {
+        await React.act(async () => { await new Promise(resolve => origSetTimeout(resolve, 10)) })
+      }
+    }
+    await React.act(async () => { findButton('确认排期').click() })
+    await waitUntil(() => host.textContent.includes('timeout warn'))
+    assert.ok(host.textContent.includes('发布失败'), host.textContent)
+    assert.ok(host.textContent.includes('timeout warn'), host.textContent)
+    assert.ok(polls >= 3 && polls <= 4, `polls=${polls}`)
+    assert.equal(findButton('继续制作'), undefined)
+  } finally {
+    global.setTimeout = origSetTimeout
+  }
+})
+
 test('PublishWeekPage resumes polling an in-flight Bilibili job after a poll error without duplicate start', async () => {
   const biliStarts = []
   const polledJobIds = []

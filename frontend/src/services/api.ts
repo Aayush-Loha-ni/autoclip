@@ -382,9 +382,9 @@ export const projectApi = {
         ? [...first]
         : []
     const pagination = (first as any)?.pagination
-    let truncated = false
+    let truncated = Boolean(pagination?.has_next)
     if (pagination?.has_next) {
-      const maxPages = Math.min(Number(pagination.pages) || 1, 5)
+      const maxPages = Math.min(Number(pagination.pages) || 5, 5)
       for (let page = 2; page <= maxPages; page += 1) {
         const next = await api.get('/projects/', { params: { page, size: 100 } })
         if (Array.isArray((next as any)?.items)) items.push(...(next as any).items)
