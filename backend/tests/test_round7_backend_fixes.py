@@ -3048,6 +3048,41 @@ def test_registry_backslash_and_slashless_attr_blocked_main_and_extra(tmp_path):
         r'<a href="https:/\evil.example/x">x</a>',
         '<img src="https:evil.example/x.png">',
         '<form action="https:evil.example/x"><button>x</button></form>',
+        # QoL-a pins: slash-less seats across attrs, unquoted / uppercase /
+        # spaced-= forms.
+        '<video poster="https:evil.example/x.jpg"></video>',
+        '<object data="https:evil.example/x.swf"></object>',
+        '<img imagesrcset="https:evil.example/y.png 2x">',
+        '<meta content="https:evil.example/x">',
+        '<a href=https:evil.example/x>x</a>',
+        '<A HREF="HTTPS:EVIL.EXAMPLE/X">x</A>',
+        '<a href = "https:evil.example/x">x</a>',
+        # Single-slash https:/... resolves to https://... (WHATWG).
+        '<a href="https:/evil.example/x">x</a>',
+        '<link href="https:/evil.example/x.css">',
+        '<object data="https:/evil.example/x.swf"></object>',
+        '<video poster="https:/evil.example/x.jpg"></video>',
+        '<form action="https:/evil.example/x"><button>x</button></form>',
+        '<img srcset="https:/evil.example/x.png 1x">',
+        '<img imagesrcset="https:/evil.example/y.png 2x">',
+        '<a href="https:/\tevil.example/x">x</a>',
+        '<a href="https://evil.example/x">x</a>',
+        # Later srcset/imagesrcset candidates and meta refresh,
+        # slash-less and single-slash (backslash via the copies).
+        '<img srcset="/a.png 1x, https:evil.example/y.png 2x">',
+        '<img srcset="/a.png 1x, https:/evil.example/y.png 2x">',
+        '<img imagesrcset="/a.png 1x, https:evil.example/y.png 2x">',
+        '<img imagesrcset="/a.png 1x, https:/evil.example/y.png 2x">',
+        r'<meta http-equiv="refresh" content="0;url=https:\evil.example/x">',
+        '<meta http-equiv="refresh" content="0;url=https:evil.example/x">',
+        '<meta http-equiv="refresh" content="0;url=https:/evil.example/x">',
+        # L1: C0 right after '=' in an unquoted attr value.
+        '<a href=\x01https:evil.example/x>x</a>',
+        '<a href=\x01//evil.example/x>x</a>',
+        '<a href=\x01https:/evil.example/x>x</a>',
+        # HTML attr seats are not CSS-decoded: "\/" is backslash+slash
+        # and still resolves as "//" (the collapse is CSS-only).
+        r'<a href="\/evil.example/x">x</a>',
         # QoL-b pin: unquoted srcset, no space after the comma.
         '<img srcset=/a.png,//evil.example/x.png>',
     )
@@ -3097,6 +3132,15 @@ def test_registry_backslash_css_blocked_main_extra_inline_and_style(tmp_path):
         r'@import url("\\evil.example/x.css");',
         r'@import "\evil.example/x.css";',
         r'body{background:url("https:\\evil.example/x.png")}',
+        'body{background:url(https:evil.example/x.png)}',
+        'body{background:url(https:/evil.example/x.png)}',
+        r'body{background:url(https:\evil.example/x.png)}',
+        'body{background:url("https:/evil.example/x.png")}',
+        '@import "https:evil.example/x.css";',
+        '@import "https:/evil.example/x.css";',
+        '@import url(https:evil.example/x.css);',
+        '@import url(https:/evil.example/x.css);',
+        r'body{background:url("https\3a evil.example/x.png")}',
     )
     for form in css_forms:
         assert _css_external_ref(form), repr(form)
@@ -3124,6 +3168,8 @@ def test_registry_backslash_css_blocked_main_extra_inline_and_style(tmp_path):
         (folder / "index.html").write_text(base, encoding="utf-8")
     _page_contract(folder)
     for form in ('body{background:url(/local.png)}',
+                 r'body{background:url("\/local.png")}',
+                 r'body{background:url(\/local.png)}',
                  r'body{background:url(images\foo.png)}',
                  r'body{background:url(../fonts\faces.css)}',
                  r'@import "local.css";',
@@ -3165,4 +3211,46 @@ def test_registry_import_comment_then_c0_blocked(tmp_path):
     (folder / "style.css").write_text('@import/*c*/"local.css";', encoding="utf-8")
     _page_contract(folder)
     (folder / "style.css").write_text("body{}", encoding="utf-8")
+    _page_contract(folder)
+
+
+# --------------------------------------------------------- Round 20 --
+def test_registry_css_escaped_slash_legit_and_blocked_evil(tmp_path):
+    from backend.services.studio.templates.registry import (
+        TemplateRegistryError, _css_external_ref, _page_contract,
+    )
+
+    folder = _minimal_template(tmp_path / "mytpl20css")
+    base = '<link href="style.css"><script src="template.js"></script>'
+    # CSS-escaped "\/" decodes to a single slash: a root-relative
+    # url("/local.png") through the escape stays allowed everywhere.
+    for form in (r'body{background:url("\/local.png")}',
+                 r'body{background:url(\/local.png)}'):
+        assert not _css_external_ref(form), repr(form)
+        (folder / "style.css").write_text(form, encoding="utf-8")
+        _page_contract(folder)
+        (folder / "style.css").write_text("body{}", encoding="utf-8")
+        (folder / "index.html").write_text(
+            base + f"<div style='{form}'></div>", encoding="utf-8")
+        _page_contract(folder)
+        (folder / "index.html").write_text(base + f"<style>{form}</style>", encoding="utf-8")
+        _page_contract(folder)
+        (folder / "index.html").write_text(base, encoding="utf-8")
+    # Doubled backslashes still flag, and an escaped-slash absolute
+    # @import stays blocked ("/abs.css" semantics unchanged).
+    for form in (r'body{background:url("\\evil.example/x.png")}',
+                 r'@import "\/abs.css";',
+                 r'@import url(\/abs.css);'):
+        assert _css_external_ref(form), repr(form)
+        (folder / "style.css").write_text(form, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "style.css" in str(excinfo.value), repr(form)
+        (folder / "style.css").write_text("body{}", encoding="utf-8")
+        (folder / "index.html").write_text(
+            base + f"<div style='{form}'></div>", encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), repr(form)
+        (folder / "index.html").write_text(base, encoding="utf-8")
     _page_contract(folder)

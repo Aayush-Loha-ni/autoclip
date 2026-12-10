@@ -49,9 +49,13 @@ _FORBIDDEN_SCRIPT_TOKENS = (
 _EXTERNAL_URL_RE = re.compile(r'https?://', re.IGNORECASE)
 _ALLOWED_XMLNS_RE = re.compile(r'https?://www\.w3\.org/(2000/svg|1999/xlink)\b', re.IGNORECASE)
 # Protocol-relative and http(s) @import / url(...) refs (relative refs stay allowed).
+# Slash-less / single-slash https: refs too ("https:evil/x", "https:/evil/x"):
+# browsers resolve both against an http(s) base (WHATWG special schemes).
+_CSS_EXTERNAL_REF_SCHEME = r'(?:https?:)?//|https?:(?:/(?![/])|(?![/\s\"\'\)]))'
 _EXTERNAL_CSS_REF_RE = re.compile(
-    r'(?:@import[^;]*(?:url\(\s*[\'"]?\s*(?:https?:)?//|[\'"]\s*(?:https?:)?//)'
-    r'|url\(\s*[\'"]?\s*(?:https?:)?//)', re.IGNORECASE)
+    r'(?:@import[^;]*(?:url\(\s*[\'"]?\s*(?:' + _CSS_EXTERNAL_REF_SCHEME + r')'
+    r'|[\'"]\s*(?:' + _CSS_EXTERNAL_REF_SCHEME + r'))'
+    r'|url\(\s*[\'"]?\s*(?:' + _CSS_EXTERNAL_REF_SCHEME + r'))', re.IGNORECASE)
 # String-form absolute @import ("/abs.css"); the protocol-relative string
 # form ('//host/x.css') is already covered by _EXTERNAL_CSS_REF_RE above.
 # \s* (not \s+): browsers tokenize `@import"/x.css";` as a valid import too.
@@ -67,7 +71,9 @@ _PROTOCOL_RELATIVE_ATTR_RE = re.compile(
 # Later srcset/imagesrcset candidate: <img srcset="/a.png 1x, //evil/y.png 2x">.
 # Unquoted form too: the value token runs to whitespace or '>'.
 _SRCSET_LATER_CANDIDATE_RE = re.compile(
-    r"\b(?:imagesrcset|srcset)\s*=\s*(?:\"[^\"]*,\s*//|'[^']*,\s*//|[^\s>\"']*,\s*//)",
+    r"\b(?:imagesrcset|srcset)\s*=\s*(?:\"[^\"]*,\s*(?://|https?:(?:/(?![/])|(?![/\s\"',])))"
+    r"|'[^']*,\s*(?://|https?:(?:/(?![/])|(?![/\s\"',])))"
+    r"|[^\s>\"']*,\s*(?://|https?:(?:/(?![/])|(?![/\s\"',]))))",
     re.IGNORECASE)
 # Inline handlers (onclick=...); (?<![\w-]) keeps data-on*= / x-on*= attrs out.
 _INLINE_HANDLER_RE = re.compile(r"(?<![\w-])on\w+\s*=", re.IGNORECASE)
@@ -76,14 +82,16 @@ _INLINE_HANDLER_RE = re.compile(r"(?<![\w-])on\w+\s*=", re.IGNORECASE)
 # any other element cannot false-positive. The refresh URL may itself be
 # quoted: url='//evil/x' or url="//evil/x".
 _META_REFRESH_RE = re.compile(
-    r"(?<![\w-])content\s*=\s*(?:\"[^\"]*?|'[^']*?|[^\s>]*?)url\s*=\s*[\"']?\s*//", re.IGNORECASE)
+    r"(?<![\w-])content\s*=\s*(?:\"[^\"]*?|'[^']*?|[^\s>]*?)url\s*=\s*[\"']?\s*"
+    r"(?://|https?:(?:/(?![/])|(?![/\s\"'])))", re.IGNORECASE)
 _META_TAG_RE = re.compile(r"<meta\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*>", re.IGNORECASE)
-# Slash-less special-scheme attr values ("https:evil/x" resolves against an
-# http(s)/file base). Anchored at the attr value start so prose text like
-# https:foo in body text/comments does not flag.
+# Slash-less / single-slash special-scheme attr values ("https:evil/x" and
+# "https:/evil/x" both resolve against an http(s)/file base; the normal
+# "https://..." form is left to _EXTERNAL_URL_RE). Anchored at the attr
+# value start so prose text like https:foo in body text/comments does not flag.
 _SLASHLESS_SCHEME_ATTR_RE = re.compile(
     r"(?<![\w-])(?:imagesrcset|srcset|src|href|poster|action|data|content)"
-    r"\s*=\s*[\"']?\s*https?:(?![/\s\"'])", re.IGNORECASE)
+    r"\s*=\s*[\"']?\s*https?:(?:/(?![/])|(?![/\s\"']))", re.IGNORECASE)
 _STYLE_BODY_RE = re.compile(r'<style[^>]*>(.*?)</style>', re.IGNORECASE | re.DOTALL)
 # Unquoted style= runs to whitespace or '>' (third alternative).
 _INLINE_STYLE_ATTR_RE = re.compile(
@@ -165,11 +173,23 @@ def _url_normalized(text: str) -> str:
     # WHATWG URL parsing strips all TAB/LF/CR and trims leading C0/space
     # before resolution, so also scan a normalized copy of each candidate.
     normalized = re.sub(r'[\t\n\r]', '', text)
+    # Unquoted attr values: C0/space right after '=' (href=\x01https:...)
+    # is ignored by the attr patterns' \s* only for ASCII whitespace, so
+    # strip [\x00-\x20] after '=' in this copy (href= /local stays /local).
+    normalized = re.sub(r'(=)[\x00-\x20]*', r'\1', normalized)
     normalized = re.sub(r'(["\'])[\x00-\x20]+', r'\1', normalized)
     normalized = re.sub(r'(url\(\s*)[\x00-\x20]+', r'\1', normalized, flags=re.IGNORECASE)
     normalized = re.sub(r'(@import\s*)[\x00-\x20]+', r'\1', normalized, flags=re.IGNORECASE)
     # C0 after a comment between @import and its ref also strips.
     return re.sub(r'(@import(?:\s|/\*.*?\*/)*)[\x00-\x20]+', r'\1', normalized, flags=re.IGNORECASE)
+
+
+def _css_backslash_normalized(text: str) -> str:
+    # Collapse a CSS-escaped "\/" to a single "/" before the blanket
+    # backslash->slash pass, so url("\/local.png") stays single-slash
+    # instead of becoming "//local.png" ("\\/" also ends up "//": the
+    # placeholder step leaves the first backslash to become "/").
+    return text.replace('\\/', '\x00').replace('\\', '/').replace('\x00', '/')
 
 
 def _css_external_ref(text: str) -> bool:
@@ -189,9 +209,9 @@ def _css_external_ref(text: str) -> bool:
     unescaped = _css_unescape(text)
     short = _sub_css_escapes(text, _CSS_SHORT_ESCAPE_RE)
     return (_hit(unescaped) or _hit(short)
-            or _hit(text.replace('\\', '/'))
-            or _hit(unescaped.replace('\\', '/'))
-            or _hit(short.replace('\\', '/')))
+            or _hit(_css_backslash_normalized(text))
+            or _hit(_css_backslash_normalized(unescaped))
+            or _hit(_css_backslash_normalized(short)))
 
 
 def _inline_css_sources(html_text: str) -> list[str]:
@@ -212,14 +232,19 @@ def _html_external_ref(html_text: str) -> bool:
     # Browsers treat backslash as slash for special schemes ("/\evil/x",
     # "https:/\evil/x"), so also scan a backslash-normalized copy.
     backslash_normalized = unescaped.replace('\\', '/')
-    for text in (html_text, unescaped, _url_normalized(unescaped),
-                 backslash_normalized, _url_normalized(backslash_normalized)):
+    # The backslash-normalized copies are for HTML attr seats only: CSS
+    # seats scan their own backslash-normalized copies inside
+    # _css_external_ref, and feeding them the HTML copy would turn a
+    # CSS-escaped "\/" (single slash once decoded) into "//".
+    for index, text in enumerate((html_text, unescaped, _url_normalized(unescaped),
+                                  backslash_normalized, _url_normalized(backslash_normalized))):
         if (_EXTERNAL_URL_RE.search(_strip_allowed_xmlns(text))
                 or _PROTOCOL_RELATIVE_ATTR_RE.search(text)
                 or _SRCSET_LATER_CANDIDATE_RE.search(text)
                 or _SLASHLESS_SCHEME_ATTR_RE.search(text)
                 or any(_META_REFRESH_RE.search(tag) for tag in _META_TAG_RE.findall(text))
-                or any(_css_external_ref(css) for css in _inline_css_sources(text))):
+                or (index < 3
+                    and any(_css_external_ref(css) for css in _inline_css_sources(text)))):
             return True
     return False
 
