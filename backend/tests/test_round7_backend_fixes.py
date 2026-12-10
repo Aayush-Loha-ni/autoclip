@@ -2828,6 +2828,24 @@ def test_legacy_put_settings_exception_branch_rollback_setter_failure_continues(
                 assert getattr(config, attr) == value, attr
         # Absent-prior branch: the just-written file is deleted again.
         assert not settings_file.exists()
+        # GET reads the restored prior file, not partial in-memory state
+        # (debug_mode stays applied-True in memory after its rollback
+        # setter raised): seed a prior file, reset the fields whose
+        # rollback setters raised, fail again via the port setter, then
+        # GET must show the pre-PUT values and the file its prior bytes.
+        orig_debug.fset(config, before["debug_mode"])
+        orig_log.fset(config, before["log_level"])
+        settings_file.write_text(
+            json.dumps(settings_api.DesktopSettings().model_dump()), encoding="utf-8")
+        prior_bytes = settings_file.read_bytes()
+        resp = client.put("/api/v1/settings/", json=_legacy_put_payload(settings_api))
+        assert resp.status_code == 500, resp.text
+        assert "更新设置失败，请重试" in resp.text
+        assert settings_file.read_bytes() == prior_bytes
+        saved = client.get("/api/v1/settings/").json()
+        assert saved["basic"]["debug_mode"] == before["debug_mode"]
+        assert saved["service"]["host"] == before["host"]
+        assert saved["service"]["port"] == before["port"]
     finally:
         orig_port.fset(config, before["port"])
         orig_debug.fset(config, before["debug_mode"])
@@ -3193,6 +3211,12 @@ def test_registry_backslash_css_blocked_main_extra_inline_and_style(tmp_path):
         (folder / "extra.css").write_text(form, encoding="utf-8")
         _page_contract(folder)
         (folder / "extra.css").unlink()
+        (folder / "index.html").write_text(base + f"<style>{form}</style>", encoding="utf-8")
+        _page_contract(folder)
+        (folder / "index.html").write_text(
+            base + f"<div style='{form}'></div>", encoding="utf-8")
+        _page_contract(folder)
+        (folder / "index.html").write_text(base, encoding="utf-8")
     _page_contract(folder)
 
 
@@ -3321,6 +3345,17 @@ def test_registry_css_double_backslash_slash_collapse_blocked_all_seats(tmp_path
             _page_contract(folder)
         assert "style.css" in str(excinfo.value), repr(form)
         (folder / "style.css").write_text("body{}", encoding="utf-8")
+        (folder / "index.html").write_text(base + f"<style>{form}</style>", encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), repr(form)
+        (folder / "index.html").write_text(base, encoding="utf-8")
+        (folder / "index.html").write_text(
+            base + f"<div style='{form}'></div>", encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), repr(form)
+        (folder / "index.html").write_text(base, encoding="utf-8")
     # L2: literal NUL probe passes the contract (browsers map NUL to
     # U+FFFD, a relative ref); a backslash elsewhere in the sheet must
     # not turn the NUL into "/" via the bn placeholder.
@@ -3333,4 +3368,46 @@ def test_registry_css_double_backslash_slash_collapse_blocked_all_seats(tmp_path
     (folder / "extra.css").write_text(nul_probe, encoding="utf-8")
     _page_contract(folder)
     (folder / "extra.css").unlink()
+    _page_contract(folder)
+
+
+# --------------------------------------------------------- Round 22 --
+def test_registry_nul_fffd_normalized_copy_passes_and_controls_blocked(tmp_path):
+    from backend.services.studio.templates.registry import (
+        TemplateRegistryError, _css_external_ref, _page_contract,
+    )
+
+    folder = _minimal_template(tmp_path / "mytpl22nul")
+    base = '<link href="style.css"><script src="template.js"></script>'
+    # NUL -> U+FFFD preprocessing in _url_normalized: both refs are
+    # relative in browsers, so neither the raw nor normalized copy flags.
+    nul_import = '@import "\x00/evil.css";'
+    nul_url = 'body{background:url("\x00//evil.example/x.png")}'
+    assert not _css_external_ref(nul_import), repr(nul_import)
+    assert not _css_external_ref(nul_url), repr(nul_url)
+    (folder / "style.css").write_text(nul_import, encoding="utf-8")
+    _page_contract(folder)
+    (folder / "style.css").write_text("body{}", encoding="utf-8")
+    (folder / "extra.css").write_text(nul_import, encoding="utf-8")
+    _page_contract(folder)
+    (folder / "extra.css").unlink()
+    (folder / "style.css").write_text(nul_url, encoding="utf-8")
+    _page_contract(folder)
+    (folder / "style.css").write_text("body{}", encoding="utf-8")
+    (folder / "index.html").write_text(
+        base + f"<div style='{nul_url}'></div>", encoding="utf-8")
+    _page_contract(folder)
+    (folder / "index.html").write_text(base, encoding="utf-8")
+    # Controls still blocked: plain //, C0-stripped // (\x01 is not
+    # NUL, so the [\x00-\x20] strip still flags it), root-relative import.
+    for form in ('body{background:url("//evil.example/x.png")}',
+                 'body{background:url("\x01//evil.example/x.png")}',
+                 '@import "/abs.css";'):
+        assert _css_external_ref(form), repr(form)
+        (folder / "style.css").write_text(form, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "style.css" in str(excinfo.value), repr(form)
+        assert "不能引用外部网络资源" in str(excinfo.value), repr(form)
+        (folder / "style.css").write_text("body{}", encoding="utf-8")
     _page_contract(folder)

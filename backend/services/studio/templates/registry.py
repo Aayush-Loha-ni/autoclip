@@ -173,9 +173,14 @@ def _css_unescape(text: str) -> str:
 
 
 def _url_normalized(text: str) -> str:
+    # CSS input preprocessing maps NUL to U+FFFD before tokenization, so
+    # replace it first: a NUL-led ref (url("<NUL>//evil...")) is a relative
+    # path in browsers, not protocol-relative. U+FFFD > 0x20 survives the
+    # C0 strips below (unlike \x01, which still strips and flags).
+    normalized = text.replace('\x00', '\ufffd')
     # WHATWG URL parsing strips all TAB/LF/CR and trims leading C0/space
     # before resolution, so also scan a normalized copy of each candidate.
-    normalized = re.sub(r'[\t\n\r]', '', text)
+    normalized = re.sub(r'[\t\n\r]', '', normalized)
     # Unquoted attr values: C0/space right after '=' (href=\x01https:...)
     # is ignored by the attr patterns' \s* only for ASCII whitespace, so
     # strip [\x00-\x20] after '=' in this copy (href= /local stays /local).
