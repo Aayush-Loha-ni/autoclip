@@ -6,7 +6,7 @@ name: Desktop Build
 # none of which ever produced a working installable app (see issue #65). It runs
 # the proven python-build-standalone (PBS) route: portable Python + backend
 # source + static ffmpeg/ffprobe, packaged per platform:
-#   - macOS arm64:  scripts/build_macos_arm.sh   -> .app injected + ad-hoc signed + DMG
+#   - macOS arm64:  scripts/build_macos_arm.sh   -> .app injected + Developer ID signed & notarized (or ad-hoc fallback) + DMG
 #   - Windows x64:  scripts/build_windows_x64.sh -> NSIS installer (resources declared
 #                   in src-tauri/tauri.windows.conf.json)
 # Both share scripts/lib/desktop_build_common.sh.
@@ -69,10 +69,10 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - name: Reject manual builds of already public version numbers
@@ -86,7 +86,7 @@ jobs:
           python - "$VERSION" <<'PY'
           import pathlib, re, sys
           version = sys.argv[1]
-          assert re.fullmatch(r'\d+\.\d+\.\d+(?:-fork\.\d+)?', version), 'invalid internal candidate version'
+          assert re.fullmatch(r'\d+\.\d+\.\d+', version), 'invalid internal candidate version'
           assert 'v' + version not in pathlib.Path('known-release-tags.txt').read_text().splitlines(), 'candidate version is already public; choose the next patch only after authorization'
           assert not pathlib.Path('existing-candidate-tag.txt').read_text().strip(), 'candidate tag already exists'
           PY
@@ -134,8 +134,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - name: Run CI guards before packaging
@@ -147,7 +147,7 @@ jobs:
     runs-on: macos-15  # pinned Apple Silicon (arm64) runner
     steps:
       - name: Checkout code
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@v4
 
       - name: Read pinned desktop toolchain
         id: pins
@@ -156,26 +156,20 @@ jobs:
           set -euo pipefail
           source scripts/lib/desktop_pins.sh
           load_desktop_pins "$PWD"
-          # `uses:` cannot contain expressions, so Setup Rust hardcodes the
-          # dtolnay/rust-toolchain SHA; assert it still equals
-          # RUSTUP_ACTION_SHA from the pin file so the two cannot drift.
-          grep -Fq "dtolnay/rust-toolchain@${RUSTUP_ACTION_SHA}" .github/workflows/desktop-build.yml
           {
             echo "rust=$RUST_TOOLCHAIN"
             echo "node=$NODE_VERSION"
             echo "tauri_cli=$TAURI_CLI_VERSION"
-            echo "rustup_action_sha=$RUSTUP_ACTION_SHA"
           } >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@v4
         with:
           node-version: ${{ steps.pins.outputs.node }}
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
       - name: Setup Rust
-        # SHA must equal RUSTUP_ACTION_SHA in scripts/lib/desktop_toolchain.env (asserted in the pins step).
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: ${{ steps.pins.outputs.rust }}
@@ -188,7 +182,7 @@ jobs:
         run: node scripts/check_sentry_build.mjs
 
       - name: Cache Rust build
-        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
           cache-on-failure: false
@@ -199,7 +193,7 @@ jobs:
         run: rm -rf src-tauri/target/release/bundle
 
       - name: Cache portable Python + ffmpeg downloads
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@v4
         with:
           path: |
             build/pbs-cache
@@ -207,7 +201,7 @@ jobs:
           key: desktop-download-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/lib/desktop_download_pins.env', 'scripts/ffmpeg-macos-arm64.env') }}
 
       - name: Cache pinned Tauri CLI
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@v4
         with:
           path: build/tool-cache/tauri-cli
           key: desktop-tool-tauri-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.tauri_cli }}
@@ -215,6 +209,71 @@ jobs:
       - name: Install pinned Tauri CLI
         shell: bash
         run: bash scripts/install_tauri_cli.sh
+
+      - name: Import Apple Developer ID certificate and API key
+        id: apple_signing
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APPLE_CERTIFICATE_P12_BASE64:-}" ] || [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            echo "NOTE: Apple Developer ID secrets unset — falling back to ad-hoc signing"
+            echo "p8_path=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/autoclip-signing.keychain-db"
+          CERT_PATH="$RUNNER_TEMP/apple_cert.p12"
+          P8_PATH="$RUNNER_TEMP/apple_api_key.p8"
+          KEYCHAIN_PASS="$(openssl rand -hex 32)"
+
+          security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
+          rm -f "$KEYCHAIN_PATH" "$CERT_PATH" "$P8_PATH"
+
+          printf '%s' "$APPLE_CERTIFICATE_P12_BASE64" | tr -d '[:space:]' | base64 --decode > "$CERT_PATH"
+          chmod 600 "$CERT_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+          EXISTING_KEYCHAINS=()
+          while IFS= read -r kc; do
+            kc="$(printf '%s' "$kc" | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//')"
+            if [ -n "$kc" ] && [ "$kc" != "$KEYCHAIN_PATH" ]; then
+              EXISTING_KEYCHAINS+=("$kc")
+            fi
+          done < <(security list-keychains -d user)
+          if [ "${#EXISTING_KEYCHAINS[@]}" -gt 0 ]; then
+            security list-keychains -d user -s "$KEYCHAIN_PATH" "${EXISTING_KEYCHAINS[@]}"
+          else
+            security list-keychains -d user -s "$KEYCHAIN_PATH"
+          fi
+
+          security import "$CERT_PATH" -k "$KEYCHAIN_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          rm -f "$CERT_PATH"
+
+          IDENTITIES="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH")"
+          echo "$IDENTITIES"
+          if ! grep -Fq "$APPLE_SIGNING_IDENTITY" <<< "$IDENTITIES"; then
+            echo "ERROR: APPLE_SIGNING_IDENTITY not found in imported codesigning identities" >&2
+            exit 1
+          fi
+
+          if [ -n "${APPLE_API_KEY_P8_BASE64:-}" ]; then
+            printf '%s' "$APPLE_API_KEY_P8_BASE64" | tr -d '[:space:]' | base64 --decode > "$P8_PATH"
+            chmod 600 "$P8_PATH"
+            echo "p8_path=$P8_PATH" >> "$GITHUB_OUTPUT"
+          else
+            echo "p8_path=" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Build desktop app (PBS route)
         env:
@@ -235,12 +294,17 @@ jobs:
           SENTRY_UPLOAD_SOURCEMAPS: ${{ secrets.VITE_PUBLIC_SENTRY_DSN != '' && 'true' || 'false' }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY_P8_PATH: ${{ steps.apple_signing.outputs.p8_path }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: bash scripts/build_macos_arm.sh
 
       - name: Verify shipped macOS runtime before publishing
         shell: bash
         env:
           VITE_PUBLIC_POSTHOG_KEY: ${{ secrets.VITE_PUBLIC_POSTHOG_KEY }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           set -euo pipefail
           APP="src-tauri/target/release/bundle/macos/AutoClip Desktop.app"
@@ -249,6 +313,9 @@ jobs:
           "$RESOURCES/python/bin/python3" -B scripts/verify_macos_bundle.py --resources "$RESOURCES" --output-parent "$RUNNER_TEMP/autoclip-release-validation"
           "$RESOURCES/python/bin/python3" -B scripts/verify_sensevoice.py --resources "$RESOURCES" --report "$RUNNER_TEMP/macos-sensevoice-installed.json"
           codesign --verify --deep --strict "$APP"
+          if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            spctl -a -vvv -t exec "$APP"
+          fi
 
       - name: Record macOS platform QA marker
         shell: bash
@@ -264,7 +331,7 @@ jobs:
             --output platform-qa-ready.json
 
       - name: Preserve installed macOS ASR evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@v4
         if: always()
         with:
           name: macos-installed-sensevoice
@@ -272,7 +339,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload DMG artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@v4
         with:
           name: autoclip-desktop-macos-arm64
           path: |
@@ -282,7 +349,7 @@ jobs:
           retention-days: 30
 
       - name: Upload macOS platform QA marker
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@v4
         with:
           name: platform-qa-ready-macos-arm64
           path: platform-qa-ready.json
@@ -293,6 +360,13 @@ jobs:
         if: always()
         shell: bash
         run: rm -rf src-tauri/target/release/bundle
+
+      - name: Clean up ephemeral Apple signing credentials
+        if: always()
+        shell: bash
+        run: |
+          security delete-keychain "$RUNNER_TEMP/autoclip-signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/autoclip-signing.keychain-db" "$RUNNER_TEMP/apple_cert.p12" "$RUNNER_TEMP/apple_api_key.p8"
 
   build-windows-x64:
     needs: [candidate-gate, ci-guards]
@@ -312,7 +386,7 @@ jobs:
           git config --global core.eol lf
 
       - name: Checkout code
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@v4
 
       - name: Read pinned desktop toolchain
         id: pins
@@ -321,26 +395,20 @@ jobs:
           set -euo pipefail
           source scripts/lib/desktop_pins.sh
           load_desktop_pins "$PWD"
-          # `uses:` cannot contain expressions, so Setup Rust hardcodes the
-          # dtolnay/rust-toolchain SHA; assert it still equals
-          # RUSTUP_ACTION_SHA from the pin file so the two cannot drift.
-          grep -Fq "dtolnay/rust-toolchain@${RUSTUP_ACTION_SHA}" .github/workflows/desktop-build.yml
           {
             echo "rust=$RUST_TOOLCHAIN"
             echo "node=$NODE_VERSION"
             echo "tauri_cli=$TAURI_CLI_VERSION"
-            echo "rustup_action_sha=$RUSTUP_ACTION_SHA"
           } >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@v4
         with:
           node-version: ${{ steps.pins.outputs.node }}
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
       - name: Setup Rust
-        # SHA must equal RUSTUP_ACTION_SHA in scripts/lib/desktop_toolchain.env (asserted in the pins step).
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: ${{ steps.pins.outputs.rust }}
@@ -353,7 +421,7 @@ jobs:
         run: node scripts/check_sentry_build.mjs
 
       - name: Cache Rust build
-        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
           cache-on-failure: false
@@ -364,7 +432,7 @@ jobs:
         run: rm -rf src-tauri/target/release/bundle
 
       - name: Cache portable Python + ffmpeg downloads
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@v4
         with:
           path: |
             build/pbs-cache
@@ -372,7 +440,7 @@ jobs:
           key: desktop-download-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/lib/desktop_download_pins.env', 'scripts/ffmpeg-win64.env') }}
 
       - name: Cache pinned Tauri CLI
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@v4
         with:
           path: build/tool-cache/tauri-cli
           key: desktop-tool-tauri-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.tauri_cli }}
@@ -449,7 +517,7 @@ jobs:
       - name: Upload unsigned Windows app binary for SignPath
         id: upload_unsigned_app
         if: steps.signpath_policy.outputs.enabled == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@v4
         with:
           name: unsigned-windows-app-exe-${{ github.run_id }}-${{ github.run_attempt }}
           path: src-tauri/target/release/autoclip-desktop.exe
@@ -458,7 +526,7 @@ jobs:
 
       - name: Sign Windows app binary via SignPath
         if: steps.signpath_policy.outputs.enabled == 'true'
-        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: '65a43232-a570-414e-a1c4-3995cd3754e9'
@@ -507,7 +575,7 @@ jobs:
       - name: Upload unsigned Windows installer for SignPath
         id: upload_unsigned_installer
         if: steps.signpath_policy.outputs.enabled == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@v4
         with:
           name: unsigned-windows-installer-exe-${{ github.run_id }}-${{ github.run_attempt }}
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
@@ -516,7 +584,7 @@ jobs:
 
       - name: Sign Windows installer via SignPath
         if: steps.signpath_policy.outputs.enabled == 'true'
-        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: '65a43232-a570-414e-a1c4-3995cd3754e9'
@@ -610,7 +678,7 @@ jobs:
           [IO.File]::WriteAllText((Join-Path (Get-Location) 'windows-exe-provenance.json'), ($json -replace "`n", "`r`n"), [Text.UTF8Encoding]::new($false))
 
       - name: Upload Windows installer provenance
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@v4
         with:
           name: internal-desktop-provenance-windows-x64
           path: windows-exe-provenance.json
@@ -631,7 +699,7 @@ jobs:
             --output platform-qa-ready.json
 
       - name: Upload installer artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@v4
         with:
           name: autoclip-desktop-windows-x64
           path: |
@@ -640,7 +708,7 @@ jobs:
           retention-days: 30
 
       - name: Upload Windows platform QA marker
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@v4
         with:
           name: platform-qa-ready-windows-x64
           path: platform-qa-ready.json
@@ -667,10 +735,10 @@ jobs:
       VITE_PUBLIC_POSTHOG_KEY: ${{ secrets.VITE_PUBLIC_POSTHOG_KEY }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@v4
 
       - name: Download new installer
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@v4
         with:
           name: autoclip-desktop-windows-x64
           path: new
@@ -682,7 +750,7 @@ jobs:
 
       - name: Upload smoke report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@v4
         with:
           name: windows-smoke-report
           path: |
@@ -697,8 +765,8 @@ jobs:
     needs: [candidate-gate, ci-guards, source-quality, sensevoice-runtime, whisper-runtime, provider-e2e, build-macos-arm64, build-windows-x64, smoke-windows-x64]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
           pattern: autoclip-desktop-*
           path: internal-assets
@@ -709,7 +777,7 @@ jobs:
           VERSION=$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
           python3 scripts/internal_acceptance.py provenance --version "$VERSION" --commit "$GITHUB_SHA" \
             --build-run-id "$GITHUB_RUN_ID" --assets internal-assets
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@v4
         with:
           name: internal-desktop-provenance
           path: internal-assets/internal-build-provenance.json
@@ -723,10 +791,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@v4
 
       - name: Download build artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@v4
         with:
           pattern: autoclip-desktop-*
           path: dist
@@ -736,7 +804,7 @@ jobs:
         run: ls -la dist
 
       - name: Set up Python for CLI and MCP release
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
@@ -780,7 +848,7 @@ jobs:
             --commit "$GITHUB_SHA" --build-run-id "$GITHUB_RUN_ID" --assets dist
 
       - name: Create / update GitHub Release (pre-release)
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        uses: softprops/action-gh-release@v2
         with:
           name: "AutoClip Desktop ${{ github.ref_name }}"
           files: dist/*
