@@ -37,6 +37,9 @@ on:
 
 permissions:
   contents: write
+  # Merging upstream commits that touch .github/workflows/* requires the
+  # workflows scope on the staging push, or GitHub rejects the push.
+  workflows: write
 
 concurrency:
   group: fork-upstream-sync
@@ -54,6 +57,7 @@ jobs:
     # here (gate and merge share the job); do not add issues:write back.
     permissions:
       contents: write
+      workflows: write
     outputs:
       synced: ${{ steps.decide.outputs.synced }}
       fork_version: ${{ steps.version.outputs.version }}
@@ -345,6 +349,7 @@ jobs:
     environment: fork-release
     permissions:
       contents: write
+      workflows: write
     defaults:
       run:
         shell: bash
