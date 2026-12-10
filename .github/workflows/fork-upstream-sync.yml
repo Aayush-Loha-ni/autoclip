@@ -37,9 +37,6 @@ on:
 
 permissions:
   contents: write
-  # Merging upstream commits that touch .github/workflows/* requires the
-  # workflows scope on the staging push, or GitHub rejects the push.
-  workflows: write
 
 concurrency:
   group: fork-upstream-sync
@@ -57,7 +54,6 @@ jobs:
     # here (gate and merge share the job); do not add issues:write back.
     permissions:
       contents: write
-      workflows: write
     outputs:
       synced: ${{ steps.decide.outputs.synced }}
       fork_version: ${{ steps.version.outputs.version }}
@@ -95,6 +91,7 @@ jobs:
           # conflict we take upstream's file and re-apply these fields.
           # The saved version also feeds fork.N counting in the version step.
           mkdir -p "$RUNNER_TEMP/fork-sync"
+          git rev-parse HEAD > "$RUNNER_TEMP/fork-sync/base-sha"
           python3 - <<'PY'
           import json, os, pathlib
           conf = json.loads(pathlib.Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
@@ -325,6 +322,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # GITHUB_TOKEN cannot push changes to .github/workflows/* (GitHub
+          # hard-blocks app tokens there; there is no workflows permission
+          # key). Restore the fork's workflow files from the pre-merge base
+          # so the staging push never carries workflow changes. Upstream
+          # workflow updates land via a human/PAT push instead.
+          BASE_SHA="$(cat "$RUNNER_TEMP/fork-sync/base-sha")"
+          git checkout "$BASE_SHA" -- .github/workflows/
+          if ! git diff --cached --quiet; then
+            git commit -m "Keep fork workflows (token cannot push workflow changes)"
+          fi
           SHA="$(git rev-parse HEAD)"
           echo "staging_sha=$SHA" >> "$GITHUB_OUTPUT"
           # Staging ref, NOT youtube-graft-main: main only advances after the
@@ -349,7 +356,6 @@ jobs:
     environment: fork-release
     permissions:
       contents: write
-      workflows: write
     defaults:
       run:
         shell: bash
