@@ -2923,12 +2923,14 @@ def test_registry_css_line_continuation_blocked_and_legit(tmp_path):
             _page_contract(folder)
         assert "style.css" in str(excinfo.value), form
         (folder / "style.css").write_text("body{}", encoding="utf-8")
-        (folder / "index.html").write_text(
-            base + '<div style="background:url(/\\\n/evil.example/x.png)"></div>',
-            encoding="utf-8")
+    # Inline style attr leg: each continuation form must flag on its own.
+    for continuation in ("\n", "\r\n", "\r", "\f"):
+        snippet = ('<div style="background:url(/\\' + continuation
+                   + '/evil.example/x.png)"></div>')
+        (folder / "index.html").write_text(base + snippet, encoding="utf-8")
         with pytest.raises(TemplateRegistryError) as excinfo:
             _page_contract(folder)
-        assert "index.html" in str(excinfo.value), form
+        assert "index.html" in str(excinfo.value), repr(continuation)
         (folder / "index.html").write_text(base, encoding="utf-8")
     for form in ('body{background:url(../foo\\\nbar.png)}',
                  'body{background:url(../foo\\\r\nbar.png)}'):
@@ -3011,11 +3013,156 @@ def test_registry_html_attr_url_normalization_blocked_and_legit(tmp_path):
         assert "extra.html" in str(excinfo.value), repr(snippet)
     (folder / "extra.html").unlink()
     for snippet in ('<link href="/local/path">',
+                    '<img src="&#47;local.png">',
                     '<a href="#anchor">x</a>',
                     '<img src="data:image/png;base64,AAA">',
                     '<img srcset="/local.png 1x">',
                     '<img srcset="local.png 1x, /b.png 2x">'):
         (folder / "index.html").write_text(base + snippet, encoding="utf-8")
         _page_contract(folder)
+        (folder / "index.html").write_text(base, encoding="utf-8")
+        (folder / "extra.html").write_text(snippet, encoding="utf-8")
+        _page_contract(folder)
+        (folder / "extra.html").unlink()
     (folder / "index.html").write_text(base, encoding="utf-8")
+    _page_contract(folder)
+
+
+# --------------------------------------------------------- Round 19 --
+def test_registry_backslash_and_slashless_attr_blocked_main_and_extra(tmp_path):
+    from backend.services.studio.templates.registry import TemplateRegistryError, _page_contract
+
+    folder = _minimal_template(tmp_path / "mytpl19attr")
+    base = '<link href="style.css"><script src="template.js"></script>'
+    blocked = (
+        r'<a href="/\evil.example/x">x</a>',
+        r'<img src="/\evil.example/x.png">',
+        r'<link href="/\evil.example/x.css">',
+        r'<img srcset="/a.png 1x, /\evil.example/y.png 2x">',
+        r'<img srcset="/a.png,//\evil.example/y.png">',
+        r'<meta http-equiv="refresh" content="0;url=/\evil.example/x">',
+        r'<meta http-equiv="refresh" content="0;url=\\evil.example/x">',
+        '<a href="https:evil.example/x">x</a>',
+        "<a href='https:evil.example/x'>x</a>",
+        r'<a href="https:\\evil.example/x">x</a>',
+        r'<a href="https:/\evil.example/x">x</a>',
+        '<img src="https:evil.example/x.png">',
+        '<form action="https:evil.example/x"><button>x</button></form>',
+        # QoL-b pin: unquoted srcset, no space after the comma.
+        '<img srcset=/a.png,//evil.example/x.png>',
+    )
+    for snippet in blocked:
+        (folder / "index.html").write_text(base + snippet, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), repr(snippet)
+        assert "不能引用外部网络资源" in str(excinfo.value), repr(snippet)
+        (folder / "index.html").write_text(base, encoding="utf-8")
+        (folder / "extra.html").write_text(snippet, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.html" in str(excinfo.value), repr(snippet)
+        assert "不能引用外部网络资源" in str(excinfo.value), repr(snippet)
+    (folder / "extra.html").unlink()
+    # Controls: root-relative and Windows-style relative refs stay allowed,
+    # and slash-less https: in prose (not an attr value) does not flag.
+    for snippet in ('<a href="/local/path">x</a>',
+                    '<link href="/local/path">',
+                    r'<img src="images\foo.png">',
+                    r'<link href="..\fonts\faces.css">',
+                    r'<img srcset="images\foo.png 1x, /b.png 2x">',
+                    '<p>Read https:foo in prose</p>',
+                    '<!-- https:foo in a comment -->'):
+        (folder / "index.html").write_text(base + snippet, encoding="utf-8")
+        _page_contract(folder)
+        (folder / "index.html").write_text(base, encoding="utf-8")
+        (folder / "extra.html").write_text(snippet, encoding="utf-8")
+        _page_contract(folder)
+        (folder / "extra.html").unlink()
+    (folder / "index.html").write_text(base, encoding="utf-8")
+    _page_contract(folder)
+
+
+def test_registry_backslash_css_blocked_main_extra_inline_and_style(tmp_path):
+    from backend.services.studio.templates.registry import (
+        TemplateRegistryError, _css_external_ref, _page_contract,
+    )
+
+    folder = _minimal_template(tmp_path / "mytpl19css")
+    base = '<link href="style.css"><script src="template.js"></script>'
+    css_forms = (
+        r'body{background:url("\\evil.example/x.png")}',
+        r'body{background:url(\\evil.example/x.png)}',
+        r'@import "\\evil.example/x.css";',
+        r'@import url("\\evil.example/x.css");',
+        r'@import "\evil.example/x.css";',
+        r'body{background:url("https:\\evil.example/x.png")}',
+    )
+    for form in css_forms:
+        assert _css_external_ref(form), repr(form)
+        (folder / "style.css").write_text(form, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "style.css" in str(excinfo.value), repr(form)
+        assert "不能引用外部网络资源" in str(excinfo.value), repr(form)
+        (folder / "style.css").write_text("body{}", encoding="utf-8")
+        (folder / "extra.css").write_text(form, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.css" in str(excinfo.value), repr(form)
+        (folder / "extra.css").unlink()
+        (folder / "index.html").write_text(base + f"<style>{form}</style>", encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), repr(form)
+        (folder / "index.html").write_text(base, encoding="utf-8")
+        (folder / "index.html").write_text(
+            base + f"<div style='{form}'></div>", encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), repr(form)
+        (folder / "index.html").write_text(base, encoding="utf-8")
+    _page_contract(folder)
+    for form in ('body{background:url(/local.png)}',
+                 r'body{background:url(images\foo.png)}',
+                 r'body{background:url(../fonts\faces.css)}',
+                 r'@import "local.css";',
+                 r'@import/*c*/"local.css";'):
+        assert not _css_external_ref(form), repr(form)
+        (folder / "style.css").write_text(form, encoding="utf-8")
+        _page_contract(folder)
+        (folder / "style.css").write_text("body{}", encoding="utf-8")
+        (folder / "extra.css").write_text(form, encoding="utf-8")
+        _page_contract(folder)
+        (folder / "extra.css").unlink()
+    _page_contract(folder)
+
+
+def test_registry_import_comment_then_c0_blocked(tmp_path):
+    from backend.services.studio.templates.registry import (
+        TemplateRegistryError, _css_external_ref, _page_contract,
+    )
+
+    folder = _minimal_template(tmp_path / "mytpl19c0")
+    blocked = (
+        '@import/*c*/\x01"/abs.css";',
+        '@import/*c*/\x01\x02"//evil.example/x.css";',
+        '@import /*c*/ \x01"/abs.css";',
+    )
+    for form in blocked:
+        assert _css_external_ref(form), repr(form)
+        (folder / "style.css").write_text(form, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "style.css" in str(excinfo.value), repr(form)
+        (folder / "style.css").write_text("body{}", encoding="utf-8")
+        (folder / "extra.css").write_text(form, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.css" in str(excinfo.value), repr(form)
+        (folder / "extra.css").unlink()
+    assert not _css_external_ref('@import/*c*/"local.css";')
+    (folder / "style.css").write_text('@import/*c*/"local.css";', encoding="utf-8")
+    _page_contract(folder)
+    (folder / "style.css").write_text("body{}", encoding="utf-8")
     _page_contract(folder)

@@ -78,6 +78,12 @@ _INLINE_HANDLER_RE = re.compile(r"(?<![\w-])on\w+\s*=", re.IGNORECASE)
 _META_REFRESH_RE = re.compile(
     r"(?<![\w-])content\s*=\s*(?:\"[^\"]*?|'[^']*?|[^\s>]*?)url\s*=\s*[\"']?\s*//", re.IGNORECASE)
 _META_TAG_RE = re.compile(r"<meta\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*>", re.IGNORECASE)
+# Slash-less special-scheme attr values ("https:evil/x" resolves against an
+# http(s)/file base). Anchored at the attr value start so prose text like
+# https:foo in body text/comments does not flag.
+_SLASHLESS_SCHEME_ATTR_RE = re.compile(
+    r"(?<![\w-])(?:imagesrcset|srcset|src|href|poster|action|data|content)"
+    r"\s*=\s*[\"']?\s*https?:(?![/\s\"'])", re.IGNORECASE)
 _STYLE_BODY_RE = re.compile(r'<style[^>]*>(.*?)</style>', re.IGNORECASE | re.DOTALL)
 # Unquoted style= runs to whitespace or '>' (third alternative).
 _INLINE_STYLE_ATTR_RE = re.compile(
@@ -161,7 +167,9 @@ def _url_normalized(text: str) -> str:
     normalized = re.sub(r'[\t\n\r]', '', text)
     normalized = re.sub(r'(["\'])[\x00-\x20]+', r'\1', normalized)
     normalized = re.sub(r'(url\(\s*)[\x00-\x20]+', r'\1', normalized, flags=re.IGNORECASE)
-    return re.sub(r'(@import\s*)[\x00-\x20]+', r'\1', normalized, flags=re.IGNORECASE)
+    normalized = re.sub(r'(@import\s*)[\x00-\x20]+', r'\1', normalized, flags=re.IGNORECASE)
+    # C0 after a comment between @import and its ref also strips.
+    return re.sub(r'(@import(?:\s|/\*.*?\*/)*)[\x00-\x20]+', r'\1', normalized, flags=re.IGNORECASE)
 
 
 def _css_external_ref(text: str) -> bool:
@@ -176,7 +184,14 @@ def _css_external_ref(text: str) -> bool:
 
     if _hit(text) or '\\' not in text:
         return _hit(text)
-    return _hit(_css_unescape(text)) or _hit(_sub_css_escapes(text, _CSS_SHORT_ESCAPE_RE))
+    # Browsers treat backslash as slash for special schemes, so also scan
+    # backslash-normalized copies: url("\\evil/x") -> url("//evil/x").
+    unescaped = _css_unescape(text)
+    short = _sub_css_escapes(text, _CSS_SHORT_ESCAPE_RE)
+    return (_hit(unescaped) or _hit(short)
+            or _hit(text.replace('\\', '/'))
+            or _hit(unescaped.replace('\\', '/'))
+            or _hit(short.replace('\\', '/')))
 
 
 def _inline_css_sources(html_text: str) -> list[str]:
@@ -194,10 +209,15 @@ def _html_external_ref(html_text: str) -> bool:
     # WHATWG URL parsing strips TAB/LF/CR and leading C0/space from attr
     # values (ht<TAB>tps://, /<TAB>/evil), so scan a normalized copy too.
     unescaped = html.unescape(html_text)
-    for text in (html_text, unescaped, _url_normalized(unescaped)):
+    # Browsers treat backslash as slash for special schemes ("/\evil/x",
+    # "https:/\evil/x"), so also scan a backslash-normalized copy.
+    backslash_normalized = unescaped.replace('\\', '/')
+    for text in (html_text, unescaped, _url_normalized(unescaped),
+                 backslash_normalized, _url_normalized(backslash_normalized)):
         if (_EXTERNAL_URL_RE.search(_strip_allowed_xmlns(text))
                 or _PROTOCOL_RELATIVE_ATTR_RE.search(text)
                 or _SRCSET_LATER_CANDIDATE_RE.search(text)
+                or _SLASHLESS_SCHEME_ATTR_RE.search(text)
                 or any(_META_REFRESH_RE.search(tag) for tag in _META_TAG_RE.findall(text))
                 or any(_css_external_ref(css) for css in _inline_css_sources(text))):
             return True
@@ -252,7 +272,9 @@ def _page_contract(folder: Path) -> None:
                 filename == 'index.html'
                 and (_EXTERNAL_URL_RE.search(_strip_allowed_xmlns(_html_unescape(content)))
                      or _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(
-                         _url_normalized(_html_unescape(content)))))):
+                         _url_normalized(_html_unescape(content)))
+                         or _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(
+                             _html_unescape(content).replace('\\', '/')))))):
             raise TemplateRegistryError(f'{folder.name}: {filename} 不能引用外部网络资源')
     # Main style.css gets the same external-ref scan as extra .css files:
     # protocol-relative and http(s) @import / url(...) refs are forbidden
@@ -298,7 +320,9 @@ def _page_contract(folder: Path) -> None:
                 suffix == '.html'
                 and (_EXTERNAL_URL_RE.search(_strip_allowed_xmlns(_html_unescape(content)))
                      or _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(
-                         _url_normalized(_html_unescape(content)))))):
+                         _url_normalized(_html_unescape(content)))
+                         or _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(
+                             _html_unescape(content).replace('\\', '/')))))):
             raise TemplateRegistryError(f'{folder.name}: {rel_text} 不能引用外部网络资源')
 
 
