@@ -2034,8 +2034,8 @@ def test_fetch_remote_media_http_error_no_retry(monkeypatch):
 
 
 def test_packaging_html_fonts_probe_uses_allsettled_source_level():
-    # Source-level only: no JS execution harness for the Playwright evaluate
-    # snippet, so assert the generated probe keeps its per-font degrade shape.
+    # Source-level shape checks; the verbatim snippet is additionally executed
+    # under Node with a stubbed document.fonts (FontFaceSet) in the next test.
     from backend.services.studio import packaging_html as html
 
     source = Path(html.__file__).read_text(encoding="utf-8")
@@ -2308,14 +2308,21 @@ def test_registry_data_on_attr_allowed_onclick_blocked(tmp_path):
 
 
 def test_registry_shipped_templates_still_load():
-    from backend.services.studio.templates.registry import ASSET_ROOT, load_directory, load_shipping
+    from backend.services.studio.templates.registry import load_directory, load_shipping
 
-    assert load_shipping()
-    assert load_directory(ASSET_ROOT)
+    # Exact-count pins: adding a template intentionally requires updating
+    # these numbers (4 builtins; 31 templates-catalog dirs, excl. _shared).
+    assert len(load_shipping()) == 4
+    catalog_root = Path(__file__).resolve().parents[2] / "templates-catalog"
+    assert len(load_directory(catalog_root)) == 31
 
 
 def test_legacy_put_settings_save_desktop_config_false_rolls_back_memory(tmp_path, monkeypatch):
     settings_api, config, client = _legacy_settings_client(tmp_path, monkeypatch)
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(
+        json.dumps(settings_api.DesktopSettings().model_dump()), encoding="utf-8")
+    prior_bytes = settings_file.read_bytes()
     before = {attr: getattr(config, attr) for attr in _LEGACY_PUT_CONFIG_ATTRS}
     try:
         from backend.core import desktop_config as desktop_config_mod
@@ -2324,6 +2331,12 @@ def test_legacy_put_settings_save_desktop_config_false_rolls_back_memory(tmp_pat
         resp = client.put("/api/v1/settings/", json=_legacy_put_payload(settings_api))
         assert resp.status_code == 500, resp.text
         assert {attr: getattr(config, attr) for attr in _LEGACY_PUT_CONFIG_ATTRS} == before
+        # L3: settings.json is restored to its prior bytes, so GET (which
+        # reads the file) shows the OLD values, not the rejected payload.
+        assert settings_file.read_bytes() == prior_bytes
+        saved = client.get("/api/v1/settings/").json()
+        assert saved["basic"]["debug_mode"] is False
+        assert saved["service"]["host"] == "127.0.0.1" and saved["service"]["port"] == 8000
     finally:
         for attr, value in before.items():
             setattr(config, attr, value)
@@ -2342,13 +2355,115 @@ def test_legacy_put_settings_setattr_failure_rolls_back_memory(tmp_path, monkeyp
         orig_port.fset(self, value)
 
     monkeypatch.setattr(DesktopConfig, "port", property(orig_port.fget, failing_port_setter))
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(
+        json.dumps(settings_api.DesktopSettings().model_dump()), encoding="utf-8")
+    prior_bytes = settings_file.read_bytes()
     try:
         resp = client.put("/api/v1/settings/", json=_legacy_put_payload(settings_api))
         assert resp.status_code == 500, resp.text
         assert {attr: getattr(config, attr) for attr in _LEGACY_PUT_CONFIG_ATTRS} == before
+        # L3: the setattr-failure path also restores settings.json bytes.
+        assert settings_file.read_bytes() == prior_bytes
+        saved = client.get("/api/v1/settings/").json()
+        assert saved["basic"]["debug_mode"] is False
+        assert saved["service"]["host"] == "127.0.0.1" and saved["service"]["port"] == 8000
     finally:
+        restore_errors = []
         for attr, value in before.items():
             try:
                 setattr(config, attr, value)
-            except Exception:
-                pass
+            except Exception as exc:  # collect, then assert below (loud)
+                restore_errors.append((attr, exc))
+        assert not restore_errors, restore_errors
+
+
+# --------------------------------------------------------- Round 14 --
+def test_registry_unquoted_entity_meta_quote_bypasses(tmp_path):
+    from backend.services.studio.templates.registry import TemplateRegistryError, _page_contract
+
+    folder = _minimal_template(tmp_path / "mytpl14")
+    base = '<link href="style.css"><script src="template.js"></script>'
+    blocked = (
+        # (a) unquoted style attribute.
+        '<div style=background:url(//evil.example/x.png)>',
+        # (b) unquoted srcset, later candidate protocol-relative.
+        '<img srcset=/a.png,//evil.example/x.png>',
+        # (c) meta refresh with quoted inner URL (both quote styles).
+        '<meta content="0;url=\'//evil.example/x\'">',
+        "<meta content='0;url=\"//evil.example/x\"'>",
+        # (d) HTML-entity-encoded slashes decoded by browsers before parsing.
+        '<div style="background:url(&#47;&#47;evil.example/x.png)"></div>',
+        '<meta content="0;url=&#47;&#47;evil.example/x">',
+        # Existing meta-refresh forms keep being flagged (QoL-a anchoring).
+        '<meta http-equiv="refresh" content="0;url=//evil.example/x">',
+        '<meta content=0;url=//evil.example/x>',
+    )
+    for snippet in blocked:
+        (folder / "index.html").write_text(base + snippet, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), snippet
+        (folder / "index.html").write_text(base, encoding="utf-8")
+        (folder / "extra.html").write_text(snippet, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.html" in str(excinfo.value), snippet
+    (folder / "extra.html").unlink()
+    # Legit refs stay allowed: unquoted/root-relative style + srcset, and
+    # (QoL-a) url=// inside a non-<meta> content= attribute is not a refresh.
+    for snippet in ('<div style=background:url(/local.png)>',
+                    '<div style=background:url(local.png)>',
+                    '<div style="background:url(/local.png)"></div>',
+                    '<img srcset=/a.png,/b.png>',
+                    '<div content="0;url=//evil.example/x"></div>',
+                    '<div data-content="0;url=//evil.example/x"></div>',
+                    '<div xcontent="0;url=//evil.example/x"></div>',
+                    '<meta content="0;url=/local">'):
+        (folder / "index.html").write_text(base + snippet, encoding="utf-8")
+        _page_contract(folder)
+    (folder / "index.html").write_text(base, encoding="utf-8")
+    _page_contract(folder)
+
+
+def test_legacy_put_settings_false_branch_rollback_setter_failure_continues(tmp_path, monkeypatch):
+    settings_api, config, client = _legacy_settings_client(tmp_path, monkeypatch)
+    from backend.core import desktop_config as desktop_config_mod
+    from backend.core.desktop_config import DesktopConfig
+
+    settings_file = tmp_path / "settings.json"
+    assert not settings_file.exists()
+    orig_port = DesktopConfig.port
+    orig_port.fset(config, 8000)
+    before = {attr: getattr(config, attr) for attr in _LEGACY_PUT_CONFIG_ATTRS}
+    old_port = before["port"]
+
+    def failing_port_setter(self, value):
+        # Allows the apply (8765) but raises on rollback restore (old port).
+        if value == old_port:
+            raise RuntimeError("port rollback boom")
+        orig_port.fset(self, value)
+
+    monkeypatch.setattr(DesktopConfig, "port", property(orig_port.fget, failing_port_setter))
+    monkeypatch.setattr(desktop_config_mod, "save_desktop_config", lambda _cfg: False)
+    try:
+        resp = client.put("/api/v1/settings/", json=_legacy_put_payload(settings_api))
+        # The save-failure 500, not the rollback setter exception.
+        assert resp.status_code == 500, resp.text
+        assert "保存主配置文件失败" in resp.text
+        assert "port rollback boom" not in resp.text
+        # Port keeps its applied value (its setter raised); all other
+        # fields are still restored despite the mid-rollback failure.
+        assert config.port == 8765
+        for attr, value in before.items():
+            if attr != "port":
+                assert getattr(config, attr) == value, attr
+        # L3 absent-prior branch: the just-written file is deleted again.
+        assert not settings_file.exists()
+    finally:
+        # Bypass the still-monkeypatched port property; failures propagate.
+        for attr, value in before.items():
+            if attr == "port":
+                orig_port.fset(config, value)
+            else:
+                setattr(config, attr, value)

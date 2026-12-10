@@ -779,16 +779,45 @@ async def update_settings(settings: DesktopSettings):
         # 保存设置到文件 (atomic: a failed write must not truncate the old file)
         settings_file = config.paths.data_dir / "settings.json"
         settings_file.parent.mkdir(parents=True, exist_ok=True)
+        # Capture prior settings.json bytes before overwriting so a rollback
+        # can restore the file exactly (None = it did not exist before).
+        _prior_settings_bytes = settings_file.read_bytes() if settings_file.exists() else None
         from backend.core.secret_store import encrypt_settings_payload
         ai_models._atomic_write_json(settings_file, encrypt_settings_payload(settings.dict()))
 
         # Snapshot before applying: on setattr failure or save_desktop_config
-        # returning False, roll memory back to the snapshot so it is never
-        # partial. settings.json is already written at this point, so the
-        # file may be ahead of memory until the next successful save/restart
-        # (GET reads the file when present, so the user still sees the saved
-        # values — coherent).
+        # returning False, roll memory back to the snapshot and restore
+        # settings.json to its prior bytes (or delete it if it did not exist
+        # before), so file == memory == old values. GET reads the file when
+        # present, so the file must never be ahead of rolled-back memory.
         _snapshot = {attr: getattr(config, attr) for attr in new_values}
+
+        def _rollback_config(snapshot) -> None:
+            # Per-attr guarded: a raising setter keeps its applied value and
+            # must not stop the remaining attrs from being restored.
+            for _attr, _value in snapshot.items():
+                try:
+                    setattr(config, _attr, _value)
+                except Exception:  # noqa: BLE001 - a failing setter kept its old value
+                    pass
+
+        def _restore_settings_file() -> None:
+            # Best-effort: rollback must never mask the original 500.
+            try:
+                if _prior_settings_bytes is None:
+                    settings_file.unlink(missing_ok=True)
+                else:
+                    import uuid
+
+                    temp = settings_file.with_suffix('.' + uuid.uuid4().hex + '.tmp')
+                    try:
+                        temp.write_bytes(_prior_settings_bytes)
+                        os.replace(temp, settings_file)
+                    finally:
+                        temp.unlink(missing_ok=True)
+            except Exception:  # noqa: BLE001 - best-effort file restore
+                pass
+
         try:
             for _attr, _value in new_values.items():
                 setattr(config, _attr, _value)
@@ -796,15 +825,12 @@ async def update_settings(settings: DesktopSettings):
             from backend.core.desktop_config import save_desktop_config
             _saved = save_desktop_config(config)
         except Exception:
-            for _attr, _value in _snapshot.items():
-                try:
-                    setattr(config, _attr, _value)
-                except Exception:  # noqa: BLE001 - a failing setter kept its old value
-                    pass
+            _rollback_config(_snapshot)
+            _restore_settings_file()
             raise
         if not _saved:
-            for _attr, _value in _snapshot.items():
-                setattr(config, _attr, _value)
+            _rollback_config(_snapshot)
+            _restore_settings_file()
             raise HTTPException(status_code=500, detail="保存主配置文件失败")
 
         # 让本进程的 LLM 管理器立刻切到新 provider / base_url / 模型（worker 进程靠 mtime 自动重载）

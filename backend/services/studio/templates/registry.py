@@ -8,6 +8,7 @@ are logged and skipped so a corrupted download never breaks app startup.
 """
 from __future__ import annotations
 
+import html
 import json
 import logging
 import re
@@ -63,16 +64,24 @@ _ROOT_RELATIVE_IMPORT_URL_RE = re.compile(
 _PROTOCOL_RELATIVE_ATTR_RE = re.compile(
     r"\b(?:imagesrcset|srcset|src|href|poster|action|data)\s*=\s*['\"]?\s*//", re.IGNORECASE)
 # Later srcset/imagesrcset candidate: <img srcset="/a.png 1x, //evil/y.png 2x">.
+# Unquoted form too: the value token runs to whitespace or '>'.
 _SRCSET_LATER_CANDIDATE_RE = re.compile(
-    r"\b(?:imagesrcset|srcset)\s*=\s*[\"'][^\"']*,\s*//", re.IGNORECASE)
+    r"\b(?:imagesrcset|srcset)\s*=\s*(?:\"[^\"]*,\s*//|'[^']*,\s*//|[^\s>\"']*,\s*//)",
+    re.IGNORECASE)
 # Inline handlers (onclick=...); (?<![\w-]) keeps data-on*= / x-on*= attrs out.
 _INLINE_HANDLER_RE = re.compile(r"(?<![\w-])on\w+\s*=", re.IGNORECASE)
-# <meta http-equiv="refresh" content="0;url=//evil/x">.
+# <meta http-equiv="refresh" content="0;url=//evil/x">. Searched only inside
+# actual <meta ...> tags (see _html_external_ref) so a content= attribute on
+# any other element cannot false-positive. The refresh URL may itself be
+# quoted: url='//evil/x' or url="//evil/x".
 _META_REFRESH_RE = re.compile(
-    r"content\s*=\s*(?:\"[^\"]*?|'[^']*?|[^\s>]*?)url\s*=\s*//", re.IGNORECASE)
+    r"content\s*=\s*(?:\"[^\"]*?|'[^']*?|[^\s>]*?)url\s*=\s*[\"']?\s*//", re.IGNORECASE)
+_META_TAG_RE = re.compile(r"<meta\b[^>]*>", re.IGNORECASE)
 _STYLE_BODY_RE = re.compile(r'<style[^>]*>(.*?)</style>', re.IGNORECASE | re.DOTALL)
+# Unquoted style= runs to whitespace or '>' (third alternative).
 _INLINE_STYLE_ATTR_RE = re.compile(
-    r"(?<![\w-])style\s*=\s*\"([^\"]*)\"|(?<![\w-])style\s*=\s*'([^']*)'",
+    r"(?<![\w-])style\s*=\s*\"([^\"]*)\"|(?<![\w-])style\s*=\s*'([^']*)'"
+    r"|(?<![\w-])style\s*=\s*([^\s>]+)",
     re.IGNORECASE | re.DOTALL)
 
 
@@ -123,15 +132,23 @@ def _css_external_ref(text: str) -> bool:
 
 def _inline_css_sources(html_text: str) -> list[str]:
     sources = list(_STYLE_BODY_RE.findall(html_text))
-    sources += [dq or sq for dq, sq in _INLINE_STYLE_ATTR_RE.findall(html_text)]
+    sources += ["".join(groups) for groups in _INLINE_STYLE_ATTR_RE.findall(html_text)]
     return sources
 
 
 def _html_external_ref(html_text: str) -> bool:
-    return bool(_PROTOCOL_RELATIVE_ATTR_RE.search(html_text)
-                or _SRCSET_LATER_CANDIDATE_RE.search(html_text)
-                or _META_REFRESH_RE.search(html_text)
-                or any(_css_external_ref(css) for css in _inline_css_sources(html_text)))
+    # Browsers entity-decode attribute values before CSS/refresh parsing, so
+    # also scan an html.unescape() copy: url(&#47;&#47;evil/x) in a style attr
+    # and url=&#47;&#47;evil in a meta refresh must not slip past. Unescaping
+    # <style> bodies (raw text, not entity-decoded by browsers) can only add
+    # false positives; the shipped templates are verified to still load.
+    for text in (html_text, html.unescape(html_text)):
+        if (_PROTOCOL_RELATIVE_ATTR_RE.search(text)
+                or _SRCSET_LATER_CANDIDATE_RE.search(text)
+                or any(_META_REFRESH_RE.search(tag) for tag in _META_TAG_RE.findall(text))
+                or any(_css_external_ref(css) for css in _inline_css_sources(text))):
+            return True
+    return False
 
 
 def _read_yaml(path: Path) -> dict:
