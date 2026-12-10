@@ -196,7 +196,11 @@ def _load_srt_entries(project_id: str) -> List[Dict[str, Any]]:
     from backend.core.path_utils import get_project_directory
     from backend.utils.text_processor import TextProcessor
     project_dir = get_project_directory(project_id)
-    chunks = load_srt_chunks(project_dir / "metadata")
+    try:
+        chunks = load_srt_chunks(project_dir / "metadata")
+    except ValueError:
+        # Corrupt manifest: fall back to the source SRT below.
+        chunks = []
     if chunks:
         return chunks
     srt = find_source_srt(project_id)

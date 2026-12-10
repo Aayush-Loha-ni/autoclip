@@ -8,7 +8,7 @@ import json
 import logging
 from pathlib import Path
 from typing import Dict, Any, Optional, List, Literal
-from fastapi import APIRouter, HTTPException, Depends, Body, Query
+from fastapi import APIRouter, HTTPException, Depends, Body, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, validator
 
 logger = logging.getLogger(__name__)
@@ -786,6 +786,21 @@ async def update_settings(settings: DesktopSettings):
         raise HTTPException(status_code=500, detail=f"更新设置失败: {str(e)}")
 
 
+def _is_same_origin_request(request: Request | None) -> bool:
+    """Saved-key fallback is only for same-origin requests (Origin host == Host),
+    mirroring local_origin_guard.is_same_origin. No Origin / cross-origin -> False."""
+    if request is None:
+        return False
+    try:
+        from backend.core.local_origin_guard import is_same_origin
+
+        origin = request.headers.get("origin") or ""
+        host = request.headers.get("host") or ""
+        return is_same_origin(origin, host)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _saved_provider_api_key(settings: DesktopSettings, provider: str) -> str:
     keys = settings.api.api_keys
     return {
@@ -813,6 +828,7 @@ async def get_available_models(
     base_url: str = "",
     api_key: str = "",
     refresh: bool = False,
+    request: Request = None,  # type: ignore[assignment]
 ):
     """
     云端提供商的模型下拉。
@@ -824,7 +840,9 @@ async def get_available_models(
         from backend.core.model_catalog import list_available_models
 
         key = (api_key or "").strip()
-        if not key and provider:
+        # Saved-key fallback only for same-origin callers: a cross-origin or
+        # no-Origin request must not get the saved key sent to its base_url.
+        if not key and provider and _is_same_origin_request(request):
             try:
                 settings = await _load_desktop_settings()
                 key = _saved_provider_api_key(settings, provider).strip()
@@ -869,9 +887,19 @@ class CompatibleModelsRequest(BaseModel):
 
 
 @router.get("/compatible-models")
-async def list_compatible_models(base_url: str = "", provider: str = "openai", api_key: str = ""):
+async def list_compatible_models(base_url: str = "", provider: str = "openai", api_key: str = "", request: Request = None):  # type: ignore[assignment]
     # GET kept for compat; prefer POST /compatible-models so the key stays out of URLs/logs.
-    return await _list_compatible_models(base_url, provider, api_key)
+    if (api_key or "").strip():
+        raise HTTPException(status_code=400, detail="api_key in query is not accepted; use POST /compatible-models")
+    if not _is_same_origin_request(request):
+        raise HTTPException(status_code=400, detail="use POST /compatible-models (saved key requires a same-origin request)")
+    saved_key = ""
+    try:
+        settings = await _load_desktop_settings()
+        saved_key = _saved_provider_api_key(settings, provider).strip()
+    except Exception:  # noqa: BLE001
+        saved_key = ""
+    return await _list_compatible_models(base_url, provider, saved_key)
 
 
 @router.post("/compatible-models")

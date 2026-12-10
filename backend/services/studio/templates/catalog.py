@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import hashlib
 import io
+import ipaddress
 import json
 import logging
 import os
 import shutil
+import socket
 import tempfile
 import threading
 import time
@@ -59,13 +61,61 @@ class TemplateCatalogError(UserFacingError):
     """Raised when catalog sync, verification, or archive installation fails."""
 
 
+def _ip_is_blocked(ip_text: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(ip_text)
+    except ValueError:
+        return False
+    return bool(
+        ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+        or ip.is_multicast or ip.is_unspecified or not ip.is_global
+    )
+
+
+def _host_literal_blocked(host: str | None) -> bool:
+    if not host:
+        return True
+    cleaned = host.strip().lower().rstrip('.')
+    if cleaned == 'localhost' or cleaned.endswith('.localhost'):
+        return True
+    return _ip_is_blocked(cleaned)
+
+
 def _allowed_url(url: str) -> bool:
+    # Literal/syntactic gate (no DNS here: validators must stay offline-safe).
+    # fetch_remote_media adds DNS resolution checks before connecting.
     parsed = urllib.parse.urlparse(url)
-    if parsed.scheme == 'https' and bool(parsed.netloc):
-        return True
-    if parsed.scheme == 'http' and parsed.hostname in {'127.0.0.1', 'localhost', '::1'}:
-        return True
-    return False
+    if parsed.scheme != 'https' or not parsed.netloc or not parsed.hostname:
+        return False
+    return not _host_literal_blocked(parsed.hostname)
+
+
+def _validate_public_https_url(url: str) -> None:
+    """Fail closed unless url is https to a host resolving only to public IPs.
+
+    Residual risk: DNS rebinding TOCTOU — the name is resolved here, then
+    urllib resolves again at connect time; connect-time pinning is out of scope.
+    """
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != 'https' or not parsed.netloc or not parsed.hostname:
+        raise TemplateCatalogError('远端模板媒体地址不安全，仅支持 HTTPS')
+    host = parsed.hostname
+    if _host_literal_blocked(host):
+        raise TemplateCatalogError('远端模板媒体地址不安全，目标为主机本地或私有网络地址')
+    try:
+        port = parsed.port or 443
+    except ValueError as error:
+        raise TemplateCatalogError('远端模板媒体地址不安全，仅支持 HTTPS') from error
+    try:
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+    except OSError as error:
+        raise TemplateCatalogError('无法连接远端模板媒体，请稍后重试') from error
+    if not infos:
+        raise TemplateCatalogError('无法连接远端模板媒体，请稍后重试')
+    for info in infos:
+        ip_text = info[4][0] if info and info[4] else ''
+        if _ip_is_blocked(str(ip_text)):
+            raise TemplateCatalogError('远端模板媒体地址不安全，目标为主机本地或私有网络地址')
 
 
 class CatalogEntry(BaseModel):
@@ -103,7 +153,7 @@ class CatalogEntry(BaseModel):
         if value is None:
             return None
         if not _allowed_url(value):
-            raise ValueError('模板下载地址仅支持 HTTPS（或本地回环测试地址）')
+            raise ValueError('模板下载地址仅支持 HTTPS 公网地址')
         return value
 
 
@@ -256,7 +306,10 @@ class _LimitedRedirectHandler(urllib.request.HTTPRedirectHandler):
         self._count = 0
 
     def redirect_request(self, req, fp, code, newurl, headers, newmethod):
-        if urllib.parse.urlparse(newurl).scheme != 'https':
+        # Every hop re-validated with the same rules as the initial URL.
+        try:
+            _validate_public_https_url(newurl)
+        except TemplateCatalogError:
             return None
         self._count += 1
         if self._count > self._max_redirects:
@@ -264,18 +317,23 @@ class _LimitedRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, newurl, headers, newmethod)
 
 
+_REMOTE_MEDIA_SUFFIX_TYPES = {
+    '.webp': 'image/webp',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.png': 'image/png',
+    '.gif': 'image/gif',
+    '.mov': 'video/quicktime',
+    '.mp4': 'video/mp4',
+    '.webm': 'video/webm',
+}
+
+
 def _remote_media_suffix_type(url: str) -> str:
     path = urllib.parse.urlparse(url).path.lower()
-    if path.endswith('.webp'):
-        return 'image/webp'
-    if path.endswith(('.jpg', '.jpeg')):
-        return 'image/jpeg'
-    if path.endswith('.png'):
-        return 'image/png'
-    if path.endswith('.mp4'):
-        return 'video/mp4'
-    if path.endswith('.webm'):
-        return 'video/webm'
+    for suffix, media_type in _REMOTE_MEDIA_SUFFIX_TYPES.items():
+        if path.endswith(suffix):
+            return media_type
     return 'application/octet-stream'
 
 
@@ -287,9 +345,7 @@ def fetch_remote_media(
     opener=None,
 ) -> tuple[bytes, str]:
     """Fetch one allowlisted catalog media URL (https, <=2 https redirects, size-capped)."""
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme != 'https' or not parsed.netloc:
-        raise TemplateCatalogError('远端模板媒体地址不安全，仅支持 HTTPS')
+    _validate_public_https_url(url)
     req = urllib.request.Request(url, headers={'User-Agent': 'AutoClip-TemplateCatalog/1.0'})
     open_fn = opener or urllib.request.build_opener(
         urllib.request.ProxyHandler(), _LimitedRedirectHandler()
@@ -321,15 +377,9 @@ def fetch_remote_media(
                 if total > max_bytes:
                     raise TemplateCatalogError('远端模板媒体超过体积上限')
                 chunks.append(chunk)
-            headers = getattr(resp, 'headers', None)
-            upstream = ''
-            if headers is not None:
-                try:
-                    upstream = str(headers.get('Content-Type') or headers.get('content-type') or '')
-                except Exception:  # noqa: BLE001
-                    upstream = ''
-            content_type = upstream.split(';', 1)[0].strip() or _remote_media_suffix_type(url)
-            return b''.join(chunks), content_type
+            # Content-Type only from the URL suffix allowlist — never the
+            # upstream header (an upstream text/html must not be proxied as-is).
+            return b''.join(chunks), _remote_media_suffix_type(url)
     except TemplateCatalogError:
         raise
     except urllib.error.HTTPError as error:

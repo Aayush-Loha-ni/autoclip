@@ -27,8 +27,10 @@ from backend.services.publish_common import (
     GMT_OFFSET_RE,
     UTC_ZONE_NAMES,
     atomic_write_json,
+    is_valid_job_id,
     resolve_schedule_zone,
     tz_database_present,
+    validate_safe_segment,
 )
 
 logger = logging.getLogger(__name__)
@@ -115,6 +117,7 @@ def records_dir(project_id: str) -> Path:
 
 
 def _write_record(project_id: str, record: dict[str, Any]) -> Path:
+    validate_safe_segment(record.get("request_id"), label="request_id")
     path = records_dir(project_id) / f"{record['request_id']}.json"
     atomic_write_json(path, record, indent=2)
     return path
@@ -287,6 +290,7 @@ def _jobs_dir() -> Path:
 
 def _remember_job(job: dict[str, Any]) -> None:
     stored = dict(job)
+    validate_safe_segment(stored.get("job_id"), label="job_id")
     with _jobs_lock:
         _jobs[stored["job_id"]] = stored
     path = _jobs_dir() / f"yt_{stored['job_id']}.json"
@@ -294,9 +298,8 @@ def _remember_job(job: dict[str, Any]) -> None:
 
 
 def _read_job(job_id: str) -> dict[str, Any] | None:
-    # Job ids are uuid4 hex-with-dashes generated above; anything else (e.g.
-    # a %2F-encoded traversal attempt) must never reach the filesystem path.
-    if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", job_id or ""):
+    # Invalid/traversal job ids are treated as a missing job, never a path.
+    if not is_valid_job_id(job_id):
         return None
     with _jobs_lock:
         if job_id in _jobs:
@@ -472,7 +475,7 @@ def publish_clip(req: YoutubePublishRequest,
     record_warning: str | None = None
     try:
         _write_record(req.project_id, record)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         logger.warning("YouTube 已上传（video_id=%s），但本地写入记录失败: %s", result.get("video_id"), exc)
         record_warning = f"YouTube 已上传（video_id={result.get('video_id')}），但本地写入记录失败：{exc}。请勿重复提交。"
     out = {"ok": True, **record, "export_warnings": export_warnings}

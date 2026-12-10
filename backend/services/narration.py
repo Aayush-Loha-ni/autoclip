@@ -322,7 +322,9 @@ def _direct_llm_json(prompt: str, data: Any):
             if base.endswith("/chat/completions"):
                 base = base[: -len("/chat/completions")].rstrip("/")
             model = str(file_assignment["model"])
-            api_key = str(file_conn.get("api_key") or "EMPTY")
+            from backend.core.secret_store import decrypt_secret
+
+            api_key = decrypt_secret(str(file_conn.get("api_key") or "")) or "EMPTY"
     except Exception:  # noqa: BLE001 - fall through to the synthesized endpoint
         pass
     if base.endswith("/chat/completions"):

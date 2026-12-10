@@ -46,9 +46,36 @@ def is_valid_job_id(job_id: Any) -> bool:
 
 
 def validate_safe_segment(value: Any, *, label: str = "id") -> str:
+    """Strict mode for route-supplied ids: reject anything unsafe."""
     if not is_valid_job_id(value):
         raise ValueError(f"invalid {label}: {value!r}")
     return value
+
+
+def safe_record_segment(value: Any, *, label: str = "id") -> str:
+    """Mapping mode for server-supplied record ids: valid ids pass through;
+    other strings (dotted, overlong, ...) map to a derived uuid5 so the
+    record filename is safe while record content keeps the original id."""
+    if is_valid_job_id(value):
+        return value
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"invalid {label}: {value!r}")
+    return str(uuid.uuid5(uuid.NAMESPACE_OID, value))
+
+
+def _fsync_dir(path: Path) -> None:
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def atomic_write_json(path: Path, payload: Any, *, indent: int | None = None) -> None:
@@ -62,6 +89,22 @@ def atomic_write_json(path: Path, payload: Any, *, indent: int | None = None) ->
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temp, path)
+        _fsync_dir(path.parent)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def atomic_write_text(path: Path, text: str, *, encoding: str = "utf-8") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding=encoding) as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+        _fsync_dir(path.parent)
     finally:
         temp.unlink(missing_ok=True)
 

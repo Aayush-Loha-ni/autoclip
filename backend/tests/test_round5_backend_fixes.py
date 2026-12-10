@@ -63,15 +63,21 @@ def test_zernio_get_post_status_rejects_traversal(tmp_path, monkeypatch):
 
 
 def test_write_record_refuses_server_traversal_request_id(tmp_path, monkeypatch):
+    # Round 6: server-supplied ids are mapped to a derived safe filename
+    # (record content keeps the original) instead of raising after accept.
     _data_env(tmp_path, monkeypatch)
     from backend.services import upload_post_publisher as up
+    from backend.services.publish_common import safe_record_segment
 
-    with pytest.raises(ValueError):
-        up._write_record("p1", {"request_id": "..\\..\\evil", "status": "submitted"})
-    assert not (tmp_path / "evil.json").exists()
-    # Normal ids still work.
-    path = up._write_record("p1", {"request_id": "req-123_ABC", "status": "submitted"})
+    evil = "..\\..\\evil"
+    path = up._write_record("p1", {"request_id": evil, "status": "submitted"})
     assert path.exists()
+    assert path.name == f"{safe_record_segment(evil)}.json"
+    assert not (tmp_path / "evil.json").exists()
+    assert json.loads(path.read_text(encoding="utf-8"))["request_id"] == evil
+    # Normal ids still work unchanged.
+    path = up._write_record("p1", {"request_id": "req-123_ABC", "status": "submitted"})
+    assert path.exists() and path.name == "req-123_ABC.json"
 
 
 # --------------------------------------------------------------- H3 cover store ---
@@ -322,8 +328,11 @@ def test_remote_media_proxy_allowlist_and_errors(monkeypatch):
     assert big.status_code == 413
 
 
-def test_fetch_remote_media_enforces_size_cap():
+def test_fetch_remote_media_enforces_size_cap(monkeypatch):
     from backend.services.studio.templates import catalog
+
+    monkeypatch.setattr(catalog.socket, "getaddrinfo",
+                        lambda *a, **k: [(2, 1, 6, "", ("93.184.216.34", 443))])
 
     class FakeResp:
         headers = {"Content-Type": "video/mp4"}

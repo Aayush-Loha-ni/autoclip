@@ -69,7 +69,14 @@ def template_remote_media(url: str):
     except catalog.TemplateCatalogError as error:
         code = 413 if "超过体积上限" in str(error) else 502
         raise HTTPException(code, str(error)) from None
-    return Response(content=body, media_type=content_type or "application/octet-stream")
+    return Response(
+        content=body,
+        media_type=content_type or "application/octet-stream",
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox",
+        },
+    )
 
 
 @router.post("/templates/sync")

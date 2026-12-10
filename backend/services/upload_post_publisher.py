@@ -42,6 +42,7 @@ from backend.services.publish_common import (
     publisher_user_agent,
     raise_for_response,
     read_secret_json,
+    safe_record_segment,
     validate_https_base_url,
     validate_safe_segment,
     write_secret_json,
@@ -322,8 +323,10 @@ def records_dir(project_id: str) -> Path:
 
 
 def _write_record(project_id: str, record: dict[str, Any]) -> Path:
-    validate_safe_segment(record.get("request_id"), label="request_id")
-    path = records_dir(project_id) / f"{record['request_id']}.json"
+    # Server-supplied ids may be dotted/overlong: derive a safe filename,
+    # never raise after the platform already accepted the upload.
+    segment = safe_record_segment(record.get("request_id"), label="request_id")
+    path = records_dir(project_id) / f"{segment}.json"
     atomic_write_json(path, record, indent=2)
     return path
 
@@ -589,7 +592,11 @@ def publish_clip(req: PublishRequest, config: UploadPostConfig | None = None,
     record_warning: str | None = None
     try:
         _write_record(req.project_id, record)
-    except OSError as exc:
+        if safe_record_segment(record["request_id"], label="request_id") != record["request_id"]:
+            record_warning = (
+                f"Upload-Post 已受理发布（request_id={record['request_id']}），"
+                "本地记录已以安全派生文件名保存。请勿重复提交。")
+    except (OSError, ValueError) as exc:
         logger.warning("Upload-Post 已受理发布（request_id=%s），但本地写入记录失败: %s", record["request_id"], exc)
         record_warning = f"Upload-Post 已受理发布（request_id={record['request_id']}），但本地写入记录失败：{exc}。请勿重复提交。"
     return {

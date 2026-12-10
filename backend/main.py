@@ -8,6 +8,14 @@ app = create_app(mode="web")
 
 logger = logging.getLogger(__name__)
 
+
+def normalize_bind_host(host: str | None) -> str:
+    # "" passed to uvicorn means all interfaces; the guard treats "" as
+    # loopback, so normalize empty to loopback here to keep them consistent.
+    cleaned = (host or "").strip()
+    return cleaned or "127.0.0.1"
+
+
 def build_server(host: str, port: int):
     """E5: uvicorn.Config rebuilds the uvicorn handlers (propagate=False, no filters), so the
     unified redacting filter must be attached *after* it — same rule as desktop_main."""
@@ -36,6 +44,6 @@ if __name__ == "__main__":
     
     # 默认只听本机；Docker / 局域网访问显式设 AUTOCLIP_HOST=0.0.0.0（Dockerfile 的 CMD 自带 --host）
     import os
-    host = os.getenv("AUTOCLIP_HOST", "127.0.0.1")
+    host = normalize_bind_host(os.getenv("AUTOCLIP_HOST", "127.0.0.1"))
     logger.info(f"启动服务器，地址: {host}:{port}")
     build_server(host, port).run()

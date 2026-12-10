@@ -608,9 +608,22 @@ def _route_scheme(url: str) -> str:
     return url.split(':', 1)[0].lower() if ':' in url else ''
 
 
-def _make_route_handler(shared_dir: Path):
-    """Template egress guard: _shared assets fulfilled locally; file/data/blob
-    continue; every other scheme (http/https/ws/...) is aborted."""
+def _make_route_handler(shared_dir: Path, template_root: Path | None = None):
+    """Template egress guard: _shared assets fulfilled locally; file:// only
+    under the template root or _shared dir; data/blob continue; every other
+    scheme (http/https/ws/...) is aborted."""
+    shared_resolved = Path(shared_dir).resolve() if shared_dir else None
+    template_resolved = Path(template_root).resolve() if template_root else None
+
+    def _under(path: Path, root: Path | None) -> bool:
+        if root is None:
+            return False
+        try:
+            path.resolve().relative_to(root)
+            return True
+        except ValueError:
+            return False
+
     async def _handler(route):
         url = route.request.url
         if '/_shared/' in url:
@@ -622,7 +635,26 @@ def _make_route_handler(shared_dir: Path):
             else:
                 await route.abort()
             return
-        if _route_scheme(url) in _ALLOWED_ROUTE_SCHEMES:
+        scheme = _route_scheme(url)
+        if scheme == 'file':
+            # Mirror automotion renderer allowlist: only ""/localhost netloc,
+            # resolved path must sit under an allowlisted root.
+            import urllib.parse
+            import urllib.request
+
+            parsed = urllib.parse.urlsplit(url)
+            allowed = False
+            if parsed.netloc in ('', 'localhost'):
+                try:
+                    local = Path(urllib.request.url2pathname(urllib.parse.unquote(parsed.path))).resolve()
+                    allowed = _under(local, template_resolved) or _under(local, shared_resolved)
+                except Exception:  # noqa: BLE001
+                    allowed = False
+            if allowed:
+                await route.continue_()
+            else:
+                await route.abort()
+        elif scheme in _ALLOWED_ROUTE_SCHEMES:
             await route.continue_()
         else:
             await route.abort()
@@ -643,9 +675,10 @@ async def _playwright_frames(template: str, fill: dict, frame_count: int, fps: i
     effective_fill = fill
     if spec.variables and 'vars' not in fill:
         effective_fill = {**fill, 'vars': resolved_vars(spec)}
-    page_url = (resolve_dir(template) / entry).as_uri()
+    template_root = resolve_dir(template).resolve()
+    page_url = (template_root / entry).as_uri()
     shared_dir = (ASSET_ROOT / '_shared').resolve()
-    route_handler = _make_route_handler(shared_dir)
+    route_handler = _make_route_handler(shared_dir, template_root)
 
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(**launch_kwargs())
@@ -654,6 +687,11 @@ async def _playwright_frames(template: str, fill: dict, frame_count: int, fps: i
             for _ordinal in range(min(PAGES, max(1, frame_count))):
                 page = await browser.new_page(viewport={'width': width, 'height': height}, device_scale_factor=1)
                 await page.route('**/*', route_handler)
+                if hasattr(page, 'route_web_socket'):
+                    async def _close_ws(ws):
+                        await ws.close()
+
+                    await page.route_web_socket('**/*', _close_ws)
                 await page.goto(page_url)
                 await page.evaluate('(fill) => window.setData(fill)', effective_fill)
                 # Ask for the sliced families with the glyphs on the line. check(font)

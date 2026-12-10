@@ -33,6 +33,7 @@ from backend.services.publish_common import (
     clear_secret_json,
     read_secret_json,
     resolve_schedule_zone,
+    safe_record_segment,
     tz_database_present,
     validate_safe_segment,
     write_secret_json,
@@ -248,6 +249,8 @@ def _json_body(resp: requests.Response, what: str) -> dict[str, Any]:
         )
     if resp.status_code == 429:
         raise BilibiliError("B 站请求过于频繁（HTTP 429），请稍后再试。", 429)
+    if 300 <= resp.status_code < 400:
+        raise BilibiliError(f"{what}失败（HTTP {resp.status_code}）")
     try:
         data = resp.json()
     except ValueError as exc:
@@ -609,6 +612,8 @@ def _upload_via_line(
             "biz_id": biz_id,
         },
         timeout=30,
+        # Cookie header must not follow a redirect to another host.
+        allow_redirects=False,
     )
     started = _json_body(init, "开始上传")
     if started.get("OK") != 1 or not started.get("upload_id"):
@@ -656,6 +661,7 @@ def _upload_via_line(
         },
         json={"parts": [{"partNumber": i, "eTag": "etag"} for i in range(1, chunks + 1)]},
         timeout=60,
+        allow_redirects=False,
     )
     done = _json_body(merged, "合并分片")
     if done.get("OK") != 1:
@@ -761,9 +767,9 @@ def upload_video(
 
 
 def _write_record(project_id: str, record: dict[str, Any]) -> None:
-    validate_safe_segment(record.get("request_id"), label="request_id")
+    segment = safe_record_segment(record.get("request_id"), label="request_id")
     from backend.services.upload_post_publisher import records_dir
-    path = records_dir(project_id) / f"{record['request_id']}.json"
+    path = records_dir(project_id) / f"{segment}.json"
     atomic_write_json(path, record, indent=2)
 
 
@@ -841,7 +847,7 @@ def publish_clip(req: BilibiliPublishRequest, session: requests.Session | None =
     }
     try:
         _write_record(req.project_id, record)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         logger.warning("B 站已投稿（bvid=%s），但本地写入记录失败: %s", uploaded.get("bvid"), exc)
         record["warning"] = f"B 站已投稿（bvid={uploaded.get('bvid')}），但本地写入记录失败：{exc}。请勿重复提交。"
     return record

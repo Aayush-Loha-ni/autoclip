@@ -488,6 +488,7 @@ jobs:
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
             gh release create "$TAG" "${ASSETS[@]}" \
+              --target "$STAGING_SHA" \
               --title "AutoClip Desktop ${TAG} (fork)" \
               --notes "Fork release ${FORK_VERSION}, automatically synced with upstream zhouxiaoka/autoclip@${UPSTREAM_SHA:0:8}.
 

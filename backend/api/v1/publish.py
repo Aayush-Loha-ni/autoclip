@@ -484,7 +484,10 @@ async def get_zernio_job(job_id: str):
 
 @router.get("/bluesky/config")
 async def get_bluesky_config():
-    return bsky.load_config().public()
+    try:
+        return bsky.load_config().public()
+    except Exception as exc:  # noqa: BLE001 - invalid configured PDS names the host
+        raise _bsky_error(exc) from exc
 
 
 @router.put("/bluesky/config")
@@ -513,7 +516,10 @@ async def put_bluesky_config(body: BlueskyConfigBody):
 @router.delete("/bluesky/config")
 async def delete_bluesky_config():
     bsky.clear_config()
-    return {"ok": True, **bsky.load_config().public()}
+    try:
+        return {"ok": True, **bsky.load_config().public()}
+    except Exception as exc:  # noqa: BLE001
+        raise _bsky_error(exc) from exc
 
 
 @router.post("/bluesky/{project_id}/clips/{clip_id}")
@@ -524,7 +530,11 @@ async def start_bluesky_publish(project_id: str, clip_id: str, body: BlueskyPubl
         raise HTTPException(status_code=400, detail="Bluesky 帖子固定公开，无法设为「仅自己可见」。请将可见范围切为「公开」后再发布。")
     if body.scheduled_date:
         raise HTTPException(status_code=400, detail="Bluesky 直连暂不支持定时发布，请选择「现在发」或通过海外聚合通道排期。")
-    if not bsky.load_config().configured:
+    try:
+        bsky_configured = bsky.load_config().configured
+    except Exception as exc:  # noqa: BLE001
+        raise _bsky_error(exc) from exc
+    if not bsky_configured:
         raise HTTPException(status_code=400, detail="还没有配置 Bluesky 账号")
     return bsky.start_publish(bsky.BlueskyPublishRequest(
         project_id=project_id,

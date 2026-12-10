@@ -115,6 +115,10 @@ def _page_contract(folder: Path) -> None:
     for token in _FORBIDDEN_SCRIPT_TOKENS:
         if token in script:
             raise TemplateRegistryError(f'{folder.name}: template.js 包含禁止的调用 {token}')
+    for body in re.findall(r'<script[^>]*>(.*?)</script>', html, flags=re.IGNORECASE | re.DOTALL):
+        for token in _FORBIDDEN_SCRIPT_TOKENS:
+            if token in body:
+                raise TemplateRegistryError(f'{folder.name}: index.html 内联脚本包含禁止的调用 {token}')
     for filename, content in (('index.html', html), ('template.js', script), ('style.css', style)):
         if _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(content)):
             raise TemplateRegistryError(f'{folder.name}: {filename} 不能引用外部网络资源')

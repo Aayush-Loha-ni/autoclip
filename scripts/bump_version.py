@@ -217,6 +217,11 @@ def roll_changelog(new: str, today: str) -> None:
 # --------------------------------------------------------------------- main ---
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        sys.stdout.reconfigure(errors="replace")
+        sys.stderr.reconfigure(errors="replace")
+    except (AttributeError, ValueError):
+        pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("version", nargs="?", help="新版本号，如 1.3.0")
     ap.add_argument("--check", action="store_true", help="只检查各处版本号是否一致")

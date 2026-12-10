@@ -20,6 +20,7 @@ import asyncio
 import ipaddress
 import logging
 import os
+import socket
 from collections.abc import Iterable
 from urllib.parse import urlsplit
 
@@ -52,6 +53,25 @@ def _is_loopback_bind(value: str) -> bool:
         return True
     try:
         return ipaddress.ip_address(value).is_loopback
+    except ValueError:
+        pass
+    # Shorthand numeric binds ipaddress rejects (e.g. "127.1"): resolve
+    # ip-like strings and require every result to be loopback.
+    if not value or not all(ch.isdigit() or ch == "." for ch in value):
+        return False
+    ips: set[str] = set()
+    try:
+        ips = {info[4][0] for info in socket.getaddrinfo(value, None) if info and info[4]}
+    except OSError:
+        pass
+    if not ips:
+        # Windows getaddrinfo rejects shorthand numerics; inet_aton parses them.
+        try:
+            ips = {socket.inet_ntoa(socket.inet_aton(value))}
+        except OSError:
+            return False
+    try:
+        return all(ipaddress.ip_address(ip).is_loopback for ip in ips)
     except ValueError:
         return False
 

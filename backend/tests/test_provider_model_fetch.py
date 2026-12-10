@@ -465,7 +465,7 @@ def test_compatible_models_runs_fetch_in_threadpool(isolated, monkeypatch):
         response = client.get("/settings/compatible-models", params={
             "base_url": "http://127.0.0.1:11434/v1",
             "provider": "ollama",
-        })
+        }, headers={"Origin": "http://testserver"})
     assert response.status_code == 200
     assert seen[0] == ("threadpool", fake_list)
     assert seen[1][0] == "list"

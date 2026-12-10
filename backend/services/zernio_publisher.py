@@ -717,7 +717,7 @@ def publish_clip(
     record_warning: str | None = None
     try:
         _write_record(req.project_id, record)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         logger.warning("Zernio 已受理发布（post_id=%s），但本地写入记录失败: %s", post_id, exc)
         record_warning = f"Zernio 已受理发布（post_id={post_id}），但本地写入记录失败：{exc}。请勿重复提交。"
 
@@ -806,6 +806,7 @@ def cancel_post(
     *,
     expected_key_hash: str | None = None,
 ) -> dict[str, Any]:
+    validate_safe_segment(post_id, label="post_id")
     cfg = _require(config)
     if expected_key_hash and cfg.key_fingerprint() != expected_key_hash:
         raise ZernioError(

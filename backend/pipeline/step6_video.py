@@ -75,7 +75,8 @@ class VideoGenerator:
 
         Args:
             collections_data: 合集数据
-            clip_paths_by_id: 本轮切片 id->Path 映射；不传时用 generate_clips 刚记下的映射
+            clip_paths_by_id: 本轮切片 id->Path 映射；None = legacy glob fallback
+                (studio production path always passes the exact map)
 
         Returns:
             生成的合集信息列表，包含视频路径和缩略图路径

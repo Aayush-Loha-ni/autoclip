@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import logging
 import os
-import uuid
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, StrictBool
@@ -50,14 +49,9 @@ def _warn_unreadable() -> None:
 
 def save_settings(settings: LabsSettings) -> LabsSettings:
     settings = LabsSettings.model_validate(settings.model_dump())
-    path = settings_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(f'.{uuid.uuid4().hex}.tmp')
-    try:
-        temporary.write_text(settings.model_dump_json(), encoding='utf-8')
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    from backend.services.publish_common import atomic_write_json
+
+    atomic_write_json(settings_path(), settings.model_dump())
     return settings
 
 

@@ -105,7 +105,9 @@ def _mirror_into_model_settings(validated: AnalysisPreferences) -> None:
             }).model_dump())
         except ValidationError:
             return
-        _write_json(target, updated.model_dump())
+        # Route through the encrypting writer: a plaintext mirror here would
+        # undo DPAPI encryption of connection secrets on every save.
+        ai._atomic_write_json(target, ai._encrypt_connection_secrets(updated.model_dump()))
 
 
 def save(preferences: AnalysisPreferences) -> AnalysisPreferences:

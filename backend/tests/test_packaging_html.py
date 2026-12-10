@@ -131,7 +131,10 @@ def test_template_route_handler_blocks_egress_but_allows_file_and_shared(tmp_pat
     shared = tmp_path / '_shared'
     shared.mkdir()
     (shared / 'base.css').write_bytes(b'css-bytes')
-    handler = html._make_route_handler(shared)
+    tpl = tmp_path / 'tpl'
+    tpl.mkdir()
+    (tpl / 'index.html').write_bytes(b'<html>')
+    handler = html._make_route_handler(shared, tpl)
 
     class _Req:
         def __init__(self, url):
@@ -161,11 +164,13 @@ def test_template_route_handler_blocks_egress_but_allows_file_and_shared(tmp_pat
     assert asyncio.run(run('https://evil.example/x.js')).action == 'abort'
     assert asyncio.run(run('http://evil.example/x')).action == 'abort'
     assert asyncio.run(run('wss://evil.example/socket')).action == 'abort'
-    assert asyncio.run(run('file:///tpl/index.html')).action == 'continue'
+    assert asyncio.run(run((tpl / 'index.html').as_uri())).action == 'continue'
+    assert asyncio.run(run((tmp_path / 'secret.txt').as_uri())).action == 'abort'
     assert asyncio.run(run('data:image/png;base64,AAAA')).action == 'continue'
     shared_route = asyncio.run(run('file:///tpl/_shared/base.css'))
     assert shared_route.action == 'fulfill' and shared_route.body == b'css-bytes'
     assert asyncio.run(run('file:///tpl/_shared/missing.css')).action == 'abort'
+    assert asyncio.run(run('file:///etc/passwd')).action == 'abort'
 
 
 def test_packaging_html_sentry_phase_drops_paths_and_captions(tmp_path, monkeypatch):

@@ -103,10 +103,14 @@ def load_config() -> BlueskyConfig:
     file_data = read_secret_json(config_path())
 
     def _safe_pds(raw_pds: str) -> str:
-        try:
-            return _validate_pds_url(raw_pds) if raw_pds else DEFAULT_PDS_URL
-        except BlueskyError:
+        if not raw_pds:
             return DEFAULT_PDS_URL
+        try:
+            return _validate_pds_url(raw_pds)
+        except BlueskyError as error:
+            # Name the bad configured host instead of silently falling back
+            # to bsky.social (which would post to the wrong PDS).
+            raise BlueskyError(f"配置的 PDS 地址无效: {raw_pds}（{error}）", 400) from error
 
     if env_handle and env_pass:
         return BlueskyConfig(handle=env_handle, app_password=env_pass, did="", pds_url=_safe_pds(env_pds), source="env")
@@ -483,7 +487,7 @@ def publish_clip(
     record_warning: str | None = None
     try:
         _write_record(req.project_id, record)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         logger.warning("Bluesky 已发布（%s），但本地写入记录失败: %s", post_url, exc)
         record_warning = f"Bluesky 已发布（{post_url}），但本地写入记录失败：{exc}。请勿重复提交。"
     out = {

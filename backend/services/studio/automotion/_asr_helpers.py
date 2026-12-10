@@ -352,7 +352,11 @@ def proofread_srt_in_place(
         report['applied'][idx + 1] = {'before': blocks[idx]['orig_text'], 'after': candidate}
 
     report['changed_count'] = len(report['applied'])
-    srt_path.write_text(_format_srt_blocks(blocks), encoding='utf-8')
+    # SRT is text, not JSON: atomic text write (temp+fsync+replace) in place
+    # of atomic_write_json, which would JSON-quote the subtitle body.
+    from backend.services.publish_common import atomic_write_text
+
+    atomic_write_text(srt_path, _format_srt_blocks(blocks))
     return report
 
 

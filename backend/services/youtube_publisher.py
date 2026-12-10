@@ -169,7 +169,10 @@ def _coerce_config(data: object) -> YoutubeConfig:
 def _write_private(path: Path, data: object) -> None:
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        with tmp.open("w", encoding="utf-8") as stream:
+            stream.write(json.dumps(data, indent=2))
+            stream.flush()
+            os.fsync(stream.fileno())
         try:
             os.chmod(tmp, 0o600)       # it can upload to someone's channel
         except OSError:

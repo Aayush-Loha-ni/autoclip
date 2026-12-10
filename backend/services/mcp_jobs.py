@@ -193,9 +193,9 @@ def write_job(project_id: str, **fields: Any) -> dict[str, Any] | None:
         if isinstance(result, dict):
             result.pop('api_key', None)
             result.pop('apiKey', None)
-        temporary = path.with_suffix(f'.{os.getpid()}.tmp')
-        temporary.write_text(json.dumps(current, ensure_ascii=False), encoding='utf-8')
-        temporary.replace(path)
+        from backend.services.publish_common import atomic_write_json
+
+        atomic_write_json(path, current)
         return current
 
 
