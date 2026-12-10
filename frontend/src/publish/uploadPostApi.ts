@@ -84,9 +84,9 @@ export const uploadPostApi = {
   clearConfig: (): Promise<{ ok: boolean; configured: boolean }> => api.delete('/publish/upload-post/config'),
   profiles: (): Promise<{ profiles: UploadPostProfile[] }> => api.get('/publish/upload-post/profiles'),
   start: (projectId: string, clipId: string, body: PublishClipBody): Promise<{ ok: boolean; job_id: string; status: string }> =>
-    observeStudioOperation('social_publish', () => api.post(`/publish/upload-post/${projectId}/clips/${clipId}`, body), undefined, { ...workflow.context(projectId), source_type: /^studio-[a-f0-9]{32}$/.test(clipId) ? 'studio' : 'legacy', gateway: 'upload-post', scheduled: !!body.scheduled_date }),
-  job: (jobId: string): Promise<PublishJobView> => api.get(`/publish/upload-post/jobs/${jobId}`),
-  records: (projectId: string): Promise<{ records: PublishRecord[] }> => api.get(`/publish/upload-post/${projectId}/records`),
+    observeStudioOperation('social_publish', () => api.post(`/publish/upload-post/${encodeURIComponent(projectId)}/clips/${encodeURIComponent(clipId)}`, body), undefined, { ...workflow.context(projectId), source_type: /^studio-[a-f0-9]{32}$/.test(clipId) ? 'studio' : 'legacy', gateway: 'upload-post', scheduled: !!body.scheduled_date }),
+  job: (jobId: string): Promise<PublishJobView> => api.get(`/publish/upload-post/jobs/${encodeURIComponent(jobId)}`),
+  records: (projectId: string): Promise<{ records: PublishRecord[] }> => api.get(`/publish/upload-post/${encodeURIComponent(projectId)}/records`),
   cancel: (projectId: string, requestId: string): Promise<{ ok: boolean; status: string }> =>
-    api.delete(`/publish/upload-post/${projectId}/records/${requestId}`),
+    api.delete(`/publish/upload-post/${encodeURIComponent(projectId)}/records/${encodeURIComponent(requestId)}`),
 }

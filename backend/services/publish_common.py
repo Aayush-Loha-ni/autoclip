@@ -68,12 +68,13 @@ def validate_record_lookup_id(value: Any, *, label: str = "id") -> str:
 
     Dotted/overlong server ids are legitimate (they map to a safe filename
     via safe_record_segment), so only traversal-shaped ids are rejected
-    here: path separators, NUL, or a bare ``.``/``..`` segment. Remote
+    here: path separators, NUL, ``%``/``?``/``#`` URL metachars, or a bare
+    ``.``/``..`` segment. Remote
     calls always use the original id this returns unchanged.
     """
     if not isinstance(value, str) or not value:
         raise ValueError(f"invalid {label}: {value!r}")
-    if "/" in value or "\\" in value or "\0" in value or value.strip() in {".", ".."}:
+    if "/" in value or "\\" in value or "\0" in value or any(c in value for c in "%?#") or value.strip() in {".", ".."}:
         raise ValueError(f"invalid {label}: {value!r}")
     return value
 

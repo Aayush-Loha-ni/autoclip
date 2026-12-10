@@ -277,6 +277,8 @@ def _open_with_proxy_fallback(req: urllib.request.Request, *, timeout: float):
     try:
         opener = urllib.request.build_opener(_LimitedRedirectHandler(max_redirects=3))
         return opener.open(req, timeout=timeout)
+    except urllib.error.HTTPError:
+        raise  # HTTP status (404 etc.) is the real answer; never retry direct
     except (urllib.error.URLError, TimeoutError, OSError):
         has_proxy = bool(urllib.request.getproxies()) or any(
             os.environ.get(k) for k in ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY', 'all_proxy')
@@ -397,6 +399,10 @@ def fetch_remote_media(
     )
     try:
         resp_cm = open_fn.open(req, timeout=timeout)
+    except urllib.error.HTTPError as error:
+        # HTTP status is the real answer; never retry direct (this function
+        # wraps failures as TemplateCatalogError, same as the read path below).
+        raise TemplateCatalogError(f'拉取远端模板媒体失败（HTTP {error.code}）') from error
     except (urllib.error.URLError, TimeoutError, OSError) as error:
         has_proxy = bool(urllib.request.getproxies()) or any(
             os.environ.get(k) for k in ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY', 'all_proxy')
@@ -410,6 +416,8 @@ def fetch_remote_media(
         )
         try:
             resp_cm = direct.open(req, timeout=timeout)
+        except urllib.error.HTTPError as direct_error:
+            raise TemplateCatalogError(f'拉取远端模板媒体失败（HTTP {direct_error.code}）') from direct_error
         except (urllib.error.URLError, TimeoutError, OSError) as direct_error:
             raise TemplateCatalogError('无法连接远端模板媒体，请稍后重试') from direct_error
     try:

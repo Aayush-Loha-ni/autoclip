@@ -134,7 +134,10 @@ def test_template_route_handler_blocks_egress_but_allows_file_and_shared(tmp_pat
     tpl = tmp_path / 'tpl'
     tpl.mkdir()
     (tpl / 'index.html').write_bytes(b'<html>')
-    handler = html._make_route_handler(shared, tpl)
+    fonts = tmp_path / 'fonts' / 'preview'
+    fonts.mkdir(parents=True)
+    (fonts / 'faces.css').write_bytes(b'@font-face{}')
+    handler = html._make_route_handler(shared, tpl, tmp_path / 'fonts')
 
     class _Req:
         def __init__(self, url):
@@ -165,6 +168,7 @@ def test_template_route_handler_blocks_egress_but_allows_file_and_shared(tmp_pat
     assert asyncio.run(run('http://evil.example/x')).action == 'abort'
     assert asyncio.run(run('wss://evil.example/socket')).action == 'abort'
     assert asyncio.run(run((tpl / 'index.html').as_uri())).action == 'continue'
+    assert asyncio.run(run((fonts / 'faces.css').as_uri())).action == 'continue'
     assert asyncio.run(run((tmp_path / 'secret.txt').as_uri())).action == 'abort'
     assert asyncio.run(run('data:image/png;base64,AAAA')).action == 'continue'
     shared_route = asyncio.run(run('file:///tpl/_shared/base.css'))

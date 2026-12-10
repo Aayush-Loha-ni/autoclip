@@ -27,6 +27,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 from zoneinfo import available_timezones
 
 import requests
@@ -759,7 +760,7 @@ def get_post_status(
     validate_record_lookup_id(post_id, label="post_id")
     cfg = _require(config)
     resp = (session or requests.Session()).get(
-        f"{cfg.base_url}/posts/{post_id}",
+        f"{cfg.base_url}/posts/{quote(post_id, safe='-._~')}",
         headers=_headers(cfg),
         timeout=30,
     )
@@ -818,7 +819,7 @@ def cancel_post(
             403,
         )
     resp = (session or requests.Session()).delete(
-        f"{cfg.base_url}/posts/{post_id}",
+        f"{cfg.base_url}/posts/{quote(post_id, safe='-._~')}",
         headers=_headers(cfg),
         timeout=30,
     )

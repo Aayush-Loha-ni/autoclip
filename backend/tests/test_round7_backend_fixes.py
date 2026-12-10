@@ -658,9 +658,10 @@ def test_put_ai_models_dpapi_runtime_error_is_safe_500(monkeypatch):
     from fastapi.testclient import TestClient
 
     from backend.api.v1 import settings as settings_api
+    from backend.core.secret_store import SecretEncryptionError
 
     def boom(*_a, **_k):
-        raise RuntimeError("DPAPI encrypt failed secret-value-123")
+        raise SecretEncryptionError("DPAPI encrypt failed secret-value-123")
 
     monkeypatch.setattr(settings_api.ai_models, "save", boom)
     app = FastAPI()
@@ -671,6 +672,15 @@ def test_put_ai_models_dpapi_runtime_error_is_safe_500(monkeypatch):
     assert "密钥加密失败" in resp.text
     assert "secret-value-123" not in resp.text
 
+    # A plain RuntimeError is NOT mislabelled as DPAPI: generic 500, no detail.
+    def plain_boom(*_a, **_k):
+        raise RuntimeError("plain boom secret-value-123")
+
+    monkeypatch.setattr(settings_api.ai_models, "save", plain_boom)
+    resp = client.put("/settings/ai-models", json={})
+    assert resp.status_code == 500
+    assert "密钥加密失败" not in resp.text and "secret-value-123" not in resp.text
+
 
 def test_put_cover_and_bilibili_config_dpapi_runtime_error_is_safe_500(tmp_path, monkeypatch):
     _data_env(tmp_path, monkeypatch)
@@ -678,9 +688,10 @@ def test_put_cover_and_bilibili_config_dpapi_runtime_error_is_safe_500(tmp_path,
     from fastapi.testclient import TestClient
 
     from backend.api.v1 import publish as publish_api
+    from backend.core.secret_store import SecretEncryptionError
 
     def boom(*_a, **_k):
-        raise RuntimeError("DPAPI encrypt failed secret-value-123")
+        raise SecretEncryptionError("DPAPI encrypt failed secret-value-123")
 
     monkeypatch.setattr(publish_api.cover_svc, "save_config", boom)
     monkeypatch.setattr(publish_api.bili, "verify_cookie",
@@ -1030,8 +1041,12 @@ def test_round9_dpapi_runtime_error_routes_are_safe_500(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     from backend.api.v1 import publish as publish_api
+    from backend.core.secret_store import SecretEncryptionError
 
     def boom(*_a, **_k):
+        raise SecretEncryptionError("DPAPI encrypt failed secret-value-123")
+
+    def plain_boom(*_a, **_k):
         raise RuntimeError("DPAPI encrypt failed secret-value-123")
 
     app = FastAPI()
@@ -1059,9 +1074,10 @@ def test_round9_dpapi_runtime_error_routes_are_safe_500(tmp_path, monkeypatch):
     resp = client.get("/api/v1/publish/youtube/callback", params={"state": "s", "code": "c"})
     assert resp.status_code == 200 and "已连接" in resp.text
 
-    # GET /publish/bilibili/qr-login/{id} poll: RuntimeError -> safe 500,
-    # while BilibiliError (a RuntimeError subclass) keeps its own mapping.
-    monkeypatch.setattr(publish_api.bili, "poll_qr_login", boom)
+    # GET /publish/bilibili/qr-login/{id} poll: RuntimeError -> safe 500
+    # (left as RuntimeError on purpose), while BilibiliError (a
+    # RuntimeError subclass) keeps its own mapping.
+    monkeypatch.setattr(publish_api.bili, "poll_qr_login", plain_boom)
     assert_safe_500(client.get("/api/v1/publish/bilibili/qr-login/abc123"), "secret-value-123")
 
     def bili_boom(_sid):
@@ -1088,7 +1104,8 @@ def test_round9_dpapi_runtime_error_routes_are_safe_500(tmp_path, monkeypatch):
     monkeypatch.setattr(publish_api.bsky, "verify_credentials",
                         lambda *_a, **_k: {"handle": "h.bsky.social", "did": "did:plc:x",
                                            "pds_url": "https://bsky.social"})
-    monkeypatch.setattr(publish_api.bsky, "save_config", boom)
+    # Bluesky PUT left as RuntimeError with BlueskyError-first ordering.
+    monkeypatch.setattr(publish_api.bsky, "save_config", plain_boom)
     assert_safe_500(
         client.put("/api/v1/publish/bluesky/config",
                    json={"handle": "h.bsky.social", "app_password": "pw-should-not-leak"}),
@@ -1598,11 +1615,12 @@ def test_route_handler_generic_fulfill_error_logs_and_aborts(tmp_path, monkeypat
     assert "boom fulfill" in caplog.text
     caplog.clear()
 
-    # Already-handled errors stay silent (no abort attempt, no warning).
+    # Already-handled errors: no abort attempt, logged at debug (not silent).
     route2 = Route("https://x.example/_shared/style.css", exc=RuntimeError("Route is already handled!"))
-    asyncio.run(handler(route2))
+    with caplog.at_level(logging.DEBUG, logger="backend.services.studio.packaging_html"):
+        asyncio.run(handler(route2))
     assert route2.abort_calls == 0
-    assert "already handled" not in caplog.text
+    assert "already handled" in caplog.text
 
     class TargetClosedError(Exception):
         pass
@@ -1623,3 +1641,151 @@ def test_route_handler_generic_fulfill_error_logs_and_aborts(tmp_path, monkeypat
     route4 = Route("https://x.example/_shared/style.css")
     asyncio.run(handler(route4))
     assert route4.abort_calls == 1 and not route4.fulfilled
+
+
+# ------------------------------------------------- Final QA (round 10) --
+def test_validate_record_lookup_id_rejects_url_metachars_keeps_dotted():
+    from backend.services.publish_common import validate_record_lookup_id
+
+    for bad in ("a%2fb", "a?x=1", "a#frag", "a%b", "%2f", "../x", "a/b", "a\\b", ".", ".."):
+        with pytest.raises(ValueError):
+            validate_record_lookup_id(bad, label="post_id")
+    assert validate_record_lookup_id("abc.def-123_~", label="post_id") == "abc.def-123_~"
+
+
+def test_zernio_and_upload_post_quote_path_ids():
+    from backend.services import zernio_publisher as zernio
+    from backend.services import upload_post_publisher as up
+
+    seen = {}
+
+    class Resp:
+        def __init__(self, status_code=200):
+            self.status_code = status_code
+            self.text = ""
+
+        def json(self):
+            return {}
+
+    class Sess:
+        def get(self, url, **kw):
+            seen["get"] = url
+            return Resp(404)
+
+        def delete(self, url, **kw):
+            seen["delete"] = url
+            return Resp(200)
+
+    # Ids reaching the URL passed validate_record_lookup_id; characters
+    # still needing quoting (space, +, =) must be percent-encoded.
+    zcfg = zernio.ZernioConfig(api_key="k", base_url="https://z.test")
+    zernio.get_post_status("a.b c+d=e", config=zcfg, session=Sess())
+    assert seen["get"] == "https://z.test/posts/a.b%20c%2Bd%3De"
+    zernio.cancel_post("a.b c+d=e", config=zcfg, session=Sess())
+    assert seen["delete"] == "https://z.test/posts/a.b%20c%2Bd%3De"
+
+    ucfg = up.UploadPostConfig(api_key="k", base_url="https://u.test")
+    up.cancel_scheduled("job 1+x", config=ucfg, session=Sess())
+    assert seen["delete"] == "https://u.test/api/uploadposts/schedule/job%201%2Bx"
+
+
+def test_cover_path_platform_chokepoint(tmp_path, monkeypatch):
+    _data_env(tmp_path, monkeypatch)
+    from backend.services import cover
+
+    assert cover.cover_path("p1", "clip1", "Bilibili") == cover.cover_path("p1", "clip1", "bilibili")
+    assert cover.meta_path("p1", "clip1", " BILIBILI ") == cover.meta_path("p1", "clip1", "bilibili")
+    assert cover.cover_path("p1", "clip1", "youtube").name == "douyin.jpg"
+    assert cover.cover_path("p1", "clip1", "") == cover.cover_path("p1", "clip1", "bilibili")
+    for bad in ("../evil", "..\\evil", "a/b"):
+        with pytest.raises(ValueError):
+            cover.cover_path("p1", "clip1", bad)
+        with pytest.raises(ValueError):
+            cover.meta_path("p1", "clip1", bad)
+
+
+def test_catalog_proxy_fallback_http_error_no_retry(tmp_path, monkeypatch):
+    import urllib.error
+    import urllib.request as _ureq
+
+    from backend.services.studio.templates import catalog
+
+    monkeypatch.setattr(catalog.urllib.request, "getproxies", lambda: {"https": "http://127.0.0.1:7890"})
+    opens = []
+
+    class FakeOpener:
+        def __init__(self, *a):
+            pass
+
+        def open(self, req, timeout=None):
+            opens.append(req.full_url)
+            if len(opens) == 1 and getattr(self, "_first", True):
+                raise urllib.error.HTTPError(req.full_url, 404, "not found", {}, None)
+            raise AssertionError("HTTPError must not trigger a direct retry")
+
+    monkeypatch.setattr(catalog.urllib.request, "build_opener", lambda *a: FakeOpener())
+    req = _ureq.Request("https://example.com/catalog.json")
+    with pytest.raises(urllib.error.HTTPError) as excinfo:
+        catalog._open_with_proxy_fallback(req, timeout=1.0)
+    assert excinfo.value.code == 404
+    assert len(opens) == 1
+
+    # Connection-class failure still retries direct.
+    opens.clear()
+    calls = {"n": 0}
+
+    class FlakyOpener:
+        def open(self, req, timeout=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise urllib.error.URLError("proxy dead")
+            return "direct-ok"
+
+    monkeypatch.setattr(catalog.urllib.request, "build_opener", lambda *a: FlakyOpener())
+    assert catalog._open_with_proxy_fallback(_ureq.Request("https://example.com/x"), timeout=1.0) == "direct-ok"
+    assert calls["n"] == 2
+
+
+def test_desktop_config_host_normalizes(monkeypatch):
+    from backend.core.desktop_config import get_desktop_config
+
+    cfg = get_desktop_config()
+    monkeypatch.setenv("AUTOCLIP_HOST", " 127.0.0.1 ")
+    assert cfg.host == "127.0.0.1"
+    monkeypatch.setenv("AUTOCLIP_HOST", "")
+    assert cfg.host == "127.0.0.1"
+    monkeypatch.setenv("AUTOCLIP_HOST", "   ")
+    assert cfg.host == "127.0.0.1"
+    monkeypatch.setenv("AUTOCLIP_HOST", " 0.0.0.0 ")
+    assert cfg.host == "0.0.0.0"
+    for bad in (".", "..", "..."):
+        monkeypatch.setenv("AUTOCLIP_HOST", bad)
+        with pytest.raises(ValueError, match="AUTOCLIP_HOST"):
+            _ = cfg.host
+
+
+def test_legacy_put_settings_secret_encryption_error_safe_500(tmp_path, monkeypatch):
+    _data_env(tmp_path, monkeypatch)
+    import asyncio as _asyncio
+
+    from backend.api.v1 import settings as settings_api
+    from backend.core.secret_store import SecretEncryptionError
+
+    def boom(*_a, **_k):
+        raise SecretEncryptionError("DPAPI encrypt failed secret-value-123")
+
+    from backend.core.desktop_config import DesktopPaths
+
+    config = settings_api.get_desktop_config()
+    monkeypatch.setattr(config, "paths", DesktopPaths(
+        data_dir=tmp_path, cache_dir=tmp_path / "cache", temp_dir=tmp_path / "temp",
+        database_url=f"sqlite:///{tmp_path / 'autoclip.db'}"))
+    monkeypatch.setenv("AUTOCLIP_HOST", "127.0.0.1")
+    payload = settings_api.DesktopSettings(
+        api=settings_api.ApiSettings(api_keys=settings_api.ApiKeys(dashscope="sk-real-secret-123456")))
+    monkeypatch.setattr(settings_api.ai_models, "_atomic_write_json", boom)
+    with pytest.raises(settings_api.HTTPException) as excinfo:
+        _asyncio.run(settings_api.update_settings(payload))
+    assert excinfo.value.status_code == 500
+    assert "密钥加密失败" in str(excinfo.value.detail)
+    assert "secret-value-123" not in str(excinfo.value.detail)

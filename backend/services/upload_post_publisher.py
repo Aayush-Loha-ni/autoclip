@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import requests
@@ -336,7 +337,7 @@ def cancel_scheduled(job_id: str, config: UploadPostConfig | None = None,
     """DELETE /api/uploadposts/schedule/{job_id}。只取消还没发出去的排期。"""
     cfg = _require(config)
     resp = (session or requests.Session()).delete(
-        f"{cfg.base_url}/api/uploadposts/schedule/{job_id}",
+        f"{cfg.base_url}/api/uploadposts/schedule/{quote(job_id, safe='-._~')}",
         headers=_headers(cfg),
         timeout=30,
     )

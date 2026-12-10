@@ -52,6 +52,7 @@ _register_ollama_routes(router)
 _register_privacy_routes(router)
 _register_subscription_routes(router)
 
+from backend.core.secret_store import SecretEncryptionError
 from backend.services import ai_model_settings as ai_models
 from backend.services import labs_settings, output_branding, output_captions, output_narration
 
@@ -135,7 +136,7 @@ def put_ai_models(body: ModelSettingsUpdate):
         return saved
     except ai_models.SettingsConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except RuntimeError as exc:
+    except SecretEncryptionError as exc:
         # DPAPI encrypt failure (fail-closed): safe detail, never the secret.
         raise HTTPException(status_code=500, detail="密钥加密失败，保存设置失败，请重试") from exc
     except ValueError as exc:
@@ -789,9 +790,15 @@ async def update_settings(settings: DesktopSettings):
             raise HTTPException(status_code=500, detail="保存主配置文件失败")
         
         return {"message": "设置更新成功", "settings_file": str(settings_file)}
-        
+
+    except SecretEncryptionError as exc:
+        # DPAPI encrypt failure (fail-closed): same safe detail as put_ai_models.
+        raise HTTPException(status_code=500, detail="密钥加密失败，保存设置失败，请重试") from exc
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"更新设置失败: {str(e)}")
+        logger.warning("更新设置失败: %s", sanitize_exception_text(type(e).__name__))
+        raise HTTPException(status_code=500, detail="更新设置失败，请重试") from e
 
 
 def _is_same_origin_request(request: Request | None) -> bool:

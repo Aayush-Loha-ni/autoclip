@@ -608,12 +608,14 @@ def _route_scheme(url: str) -> str:
     return url.split(':', 1)[0].lower() if ':' in url else ''
 
 
-def _make_route_handler(shared_dir: Path, template_root: Path | None = None):
+def _make_route_handler(shared_dir: Path, template_root: Path | None = None, fonts_root: Path | None = None):
     """Template egress guard: _shared assets fulfilled locally; file:// only
-    under the template root or _shared dir; data/blob continue; every other
+    under the template root, the _shared dir, or the fonts dir (templates
+    reference ../../fonts/...); data/blob continue; every other
     scheme (http/https/ws/...) is aborted."""
     shared_resolved = Path(shared_dir).resolve() if shared_dir else None
     template_resolved = Path(template_root).resolve() if template_root else None
+    fonts_resolved = Path(fonts_root).resolve() if fonts_root else None
 
     def _under(path: Path, root: Path | None) -> bool:
         if root is None:
@@ -642,7 +644,7 @@ def _make_route_handler(shared_dir: Path, template_root: Path | None = None):
             if '/_shared/' in url:
                 name = url.rsplit('/_shared/', 1)[-1].split('?', 1)[0].split('#', 1)[0]
                 cand = (shared_dir / name).resolve()
-                if '/' not in name and '\\' not in name and cand.parent == shared_dir and cand.is_file():
+                if '/' not in name and '\\' not in name and cand.parent == shared_resolved and cand.is_file():
                     ctype = 'text/css' if name.endswith('.css') else 'application/javascript'
                     await route.fulfill(body=cand.read_bytes(), content_type=ctype)
                 else:
@@ -660,7 +662,7 @@ def _make_route_handler(shared_dir: Path, template_root: Path | None = None):
                 if parsed.netloc in ('', 'localhost'):
                     try:
                         local = Path(urllib.request.url2pathname(urllib.parse.unquote(parsed.path))).resolve()
-                        allowed = _under(local, template_resolved) or _under(local, shared_resolved)
+                        allowed = _under(local, template_resolved) or _under(local, shared_resolved) or _under(local, fonts_resolved)
                     except Exception:  # noqa: BLE001
                         allowed = False
                 if allowed:
@@ -673,6 +675,7 @@ def _make_route_handler(shared_dir: Path, template_root: Path | None = None):
                 await route.abort()
         except Exception as exc:  # noqa: BLE001
             if _is_handled(exc):
+                logger.debug('template route already handled (%s); ignoring', type(exc).__name__)
                 return
             logger.warning('template route handling failed (%s: %s); aborting route', type(exc).__name__, exc)
             try:
@@ -716,21 +719,20 @@ async def _playwright_frames(template: str, fill: dict, frame_count: int, fps: i
     template_root = resolve_dir(template).resolve()
     page_url = (template_root / entry).as_uri()
     shared_dir = (ASSET_ROOT / '_shared').resolve()
-    route_handler = _make_route_handler(shared_dir, template_root)
+    fonts_dir = (ASSET_ROOT.parent / 'fonts').resolve()
+    route_handler = _make_route_handler(shared_dir, template_root, fonts_dir)
 
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(**launch_kwargs())
         try:
             # Context-level routing covers pages AND Web Workers (a blob:
-            # worker's fetches never hit a page handler); context-level
-            # websocket blocking likewise. When a context exists (and its
-            # route_web_socket registered) the page handlers are skipped so
-            # a route/websocket is never handled twice; page-level
-            # registration remains only for the no-context fallback
-            # (browser.new_page creates an implicit context we cannot reach)
-            # or a context without route_web_socket. Bundled Playwright
-            # BrowserContext has route_web_socket; fall back to page-only
-            # if a version lacks it.
+            # worker's fetches never hit a page handler). Registration:
+            # the page route is registered only in the no-context fallback
+            # (skipped whenever a context exists); page websocket blocking
+            # is skipped only when context_ws registered it on the context.
+            # The no-context fallback exists because browser.new_page
+            # creates an implicit context we cannot reach; bundled
+            # Playwright BrowserContext has route_web_socket.
             context = None
             context_ws = False
             if hasattr(browser, 'new_context'):
@@ -770,7 +772,9 @@ async def _playwright_frames(template: str, fill: dict, frame_count: int, fps: i
                     ['italic 36px "Instrument Serif"', 'Ag'],
                     ['500 22px "Inter Tight"', 'AG'],
                   ];
-                  await Promise.all(specs.map(([spec, text]) => document.fonts.load(spec, text)));
+                  await Promise.allSettled(specs.map(async ([spec, text]) => {
+                    try { await document.fonts.load(spec, text); } catch (e) { /* best-effort: a missing font must never kill capture */ }
+                  }));
                   await document.fonts.ready;
                 }''')
                 pages.append(page)

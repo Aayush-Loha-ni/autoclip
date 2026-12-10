@@ -318,13 +318,23 @@ def cover_dir(project_id: str, clip_id: str) -> Path:
     return path
 
 
+def _safe_platform(platform: str | None) -> str:
+    # Chokepoint normalization: strip/lower + safe-segment validation so a
+    # service-direct caller cannot traverse via the platform segment, then
+    # the existing normalize_platform mapping (aliases/unknown -> canonical).
+    cleaned = (platform or "bilibili").strip().lower()
+    validate_safe_segment(cleaned, label="platform")
+    return normalize_platform(cleaned)
+
+
 def cover_path(project_id: str, clip_id: str, platform: str) -> Path:
     directory = cover_dir(project_id, clip_id)
-    return cb.stored_path(directory / f"{platform}.json", directory / f"{platform}.jpg")
+    safe = _safe_platform(platform)
+    return cb.stored_path(directory / f"{safe}.json", directory / f"{safe}.jpg")
 
 
 def meta_path(project_id: str, clip_id: str, platform: str) -> Path:
-    return cover_dir(project_id, clip_id) / f"{platform}.json"
+    return cover_dir(project_id, clip_id) / f"{_safe_platform(platform)}.json"
 
 
 def normalize_platform(platform: str | None) -> str:

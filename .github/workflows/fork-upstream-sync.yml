@@ -327,7 +327,12 @@ jobs:
           # key). Restore the fork's workflow files from the pre-merge base
           # so the staging push never carries workflow changes. Upstream
           # workflow updates land via a human/PAT push instead.
+          # Clear the index first: checkout alone cannot delete upstream-
+          # ADDED workflow files (never in the base), so they would ride
+          # along in the staging push and GitHub would reject it every
+          # hour. Untracked leftovers stay out of the restore commit.
           BASE_SHA="$(cat "$RUNNER_TEMP/fork-sync/base-sha")"
+          git rm -rf --cached .github/workflows
           git checkout "$BASE_SHA" -- .github/workflows/
           if ! git diff --cached --quiet; then
             git commit -m "Keep fork workflows (token cannot push workflow changes)"

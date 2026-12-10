@@ -22,6 +22,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
+from backend.core.secret_store import SecretEncryptionError
 from backend.services import bilibili_publisher as bili
 from backend.services import bluesky_publisher as bsky
 from backend.services import cover as cover_svc
@@ -231,7 +232,7 @@ async def put_upload_post_config(body: UploadPostConfigBody):
         verified = None
     try:
         cfg = up.save_config(api_key=body.api_key, user=body.user)
-    except RuntimeError as exc:
+    except SecretEncryptionError as exc:
         raise HTTPException(status_code=500, detail="密钥加密失败，保存配置失败，请重试") from exc
     if cfg.source == "env":
         # 环境变量优先于文件：文件写了但不会生效，如实告诉调用方
@@ -356,7 +357,7 @@ async def put_bilibili_config(body: BilibiliConfigBody):
         raise _bili_error(e)
     try:
         cfg = bili.save_config(account["cookie"], account["nickname"], account["uid"])
-    except RuntimeError as exc:
+    except SecretEncryptionError as exc:
         raise HTTPException(status_code=500, detail="密钥加密失败，保存配置失败，请重试") from exc
     payload = {"ok": True, **cfg.public()}
     if cfg.source == "env":
@@ -416,7 +417,7 @@ async def put_zernio_config(body: ZernioConfigBody):
         raise _zernio_error(exc) from exc
     try:
         cfg = zernio.save_config(key)
-    except RuntimeError as exc:
+    except SecretEncryptionError as exc:
         raise HTTPException(status_code=500, detail="密钥加密失败，保存配置失败，请重试") from exc
     note = "已保存到文件，但当前进程用的是环境变量 ZERNIO_API_KEY" if cfg.source == "env" else None
     return {
@@ -601,7 +602,7 @@ async def put_youtube_client(body: YoutubeClientBody):
         return yt.save_client(body.client_json)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    except RuntimeError as exc:
+    except SecretEncryptionError as exc:
         # DPAPI encrypt failure (fail-closed): safe detail, never the secret.
         raise HTTPException(status_code=500, detail="密钥加密失败，保存配置失败，请重试") from exc
 
@@ -636,7 +637,7 @@ async def youtube_oauth_callback(state: str = "", code: str = "", error: str = "
 
     try:
         err = yt.finish_connect(state, code, error)
-    except RuntimeError:
+    except SecretEncryptionError:
         # DPAPI encrypt failure on save (fail-closed): same HTML error page
         # shape as other connect failures, safe detail only.
         return HTMLResponse(
@@ -760,7 +761,7 @@ async def put_cover_config(body: CoverConfigBody):
             allow_send_frame=body.allow_send_frame,
             mode=body.mode,
         )
-    except RuntimeError as exc:
+    except SecretEncryptionError as exc:
         raise HTTPException(status_code=500, detail="密钥加密失败，保存配置失败，请重试") from exc
     payload = {"ok": True, **cfg.public()}
     if cfg.source == "env":
