@@ -752,36 +752,38 @@ async def update_settings(settings: DesktopSettings):
         except Exception:  # noqa: BLE001 - best-effort preserve; write below still validates
             pass
         config = get_desktop_config()
-        
-        # 更新配置
-        config.debug_mode = settings.basic.debug_mode
-        config.host = settings.service.host
-        config.port = settings.service.port
-        config.max_memory_usage = settings.service.max_memory_usage
-        
-        # 更新API设置
-        config.dashscope_api_key = settings.api.api_keys.dashscope
-        config.openai_api_key = settings.api.api_keys.openai
-        config.gemini_api_key = settings.api.api_keys.gemini
-        config.siliconflow_api_key = settings.api.api_keys.siliconflow
-        config.default_model = settings.api.api_model
-        config.max_tokens = settings.api.api_max_tokens
-        config.timeout = settings.api.api_timeout
-        
-        # 更新处理设置
-        config.chunk_size = settings.processing.processing_chunk_size
-        config.min_score_threshold = settings.processing.processing_min_score
-        config.max_clips_per_collection = settings.processing.processing_max_clips
-        config.max_retries = settings.processing.processing_max_retries
-        
-        # 更新日志设置
-        config.log_level = settings.logs.log_level
-        
+
+        # Persist first, apply in-memory only after the write succeeds: the
+        # settings.json payload serializes from `settings`, not `config`, so
+        # a failed atomic write / encryption leaves the in-memory singleton
+        # untouched instead of silently reflecting an unsaved payload.
+        new_values = {
+            "debug_mode": settings.basic.debug_mode,
+            "host": settings.service.host,
+            "port": settings.service.port,
+            "max_memory_usage": settings.service.max_memory_usage,
+            "dashscope_api_key": settings.api.api_keys.dashscope,
+            "openai_api_key": settings.api.api_keys.openai,
+            "gemini_api_key": settings.api.api_keys.gemini,
+            "siliconflow_api_key": settings.api.api_keys.siliconflow,
+            "default_model": settings.api.api_model,
+            "max_tokens": settings.api.api_max_tokens,
+            "timeout": settings.api.api_timeout,
+            "chunk_size": settings.processing.processing_chunk_size,
+            "min_score_threshold": settings.processing.processing_min_score,
+            "max_clips_per_collection": settings.processing.processing_max_clips,
+            "max_retries": settings.processing.processing_max_retries,
+            "log_level": settings.logs.log_level,
+        }
+
         # 保存设置到文件 (atomic: a failed write must not truncate the old file)
         settings_file = config.paths.data_dir / "settings.json"
         settings_file.parent.mkdir(parents=True, exist_ok=True)
         from backend.core.secret_store import encrypt_settings_payload
         ai_models._atomic_write_json(settings_file, encrypt_settings_payload(settings.dict()))
+
+        for _attr, _value in new_values.items():
+            setattr(config, _attr, _value)
 
         # 让本进程的 LLM 管理器立刻切到新 provider / base_url / 模型（worker 进程靠 mtime 自动重载）
         try:

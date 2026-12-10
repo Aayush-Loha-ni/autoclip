@@ -52,9 +52,15 @@ _EXTERNAL_CSS_REF_RE = re.compile(
     r'|url\(\s*[\'"]?\s*(?:https?:)?//)', re.IGNORECASE)
 # String-form absolute @import ("/abs.css"); the protocol-relative string
 # form ('//host/x.css') is already covered by _EXTERNAL_CSS_REF_RE above.
-_ABSOLUTE_CSS_IMPORT_RE = re.compile(r"@import\s+['\"]/(?![/])", re.IGNORECASE)
-# Protocol-relative src=/href= refs in HTML (no scheme for _EXTERNAL_URL_RE).
-_PROTOCOL_RELATIVE_ATTR_RE = re.compile(r"\b(?:src|href)\s*=\s*['\"]?\s*//", re.IGNORECASE)
+# \s* (not \s+): browsers tokenize `@import"/x.css";` as a valid import too.
+_ABSOLUTE_CSS_IMPORT_RE = re.compile(r"@import\s*['\"]/(?![/])", re.IGNORECASE)
+# Root-relative url(/...) inside an @import (relative url(../x) stays allowed).
+_ROOT_RELATIVE_IMPORT_URL_RE = re.compile(
+    r"@import[^;]*url\(\s*['\"]?\s*/", re.IGNORECASE)
+# Protocol-relative src=/href=/srcset=/poster=/action=/data= refs in HTML
+# (no scheme for _EXTERNAL_URL_RE to catch).
+_PROTOCOL_RELATIVE_ATTR_RE = re.compile(
+    r"\b(?:srcset|src|href|poster|action|data)\s*=\s*['\"]?\s*//", re.IGNORECASE)
 
 
 class TemplateRegistryError(RuntimeError):
@@ -134,7 +140,8 @@ def _page_contract(folder: Path) -> None:
     # Main style.css gets the same external-ref scan as extra .css files:
     # protocol-relative and http(s) @import / url(...) refs are forbidden
     # (relative @import "foo.css" stays allowed).
-    if _EXTERNAL_CSS_REF_RE.search(style) or _ABSOLUTE_CSS_IMPORT_RE.search(style):
+    if (_EXTERNAL_CSS_REF_RE.search(style) or _ABSOLUTE_CSS_IMPORT_RE.search(style)
+            or _ROOT_RELATIVE_IMPORT_URL_RE.search(style)):
         raise TemplateRegistryError(f'{folder.name}: style.css 不能引用外部网络资源')
     # Inline handlers are forbidden in the main page too, not just extras.
     if re.search(r'\bon\w+\s*=', html, flags=re.IGNORECASE) or re.search(
@@ -162,11 +169,11 @@ def _page_contract(folder: Path) -> None:
             for token in _FORBIDDEN_SCRIPT_TOKENS:
                 if token in body:
                     raise TemplateRegistryError(f'{folder.name}: {rel_text} 包含禁止的调用 {token}')
-        # Same external-ref scan as main style.css, plus the older
-        # root-relative @import url(/...) check extra files already had.
+        # Same external-ref scan as main style.css (incl. root-relative
+        # @import url(/...)).
         if suffix == '.css' and (_EXTERNAL_CSS_REF_RE.search(content)
                                  or _ABSOLUTE_CSS_IMPORT_RE.search(content)
-                                 or re.search(r'@import[^;]*url\(\s*[\'"]?\s*/', content, flags=re.IGNORECASE)):
+                                 or _ROOT_RELATIVE_IMPORT_URL_RE.search(content)):
             raise TemplateRegistryError(f'{folder.name}: {rel_text} 不能引用外部网络资源')
         if suffix == '.html' and (
                 re.search(r'\bon\w+\s*=', content, flags=re.IGNORECASE)

@@ -1861,15 +1861,21 @@ def test_legacy_put_settings_host_dot_rejected_400_file_unchanged(tmp_path, monk
     settings_file.write_text(json.dumps(settings_api.DesktopSettings().model_dump()), encoding="utf-8")
     before = settings_file.read_bytes()
 
-    def put_payload(host):
+    def put_payload(host, debug_mode=False):
         payload = settings_api.DesktopSettings(
+            basic=settings_api.BasicSettings(debug_mode=debug_mode),
             service=settings_api.ServiceSettings(host=host)).model_dump()
         return client.put("/api/v1/settings/", json=payload)
 
-    resp = put_payload(".")
+    # The rejected PUT also carries a distinctive sibling field (debug_mode
+    # flipped on): neither it nor host may be applied in memory or on disk.
+    config.debug_mode = False
+    resp = put_payload(".", debug_mode=True)
     assert resp.status_code == 400, resp.text
     assert settings_file.read_bytes() == before
     assert config.host == "127.0.0.1"
+    assert config.debug_mode is False
+    assert client.get("/api/v1/settings/").json()["basic"]["debug_mode"] is False
     resp = client.get("/api/v1/settings/")
     assert resp.status_code == 200 and resp.json()["service"]["host"] == "127.0.0.1"
 
@@ -1882,7 +1888,7 @@ def test_legacy_put_settings_host_dot_rejected_400_file_unchanged(tmp_path, monk
     assert client.get("/api/v1/settings/").json()["service"]["host"] == "127.0.0.1"
 
 
-def test_legacy_put_settings_generic_error_no_echo(tmp_path, monkeypatch):
+def test_legacy_put_settings_generic_error_no_echo(tmp_path, monkeypatch, caplog):
     settings_api, _config, client = _legacy_settings_client(tmp_path, monkeypatch)
 
     def boom(*_a, **_k):
@@ -1891,10 +1897,15 @@ def test_legacy_put_settings_generic_error_no_echo(tmp_path, monkeypatch):
     monkeypatch.setattr(settings_api.ai_models, "_atomic_write_json", boom)
     payload = settings_api.DesktopSettings(
         api=settings_api.ApiSettings(api_keys=settings_api.ApiKeys(dashscope="sk-real-secret-123456"))).model_dump()
-    resp = client.put("/api/v1/settings/", json=payload)
+    with caplog.at_level(logging.WARNING, logger="backend.api.v1.settings"):
+        resp = client.put("/api/v1/settings/", json=payload)
     assert resp.status_code == 500, resp.text
     assert "更新设置失败" in resp.text
     assert "secret-value-123" not in resp.text and "unexpected boom" not in resp.text
+    # The log line carries the exception type only — never its message/secret.
+    assert "RuntimeError" in caplog.text
+    assert "secret-value-123" not in caplog.text and "sk-real-secret-123456" not in caplog.text
+    assert "unexpected boom" not in caplog.text
 
 
 def test_cover_whitespace_platform_defaults_bilibili(tmp_path, monkeypatch):
@@ -2031,3 +2042,182 @@ def test_packaging_html_fonts_probe_uses_allsettled_source_level():
     assert "await Promise.allSettled(specs.map(async ([spec, text]) => {" in source
     assert "try { await document.fonts.load(spec, text); } catch (e)" in source
     assert "await document.fonts.ready;" in source
+
+
+def test_packaging_html_fonts_probe_executes_and_resolves_when_a_font_rejects():
+    # QoL-b: execute the verbatim evaluate snippet under Node with a stubbed
+    # document.fonts whose load() rejects for one family (happy-dom would
+    # need the same stub - FontFaceSet.load is not implemented there).
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node unavailable: cannot execute the fonts probe snippet")
+
+    from backend.services.studio import packaging_html as html
+
+    source = Path(html.__file__).read_text(encoding="utf-8")
+    marker = source.index("if (!document.fonts) return;")
+    start = source.rindex("async () => {", 0, marker)
+    end = source.index("}''')", start) + 1
+    snippet = source[start:end]
+    script = (
+        "globalThis.document = { fonts: {\n"
+        "  load: async (spec) => { if (spec.includes('Anton')) throw new Error('missing font'); },\n"
+        "  ready: Promise.resolve(),\n"
+        "}};\n"
+        f"const probe = {snippet};\n"
+        "probe().then(() => console.log('probe-ok'))"
+        ".catch((e) => { console.error(e); process.exit(1); });\n"
+    )
+    proc = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0, proc.stderr
+    assert "probe-ok" in proc.stdout
+
+
+# --------------------------------------------------------- Round 12 --
+def test_registry_root_relative_import_url_and_no_space_imports(tmp_path):
+    from backend.services.studio.templates.registry import TemplateRegistryError, _page_contract
+
+    folder = _minimal_template(tmp_path / "mytpl12")
+
+    # L1: root-relative @import url(/...) rejected in main style.css too
+    # (extra .css already rejected it).
+    for style in ('@import url(/x.css); body{}', '@import url("/x.css"); body{}'):
+        (folder / "style.css").write_text(style, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "style.css" in str(excinfo.value), style
+    # Relative parent + data: refs stay allowed in main style.
+    (folder / "style.css").write_text(
+        '@import url(../fonts/x.css); body{background:url(data:image/png;base64,AAA)}', encoding="utf-8")
+    _page_contract(folder)
+    (folder / "style.css").write_text("body{}", encoding="utf-8")
+
+    # L2: no-space @import forms (browsers tokenize them as valid imports).
+    for style in ('@import"/x.css"; body{}', "@import'//evil.example/x.css'; body{}"):
+        (folder / "style.css").write_text(style, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "style.css" in str(excinfo.value), style
+        (folder / "style.css").write_text("body{}", encoding="utf-8")
+        (folder / "extra.css").write_text(style, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.css" in str(excinfo.value), style
+    (folder / "extra.css").unlink()
+    _page_contract(folder)
+
+
+def test_registry_srcset_poster_and_other_attrs_protocol_relative(tmp_path):
+    from backend.services.studio.templates.registry import TemplateRegistryError, _page_contract
+
+    folder = _minimal_template(tmp_path / "mytpl13")
+    base = '<link href="style.css"><script src="template.js"></script>'
+
+    # L3 main index.html: srcset / poster protocol-relative refs flagged.
+    for snippet in ('<img srcset="//evil.example/x.png 1x">',
+                    '<video poster="//evil.example/x.png"></video>'):
+        (folder / "index.html").write_text(base + snippet, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), snippet
+    # Root-relative srcset stays allowed; https:// srcset is caught by the
+    # external-url scan with the same message (single report, no double).
+    (folder / "index.html").write_text(base + '<img srcset="/local.png 1x">', encoding="utf-8")
+    _page_contract(folder)
+    (folder / "index.html").write_text(
+        base + '<img srcset="https://evil.example/x.png 1x">', encoding="utf-8")
+    with pytest.raises(TemplateRegistryError) as excinfo:
+        _page_contract(folder)
+    assert "index.html" in str(excinfo.value) and "不能引用外部网络资源" in str(excinfo.value)
+    (folder / "index.html").write_text(base, encoding="utf-8")
+    _page_contract(folder)
+
+    # Extra HTML gets the same widened attr scan (incl. action= / data=).
+    for snippet in ('<img srcset="//evil.example/x.png 1x">',
+                    '<video poster="//evil.example/x.png"></video>',
+                    '<form action="//evil.example/x"></form>',
+                    '<object data="//evil.example/x"></object>'):
+        (folder / "extra.html").write_text(snippet, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.html" in str(excinfo.value), snippet
+    (folder / "extra.html").write_text('<img srcset="/local.png 1x">', encoding="utf-8")
+    _page_contract(folder)
+
+
+_LEGACY_PUT_CONFIG_ATTRS = (
+    "debug_mode", "host", "port", "max_memory_usage", "dashscope_api_key",
+    "openai_api_key", "gemini_api_key", "siliconflow_api_key", "default_model",
+    "max_tokens", "timeout", "chunk_size", "min_score_threshold",
+    "max_clips_per_collection", "max_retries", "log_level",
+)
+
+
+def _legacy_put_payload(settings_api):
+    payload_obj = settings_api.DesktopSettings(
+        basic=settings_api.BasicSettings(debug_mode=True),
+        service=settings_api.ServiceSettings(host="0.0.0.0", port=8765),
+        api=settings_api.ApiSettings(
+            api_keys=settings_api.ApiKeys(dashscope="sk-new-secret-123456"),
+            api_model="other-model", api_max_tokens=1234, api_timeout=17),
+        processing=settings_api.ProcessingSettings(processing_chunk_size=6000),
+        logs=settings_api.LogSettings(log_level="DEBUG"),
+    )
+    return payload_obj.model_dump()
+
+
+def test_legacy_put_settings_write_failure_leaves_in_memory_config_unchanged(tmp_path, monkeypatch):
+    settings_api, config, client = _legacy_settings_client(tmp_path, monkeypatch)
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(json.dumps(settings_api.DesktopSettings().model_dump()), encoding="utf-8")
+    before_bytes = settings_file.read_bytes()
+    before = {attr: getattr(config, attr) for attr in _LEGACY_PUT_CONFIG_ATTRS}
+
+    def boom(*_a, **_k):
+        raise RuntimeError("disk full secret-value-123")
+
+    monkeypatch.setattr(settings_api.ai_models, "_atomic_write_json", boom)
+    resp = client.put("/api/v1/settings/", json=_legacy_put_payload(settings_api))
+    assert resp.status_code == 500, resp.text
+    assert "更新设置失败，请重试" in resp.text
+    assert "secret-value-123" not in resp.text
+    assert settings_file.read_bytes() == before_bytes
+    assert {attr: getattr(config, attr) for attr in _LEGACY_PUT_CONFIG_ATTRS} == before
+
+
+def test_legacy_put_settings_success_applies_in_memory_after_write(tmp_path, monkeypatch):
+    settings_api, config, client = _legacy_settings_client(tmp_path, monkeypatch)
+    before = {attr: getattr(config, attr) for attr in _LEGACY_PUT_CONFIG_ATTRS}
+    try:
+        resp = client.put("/api/v1/settings/", json=_legacy_put_payload(settings_api))
+        assert resp.status_code == 200, resp.text
+        assert config.debug_mode is True
+        assert config.host == "0.0.0.0" and config.port == 8765
+        assert config.dashscope_api_key == "sk-new-secret-123456"
+        assert config.default_model == "other-model"
+        assert config.max_tokens == 1234 and config.timeout == 17
+        assert config.chunk_size == 6000 and config.log_level == "DEBUG"
+        assert (tmp_path / "settings.json").is_file()
+        saved = client.get("/api/v1/settings/").json()
+        assert saved["basic"]["debug_mode"] is True and saved["service"]["host"] == "0.0.0.0"
+    finally:
+        for attr, value in before.items():
+            setattr(config, attr, value)
+
+
+def test_cancel_record_route_rejects_traversal_request_id(tmp_path, monkeypatch):
+    _data_env(tmp_path, monkeypatch)
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.api.v1 import publish as publish_api
+
+    app = FastAPI()
+    app.include_router(publish_api.router, prefix="/api/v1")
+    client = TestClient(app, raise_server_exceptions=False)
+    for suffix in ("..%5cevil", "%2e%2e%5cevil", "..%5C..%5cevil"):
+        resp = client.delete(f"/api/v1/publish/upload-post/p1/records/{suffix}")
+        assert resp.status_code == 400, (suffix, resp.text)

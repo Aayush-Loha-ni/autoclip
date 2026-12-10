@@ -53,7 +53,9 @@ def _is_loopback_bind(value: str) -> bool:
     # so AUTOCLIP_HOST=localhost. still classifies as a loopback bind.
     # Degenerate all-dots binds ("." / "..") strip to "" here and classify as
     # enforced-loopback (fail-closed); startup also rejects them via
-    # main.normalize_bind_host.
+    # main.normalize_bind_host, DesktopConfig.host's getter rejects them when
+    # reading AUTOCLIP_HOST, and the host setter / legacy settings PUT reject
+    # them on write (all via desktop_config.normalize_host).
     value = value.strip().lower().rstrip('.')
     if value in LOOPBACK_BINDS:
         return True
