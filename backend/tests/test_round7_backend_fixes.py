@@ -2041,7 +2041,7 @@ def test_packaging_html_fonts_probe_uses_allsettled_source_level():
     source = Path(html.__file__).read_text(encoding="utf-8")
     assert "await Promise.allSettled(specs.map(async ([spec, text]) => {" in source
     assert "try { await document.fonts.load(spec, text); } catch (e)" in source
-    assert "await document.fonts.ready;" in source
+    assert "try { await document.fonts.ready; } catch (e)" in source
 
 
 def test_packaging_html_fonts_probe_executes_and_resolves_when_a_font_rejects():
@@ -2063,15 +2063,33 @@ def test_packaging_html_fonts_probe_executes_and_resolves_when_a_font_rejects():
     end = source.index("}''')", start) + 1
     snippet = source[start:end]
     script = (
+        "globalThis.__loads = [];\n"
         "globalThis.document = { fonts: {\n"
-        "  load: async (spec) => { if (spec.includes('Anton')) throw new Error('missing font'); },\n"
+        "  load: async (spec) => { globalThis.__loads.push(spec); "
+        "if (spec.includes('Anton')) throw new Error('missing font'); },\n"
         "  ready: Promise.resolve(),\n"
+        "}};\n"
+        f"const probe = {snippet};\n"
+        "probe().then(() => { console.log('probe-ok'); "
+        "console.log('anton-loads=' + globalThis.__loads.filter((s) => s.includes('Anton')).length); })"
+        ".catch((e) => { console.error(e); process.exit(1); });\n"
+    )
+    proc = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0, proc.stderr
+    assert "probe-ok" in proc.stdout
+    assert "anton-loads=1" in proc.stdout, proc.stdout
+
+    # document.fonts.ready rejecting must also degrade to probe-ok (L3).
+    ready_script = (
+        "globalThis.document = { fonts: {\n"
+        "  load: async (spec) => {},\n"
+        "  get ready() { return Promise.reject(new Error('ready fail')); },\n"
         "}};\n"
         f"const probe = {snippet};\n"
         "probe().then(() => console.log('probe-ok'))"
         ".catch((e) => { console.error(e); process.exit(1); });\n"
     )
-    proc = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30)
+    proc = subprocess.run([node, "-e", ready_script], capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, proc.stderr
     assert "probe-ok" in proc.stdout
 
@@ -2221,3 +2239,116 @@ def test_cancel_record_route_rejects_traversal_request_id(tmp_path, monkeypatch)
     for suffix in ("..%5cevil", "%2e%2e%5cevil", "..%5C..%5cevil"):
         resp = client.delete(f"/api/v1/publish/upload-post/p1/records/{suffix}")
         assert resp.status_code == 400, (suffix, resp.text)
+
+
+# --------------------------------------------------------- Round 13 --
+def test_registry_protocol_relative_bypasses_srcset_style_meta(tmp_path):
+    from backend.services.studio.templates.registry import TemplateRegistryError, _page_contract
+
+    folder = _minimal_template(tmp_path / "mytpl13x")
+    base = '<link href="style.css"><script src="template.js"></script>'
+    blocked = (
+        '<img srcset="/a.png 1x, //evil.example/y.png 2x">',
+        '<link rel="preload" imagesrcset="//evil.example/x.png">',
+        '<link rel="preload" imagesrcset="/a.png 1x, //evil.example/y.png 2x">',
+        '<meta http-equiv="refresh" content="0;url=//evil.example/x">',
+        '<style>@import "//evil.example/x.css";</style>',
+        '<style>body{background:url(//evil.example/x.png)}</style>',
+        '<div style="background:url(//evil.example/x.png)"></div>',
+    )
+    for snippet in blocked:
+        (folder / "index.html").write_text(base + snippet, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), snippet
+        (folder / "index.html").write_text(base, encoding="utf-8")
+        (folder / "extra.html").write_text(snippet, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.html" in str(excinfo.value), snippet
+    (folder / "extra.html").unlink()
+    # Relative / root-relative / data: refs stay allowed.
+    for snippet in ('<img srcset="/a.png 1x, /b.png 2x">',
+                    '<style>body{background:url(/local.png)}</style>',
+                    '<div style="background:url(data:image/png;base64,AAA)"></div>',
+                    '<div style="background:url(/local.png)"></div>'):
+        (folder / "index.html").write_text(base + snippet, encoding="utf-8")
+        _page_contract(folder)
+    (folder / "index.html").write_text(base, encoding="utf-8")
+    _page_contract(folder)
+
+
+def test_registry_import_comment_between_import_and_string(tmp_path):
+    from backend.services.studio.templates.registry import TemplateRegistryError, _page_contract
+
+    folder = _minimal_template(tmp_path / "mytpl13c")
+    for style in ('@import/*c*/"/x.css"; body{}', "@import/*c*/'//evil.example/x.css'; body{}"):
+        (folder / "style.css").write_text(style, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "style.css" in str(excinfo.value), style
+        (folder / "style.css").write_text("body{}", encoding="utf-8")
+        (folder / "extra.css").write_text(style, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.css" in str(excinfo.value), style
+    (folder / "extra.css").unlink()
+
+
+def test_registry_data_on_attr_allowed_onclick_blocked(tmp_path):
+    from backend.services.studio.templates.registry import TemplateRegistryError, _page_contract
+
+    folder = _minimal_template(tmp_path / "mytpl13h")
+    base = '<link href="style.css"><script src="template.js"></script>'
+    (folder / "index.html").write_text(base + '<div data-on="x"></div>', encoding="utf-8")
+    _page_contract(folder)
+    (folder / "index.html").write_text(base + '<div onclick="x()"></div>', encoding="utf-8")
+    with pytest.raises(TemplateRegistryError):
+        _page_contract(folder)
+
+
+def test_registry_shipped_templates_still_load():
+    from backend.services.studio.templates.registry import ASSET_ROOT, load_directory, load_shipping
+
+    assert load_shipping()
+    assert load_directory(ASSET_ROOT)
+
+
+def test_legacy_put_settings_save_desktop_config_false_rolls_back_memory(tmp_path, monkeypatch):
+    settings_api, config, client = _legacy_settings_client(tmp_path, monkeypatch)
+    before = {attr: getattr(config, attr) for attr in _LEGACY_PUT_CONFIG_ATTRS}
+    try:
+        from backend.core import desktop_config as desktop_config_mod
+
+        monkeypatch.setattr(desktop_config_mod, "save_desktop_config", lambda _cfg: False)
+        resp = client.put("/api/v1/settings/", json=_legacy_put_payload(settings_api))
+        assert resp.status_code == 500, resp.text
+        assert {attr: getattr(config, attr) for attr in _LEGACY_PUT_CONFIG_ATTRS} == before
+    finally:
+        for attr, value in before.items():
+            setattr(config, attr, value)
+
+
+def test_legacy_put_settings_setattr_failure_rolls_back_memory(tmp_path, monkeypatch):
+    settings_api, config, client = _legacy_settings_client(tmp_path, monkeypatch)
+    from backend.core.desktop_config import DesktopConfig
+
+    before = {attr: getattr(config, attr) for attr in _LEGACY_PUT_CONFIG_ATTRS}
+    orig_port = DesktopConfig.port
+
+    def failing_port_setter(self, value):
+        if value == 8765:
+            raise RuntimeError("port setter boom")
+        orig_port.fset(self, value)
+
+    monkeypatch.setattr(DesktopConfig, "port", property(orig_port.fget, failing_port_setter))
+    try:
+        resp = client.put("/api/v1/settings/", json=_legacy_put_payload(settings_api))
+        assert resp.status_code == 500, resp.text
+        assert {attr: getattr(config, attr) for attr in _LEGACY_PUT_CONFIG_ATTRS} == before
+    finally:
+        for attr, value in before.items():
+            try:
+                setattr(config, attr, value)
+            except Exception:
+                pass

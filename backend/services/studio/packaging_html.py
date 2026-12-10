@@ -775,7 +775,7 @@ async def _playwright_frames(template: str, fill: dict, frame_count: int, fps: i
                   await Promise.allSettled(specs.map(async ([spec, text]) => {
                     try { await document.fonts.load(spec, text); } catch (e) { /* best-effort: a missing font must never kill capture */ }
                   }));
-                  await document.fonts.ready;
+                  try { await document.fonts.ready; } catch (e) { /* best-effort: see per-font loads above */ }
                 }''')
                 pages.append(page)
 

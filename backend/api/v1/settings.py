@@ -782,8 +782,30 @@ async def update_settings(settings: DesktopSettings):
         from backend.core.secret_store import encrypt_settings_payload
         ai_models._atomic_write_json(settings_file, encrypt_settings_payload(settings.dict()))
 
-        for _attr, _value in new_values.items():
-            setattr(config, _attr, _value)
+        # Snapshot before applying: on setattr failure or save_desktop_config
+        # returning False, roll memory back to the snapshot so it is never
+        # partial. settings.json is already written at this point, so the
+        # file may be ahead of memory until the next successful save/restart
+        # (GET reads the file when present, so the user still sees the saved
+        # values — coherent).
+        _snapshot = {attr: getattr(config, attr) for attr in new_values}
+        try:
+            for _attr, _value in new_values.items():
+                setattr(config, _attr, _value)
+            # 重要：保存主配置文件，确保API key等关键配置被持久化
+            from backend.core.desktop_config import save_desktop_config
+            _saved = save_desktop_config(config)
+        except Exception:
+            for _attr, _value in _snapshot.items():
+                try:
+                    setattr(config, _attr, _value)
+                except Exception:  # noqa: BLE001 - a failing setter kept its old value
+                    pass
+            raise
+        if not _saved:
+            for _attr, _value in _snapshot.items():
+                setattr(config, _attr, _value)
+            raise HTTPException(status_code=500, detail="保存主配置文件失败")
 
         # 让本进程的 LLM 管理器立刻切到新 provider / base_url / 模型（worker 进程靠 mtime 自动重载）
         try:
@@ -791,11 +813,6 @@ async def update_settings(settings: DesktopSettings):
             get_llm_manager()._reload_if_settings_changed()
         except Exception as e:  # noqa: BLE001
             logger.warning("刷新 LLM 管理器失败（下次调用时会自动重载）: %s", sanitize_exception_text(type(e).__name__))
-        
-        # 重要：保存主配置文件，确保API key等关键配置被持久化
-        from backend.core.desktop_config import save_desktop_config
-        if not save_desktop_config(config):
-            raise HTTPException(status_code=500, detail="保存主配置文件失败")
         
         return {"message": "设置更新成功", "settings_file": str(settings_file)}
 

@@ -530,6 +530,11 @@ jobs:
           git fetch --deepen=50 origin youtube-graft-main
           git merge-base --is-ancestor FETCH_HEAD HEAD
           git push "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:youtube-graft-main
+          # Staging has served its purpose (main now FF'd to the built SHA);
+          # delete it so it does not lag behind main. Next sync recreates it
+          # via the force push above. Best-effort only: the release is already
+          # published, so a failed delete must never fail this step.
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" --delete fork-sync-staging || true
 
       - name: Keep shipped bundles out of the Rust cache
         if: always()

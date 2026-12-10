@@ -53,14 +53,27 @@ _EXTERNAL_CSS_REF_RE = re.compile(
 # String-form absolute @import ("/abs.css"); the protocol-relative string
 # form ('//host/x.css') is already covered by _EXTERNAL_CSS_REF_RE above.
 # \s* (not \s+): browsers tokenize `@import"/x.css";` as a valid import too.
-_ABSOLUTE_CSS_IMPORT_RE = re.compile(r"@import\s*['\"]/(?![/])", re.IGNORECASE)
+_ABSOLUTE_CSS_IMPORT_RE = re.compile(
+    r"@import(?:\s|(?s:/\*.*?\*/))*['\"]/(?![/])", re.IGNORECASE)
 # Root-relative url(/...) inside an @import (relative url(../x) stays allowed).
 _ROOT_RELATIVE_IMPORT_URL_RE = re.compile(
     r"@import[^;]*url\(\s*['\"]?\s*/", re.IGNORECASE)
 # Protocol-relative src=/href=/srcset=/poster=/action=/data= refs in HTML
 # (no scheme for _EXTERNAL_URL_RE to catch).
 _PROTOCOL_RELATIVE_ATTR_RE = re.compile(
-    r"\b(?:srcset|src|href|poster|action|data)\s*=\s*['\"]?\s*//", re.IGNORECASE)
+    r"\b(?:imagesrcset|srcset|src|href|poster|action|data)\s*=\s*['\"]?\s*//", re.IGNORECASE)
+# Later srcset/imagesrcset candidate: <img srcset="/a.png 1x, //evil/y.png 2x">.
+_SRCSET_LATER_CANDIDATE_RE = re.compile(
+    r"\b(?:imagesrcset|srcset)\s*=\s*[\"'][^\"']*,\s*//", re.IGNORECASE)
+# Inline handlers (onclick=...); (?<![\w-]) keeps data-on*= / x-on*= attrs out.
+_INLINE_HANDLER_RE = re.compile(r"(?<![\w-])on\w+\s*=", re.IGNORECASE)
+# <meta http-equiv="refresh" content="0;url=//evil/x">.
+_META_REFRESH_RE = re.compile(
+    r"content\s*=\s*(?:\"[^\"]*?|'[^']*?|[^\s>]*?)url\s*=\s*//", re.IGNORECASE)
+_STYLE_BODY_RE = re.compile(r'<style[^>]*>(.*?)</style>', re.IGNORECASE | re.DOTALL)
+_INLINE_STYLE_ATTR_RE = re.compile(
+    r"(?<![\w-])style\s*=\s*\"([^\"]*)\"|(?<![\w-])style\s*=\s*'([^']*)'",
+    re.IGNORECASE | re.DOTALL)
 
 
 class TemplateRegistryError(RuntimeError):
@@ -103,6 +116,24 @@ def _strip_allowed_xmlns(text: str) -> str:
     return _ALLOWED_XMLNS_RE.sub('', text)
 
 
+def _css_external_ref(text: str) -> bool:
+    return bool(_EXTERNAL_CSS_REF_RE.search(text) or _ABSOLUTE_CSS_IMPORT_RE.search(text)
+                or _ROOT_RELATIVE_IMPORT_URL_RE.search(text))
+
+
+def _inline_css_sources(html_text: str) -> list[str]:
+    sources = list(_STYLE_BODY_RE.findall(html_text))
+    sources += [dq or sq for dq, sq in _INLINE_STYLE_ATTR_RE.findall(html_text)]
+    return sources
+
+
+def _html_external_ref(html_text: str) -> bool:
+    return bool(_PROTOCOL_RELATIVE_ATTR_RE.search(html_text)
+                or _SRCSET_LATER_CANDIDATE_RE.search(html_text)
+                or _META_REFRESH_RE.search(html_text)
+                or any(_css_external_ref(css) for css in _inline_css_sources(html_text)))
+
+
 def _read_yaml(path: Path) -> dict:
     try:
         loaded = yaml.safe_load(path.read_text(encoding='utf-8'))
@@ -140,14 +171,13 @@ def _page_contract(folder: Path) -> None:
     # Main style.css gets the same external-ref scan as extra .css files:
     # protocol-relative and http(s) @import / url(...) refs are forbidden
     # (relative @import "foo.css" stays allowed).
-    if (_EXTERNAL_CSS_REF_RE.search(style) or _ABSOLUTE_CSS_IMPORT_RE.search(style)
-            or _ROOT_RELATIVE_IMPORT_URL_RE.search(style)):
+    if _css_external_ref(style):
         raise TemplateRegistryError(f'{folder.name}: style.css 不能引用外部网络资源')
     # Inline handlers are forbidden in the main page too, not just extras.
-    if re.search(r'\bon\w+\s*=', html, flags=re.IGNORECASE) or re.search(
+    if _INLINE_HANDLER_RE.search(html) or re.search(
             r'javascript\s*:', html, flags=re.IGNORECASE):
         raise TemplateRegistryError(f'{folder.name}: index.html 包含禁止的调用 inline 事件处理器')
-    if _PROTOCOL_RELATIVE_ATTR_RE.search(html):
+    if _html_external_ref(html):
         raise TemplateRegistryError(f'{folder.name}: index.html 不能引用外部网络资源')
     # Extend the same scan to every other .js/.mjs/.html/.css file the template
     # ships (e.g. back.js/back.html): extra files must not smuggle network
@@ -171,15 +201,13 @@ def _page_contract(folder: Path) -> None:
                     raise TemplateRegistryError(f'{folder.name}: {rel_text} 包含禁止的调用 {token}')
         # Same external-ref scan as main style.css (incl. root-relative
         # @import url(/...)).
-        if suffix == '.css' and (_EXTERNAL_CSS_REF_RE.search(content)
-                                 or _ABSOLUTE_CSS_IMPORT_RE.search(content)
-                                 or _ROOT_RELATIVE_IMPORT_URL_RE.search(content)):
+        if suffix == '.css' and _css_external_ref(content):
             raise TemplateRegistryError(f'{folder.name}: {rel_text} 不能引用外部网络资源')
         if suffix == '.html' and (
-                re.search(r'\bon\w+\s*=', content, flags=re.IGNORECASE)
+                _INLINE_HANDLER_RE.search(content)
                 or re.search(r'javascript\s*:', content, flags=re.IGNORECASE)):
             raise TemplateRegistryError(f'{folder.name}: {rel_text} 包含禁止的调用 inline 事件处理器')
-        if suffix == '.html' and _PROTOCOL_RELATIVE_ATTR_RE.search(content):
+        if suffix == '.html' and _html_external_ref(content):
             raise TemplateRegistryError(f'{folder.name}: {rel_text} 不能引用外部网络资源')
         if _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(content)):
             raise TemplateRegistryError(f'{folder.name}: {rel_text} 不能引用外部网络资源')
