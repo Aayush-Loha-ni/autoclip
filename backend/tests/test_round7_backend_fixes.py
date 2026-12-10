@@ -2460,6 +2460,13 @@ def test_legacy_put_settings_false_branch_rollback_setter_failure_continues(tmp_
                 assert getattr(config, attr) == value, attr
         # L3 absent-prior branch: the just-written file is deleted again.
         assert not settings_file.exists()
+        # QoL-c: with the file deleted, GET builds settings from the
+        # (rolled-back) in-memory config, not the rejected payload. Port
+        # keeps its applied value because its rollback setter raised.
+        saved = client.get("/api/v1/settings/").json()
+        assert saved["basic"]["debug_mode"] == before["debug_mode"]
+        assert saved["service"]["host"] == before["host"]
+        assert saved["service"]["port"] == config.port == 8765
     finally:
         # Bypass the still-monkeypatched port property; failures propagate.
         for attr, value in before.items():
@@ -2467,3 +2474,166 @@ def test_legacy_put_settings_false_branch_rollback_setter_failure_continues(tmp_
                 orig_port.fset(config, value)
             else:
                 setattr(config, attr, value)
+
+
+# --------------------------------------------------------- Round 15 --
+def test_registry_entity_encoded_https_blocked_main_and_extra(tmp_path):
+    from backend.services.studio.templates.registry import TemplateRegistryError, _page_contract
+
+    folder = _minimal_template(tmp_path / "mytpl15https")
+    base = '<link href="style.css"><script src="template.js"></script>'
+    blocked = (
+        '<img src="&#104;ttps://evil.example/x.png">',
+        '<img src="https&#58;//evil.example/x.png">',
+        '<script src="&#104;ttps://evil.example/x.js"></script>',
+        '<meta content="0;url=&#104;ttps://evil.example/x">',
+        # Entity-encoded https in a style attr was already caught via the
+        # unescaped CSS scan; keep it pinned.
+        '<div style="background:url(&#104;ttps://evil.example/x.png)"></div>',
+    )
+    for snippet in blocked:
+        (folder / "index.html").write_text(base + snippet, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), snippet
+        assert "不能引用外部网络资源" in str(excinfo.value), snippet
+        (folder / "index.html").write_text(base, encoding="utf-8")
+        (folder / "extra.html").write_text(snippet, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.html" in str(excinfo.value), snippet
+        assert "不能引用外部网络资源" in str(excinfo.value), snippet
+    (folder / "extra.html").unlink()
+    for snippet in ('<img src="/local.png">', '<img src="&#47;local.png">', '<a href="/local">x</a>'):
+        (folder / "index.html").write_text(base + snippet, encoding="utf-8")
+        _page_contract(folder)
+        (folder / "index.html").write_text(base, encoding="utf-8")
+        (folder / "extra.html").write_text(snippet, encoding="utf-8")
+        _page_contract(folder)
+    (folder / "extra.html").unlink()
+    (folder / "index.html").write_text(base, encoding="utf-8")
+    _page_contract(folder)
+
+
+def test_registry_meta_tag_quote_aware_and_refresh_anchor(tmp_path):
+    from backend.services.studio.templates.registry import TemplateRegistryError, _page_contract
+
+    folder = _minimal_template(tmp_path / "mytpl15meta")
+    base = '<link href="style.css"><script src="template.js"></script>'
+    blocked = (
+        '<meta data-x=">" content="0;url=//evil.example/x">',
+        "<meta data-x='>' content=\"0;url=//evil.example/x\">",
+        '<meta content=">;url=//evil.example/x">',
+        # Normal meta refresh still flagged.
+        '<meta http-equiv="refresh" content="0;url=//evil.example/x">',
+    )
+    for snippet in blocked:
+        (folder / "index.html").write_text(base + snippet, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), snippet
+        (folder / "index.html").write_text(base, encoding="utf-8")
+        (folder / "extra.html").write_text(snippet, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.html" in str(excinfo.value), snippet
+    (folder / "extra.html").unlink()
+    # QoL-a: only a real content= anchors a refresh; legit meta tags pass.
+    allowed = (
+        '<meta data-content="0;url=//evil.example/x">',
+        '<meta xcontent="0;url=//evil.example/x">',
+        '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        '<meta name="x" content="a>b">',
+        '<meta content="0;url=/local">',
+    )
+    for snippet in allowed:
+        (folder / "index.html").write_text(base + snippet, encoding="utf-8")
+        _page_contract(folder)
+        (folder / "index.html").write_text(base, encoding="utf-8")
+        (folder / "extra.html").write_text(snippet, encoding="utf-8")
+        _page_contract(folder)
+    (folder / "extra.html").unlink()
+    (folder / "index.html").write_text(base, encoding="utf-8")
+    _page_contract(folder)
+
+
+def test_registry_entity_and_tab_split_javascript_blocked(tmp_path):
+    from backend.services.studio.templates.registry import TemplateRegistryError, _page_contract
+
+    folder = _minimal_template(tmp_path / "mytpl15js")
+    base = '<link href="style.css"><script src="template.js"></script>'
+    blocked = (
+        '<a href="java&#115;cript:alert(1)">x</a>',
+        '<a href="java\tscript:alert(1)">x</a>',
+        '<a href="java\nscript:alert(1)">x</a>',
+        '<a href="java\rscript:alert(1)">x</a>',
+        '<form action="java&#115;cript:alert(1)"><button>x</button></form>',
+    )
+    for snippet in blocked:
+        (folder / "index.html").write_text(base + snippet, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), snippet
+        (folder / "index.html").write_text(base, encoding="utf-8")
+        (folder / "extra.html").write_text(snippet, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.html" in str(excinfo.value), snippet
+    (folder / "extra.html").unlink()
+    for snippet in ('<a href="/local">x</a>', '<a href="local.html">x</a>',
+                    '<a href="#top">x</a>', '<p>javascript is a language</p>'):
+        (folder / "index.html").write_text(base + snippet, encoding="utf-8")
+        _page_contract(folder)
+    (folder / "index.html").write_text(base, encoding="utf-8")
+    _page_contract(folder)
+
+
+def test_atomic_write_bytes_roundtrip_no_temp_leftovers(tmp_path):
+    import os
+
+    from backend.services.publish_common import atomic_write_bytes
+
+    target = tmp_path / "sub" / "data.bin"
+    atomic_write_bytes(target, b"\x00prior\xff")
+    assert target.read_bytes() == b"\x00prior\xff"
+    atomic_write_bytes(target, b"new")
+    assert target.read_bytes() == b"new"
+    assert [p.name for p in target.parent.iterdir()] == ["data.bin"]
+    if os.name != "nt":
+        assert target.stat().st_mode & 0o777 == 0o600
+
+
+def test_legacy_put_settings_rollback_restores_prior_bytes_via_atomic_bytes(tmp_path, monkeypatch):
+    settings_api, config, client = _legacy_settings_client(tmp_path, monkeypatch)
+    from backend.core import desktop_config as desktop_config_mod
+    from backend.services import publish_common
+
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(
+        json.dumps(settings_api.DesktopSettings().model_dump()), encoding="utf-8")
+    prior_bytes = settings_file.read_bytes()
+    before = {attr: getattr(config, attr) for attr in _LEGACY_PUT_CONFIG_ATTRS}
+    real_write = publish_common.atomic_write_bytes
+    calls = []
+
+    def spy(path, payload):
+        calls.append((path, payload))
+        return real_write(path, payload)
+
+    monkeypatch.setattr(publish_common, "atomic_write_bytes", spy)
+    try:
+        monkeypatch.setattr(desktop_config_mod, "save_desktop_config", lambda _cfg: False)
+        resp = client.put("/api/v1/settings/", json=_legacy_put_payload(settings_api))
+        assert resp.status_code == 500, resp.text
+        # Rollback restore goes through the atomic bytes writer exactly once.
+        assert calls == [(settings_file, prior_bytes)]
+        assert settings_file.read_bytes() == prior_bytes
+        assert all(not p.name.endswith(".tmp") for p in tmp_path.iterdir())
+        assert {attr: getattr(config, attr) for attr in _LEGACY_PUT_CONFIG_ATTRS} == before
+        saved = client.get("/api/v1/settings/").json()
+        assert saved["basic"]["debug_mode"] is False
+        assert saved["service"]["host"] == "127.0.0.1" and saved["service"]["port"] == 8000
+    finally:
+        for attr, value in before.items():
+            setattr(config, attr, value)

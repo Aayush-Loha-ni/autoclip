@@ -782,15 +782,16 @@ async def update_settings(settings: DesktopSettings):
         # Capture prior settings.json bytes before overwriting so a rollback
         # can restore the file exactly (None = it did not exist before).
         _prior_settings_bytes = settings_file.read_bytes() if settings_file.exists() else None
+        # Snapshot before writing/applying: on setattr failure or
+        # save_desktop_config returning False, roll memory back to the
+        # snapshot and restore settings.json to its prior bytes (or delete
+        # it if it did not exist before), so file == memory == old values.
+        # GET reads the file when present, so the file must never be ahead
+        # of rolled-back memory. Captured before the write so a failing
+        # getter cannot leave the new file ahead of memory.
+        _snapshot = {attr: getattr(config, attr) for attr in new_values}
         from backend.core.secret_store import encrypt_settings_payload
         ai_models._atomic_write_json(settings_file, encrypt_settings_payload(settings.dict()))
-
-        # Snapshot before applying: on setattr failure or save_desktop_config
-        # returning False, roll memory back to the snapshot and restore
-        # settings.json to its prior bytes (or delete it if it did not exist
-        # before), so file == memory == old values. GET reads the file when
-        # present, so the file must never be ahead of rolled-back memory.
-        _snapshot = {attr: getattr(config, attr) for attr in new_values}
 
         def _rollback_config(snapshot) -> None:
             # Per-attr guarded: a raising setter keeps its applied value and
@@ -807,14 +808,9 @@ async def update_settings(settings: DesktopSettings):
                 if _prior_settings_bytes is None:
                     settings_file.unlink(missing_ok=True)
                 else:
-                    import uuid
+                    from backend.services.publish_common import atomic_write_bytes
 
-                    temp = settings_file.with_suffix('.' + uuid.uuid4().hex + '.tmp')
-                    try:
-                        temp.write_bytes(_prior_settings_bytes)
-                        os.replace(temp, settings_file)
-                    finally:
-                        temp.unlink(missing_ok=True)
+                    atomic_write_bytes(settings_file, _prior_settings_bytes)
             except Exception:  # noqa: BLE001 - best-effort file restore
                 pass
 

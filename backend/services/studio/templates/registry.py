@@ -9,6 +9,7 @@ are logged and skipped so a corrupted download never breaks app startup.
 from __future__ import annotations
 
 import html
+from html import unescape as _html_unescape
 import json
 import logging
 import re
@@ -75,8 +76,8 @@ _INLINE_HANDLER_RE = re.compile(r"(?<![\w-])on\w+\s*=", re.IGNORECASE)
 # any other element cannot false-positive. The refresh URL may itself be
 # quoted: url='//evil/x' or url="//evil/x".
 _META_REFRESH_RE = re.compile(
-    r"content\s*=\s*(?:\"[^\"]*?|'[^']*?|[^\s>]*?)url\s*=\s*[\"']?\s*//", re.IGNORECASE)
-_META_TAG_RE = re.compile(r"<meta\b[^>]*>", re.IGNORECASE)
+    r"(?<![\w-])content\s*=\s*(?:\"[^\"]*?|'[^']*?|[^\s>]*?)url\s*=\s*[\"']?\s*//", re.IGNORECASE)
+_META_TAG_RE = re.compile(r"<meta\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*>", re.IGNORECASE)
 _STYLE_BODY_RE = re.compile(r'<style[^>]*>(.*?)</style>', re.IGNORECASE | re.DOTALL)
 # Unquoted style= runs to whitespace or '>' (third alternative).
 _INLINE_STYLE_ATTR_RE = re.compile(
@@ -151,6 +152,16 @@ def _html_external_ref(html_text: str) -> bool:
     return False
 
 
+def _has_javascript_scheme(html_text: str) -> bool:
+    if re.search(r'javascript\s*:', html_text, flags=re.IGNORECASE):
+        return True
+    # Browsers entity-decode attribute values and strip ASCII tab/newline
+    # before URL scheme parsing, so java&#115;cript: / java<TAB>script:
+    # must not slip past the plain javascript: scan.
+    stripped = html.unescape(html_text).replace('\t', '').replace('\n', '').replace('\r', '')
+    return bool(re.search(r'javascript\s*:', stripped, flags=re.IGNORECASE))
+
+
 def _read_yaml(path: Path) -> dict:
     try:
         loaded = yaml.safe_load(path.read_text(encoding='utf-8'))
@@ -182,8 +193,12 @@ def _page_contract(folder: Path) -> None:
         for token in _FORBIDDEN_SCRIPT_TOKENS:
             if token in body:
                 raise TemplateRegistryError(f'{folder.name}: index.html 内联脚本包含禁止的调用 {token}')
+    # Browsers entity-decode index.html attribute values before fetching, so
+    # an entity-encoded https:// must not bypass the raw-text scan.
     for filename, content in (('index.html', html), ('template.js', script), ('style.css', style)):
-        if _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(content)):
+        if _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(content)) or (
+                filename == 'index.html'
+                and _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(_html_unescape(content)))):
             raise TemplateRegistryError(f'{folder.name}: {filename} 不能引用外部网络资源')
     # Main style.css gets the same external-ref scan as extra .css files:
     # protocol-relative and http(s) @import / url(...) refs are forbidden
@@ -191,8 +206,7 @@ def _page_contract(folder: Path) -> None:
     if _css_external_ref(style):
         raise TemplateRegistryError(f'{folder.name}: style.css 不能引用外部网络资源')
     # Inline handlers are forbidden in the main page too, not just extras.
-    if _INLINE_HANDLER_RE.search(html) or re.search(
-            r'javascript\s*:', html, flags=re.IGNORECASE):
+    if _INLINE_HANDLER_RE.search(html) or _has_javascript_scheme(html):
         raise TemplateRegistryError(f'{folder.name}: index.html 包含禁止的调用 inline 事件处理器')
     if _html_external_ref(html):
         raise TemplateRegistryError(f'{folder.name}: index.html 不能引用外部网络资源')
@@ -222,11 +236,13 @@ def _page_contract(folder: Path) -> None:
             raise TemplateRegistryError(f'{folder.name}: {rel_text} 不能引用外部网络资源')
         if suffix == '.html' and (
                 _INLINE_HANDLER_RE.search(content)
-                or re.search(r'javascript\s*:', content, flags=re.IGNORECASE)):
+                or _has_javascript_scheme(content)):
             raise TemplateRegistryError(f'{folder.name}: {rel_text} 包含禁止的调用 inline 事件处理器')
         if suffix == '.html' and _html_external_ref(content):
             raise TemplateRegistryError(f'{folder.name}: {rel_text} 不能引用外部网络资源')
-        if _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(content)):
+        if _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(content)) or (
+                suffix == '.html'
+                and _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(_html_unescape(content)))):
             raise TemplateRegistryError(f'{folder.name}: {rel_text} 不能引用外部网络资源')
 
 

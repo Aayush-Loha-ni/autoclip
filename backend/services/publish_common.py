@@ -125,6 +125,21 @@ def atomic_write_text(path: Path, text: str, *, encoding: str = "utf-8") -> None
         temp.unlink(missing_ok=True)
 
 
+def atomic_write_bytes(path: Path, payload: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+        _fsync_dir(path.parent)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def publisher_user_agent() -> str:
     version = os.getenv("AUTOCLIP_APP_VERSION", "dev")
     return f"autoclip/{version} (+https://github.com/zhouxiaoka/autoclip)"
