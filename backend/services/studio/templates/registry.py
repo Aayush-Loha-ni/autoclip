@@ -160,7 +160,8 @@ def _url_normalized(text: str) -> str:
     # before resolution, so also scan a normalized copy of each candidate.
     normalized = re.sub(r'[\t\n\r]', '', text)
     normalized = re.sub(r'(["\'])[\x00-\x20]+', r'\1', normalized)
-    return re.sub(r'(url\(\s*)[\x00-\x20]+', r'\1', normalized, flags=re.IGNORECASE)
+    normalized = re.sub(r'(url\(\s*)[\x00-\x20]+', r'\1', normalized, flags=re.IGNORECASE)
+    return re.sub(r'(@import\s*)[\x00-\x20]+', r'\1', normalized, flags=re.IGNORECASE)
 
 
 def _css_external_ref(text: str) -> bool:
@@ -190,8 +191,12 @@ def _html_external_ref(html_text: str) -> bool:
     # and url=&#47;&#47;evil in a meta refresh must not slip past. Unescaping
     # <style> bodies (raw text, not entity-decoded by browsers) can only add
     # false positives; the shipped templates are verified to still load.
-    for text in (html_text, html.unescape(html_text)):
-        if (_PROTOCOL_RELATIVE_ATTR_RE.search(text)
+    # WHATWG URL parsing strips TAB/LF/CR and leading C0/space from attr
+    # values (ht<TAB>tps://, /<TAB>/evil), so scan a normalized copy too.
+    unescaped = html.unescape(html_text)
+    for text in (html_text, unescaped, _url_normalized(unescaped)):
+        if (_EXTERNAL_URL_RE.search(_strip_allowed_xmlns(text))
+                or _PROTOCOL_RELATIVE_ATTR_RE.search(text)
                 or _SRCSET_LATER_CANDIDATE_RE.search(text)
                 or any(_META_REFRESH_RE.search(tag) for tag in _META_TAG_RE.findall(text))
                 or any(_css_external_ref(css) for css in _inline_css_sources(text))):
@@ -245,7 +250,9 @@ def _page_contract(folder: Path) -> None:
     for filename, content in (('index.html', html), ('template.js', script), ('style.css', style)):
         if _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(content)) or (
                 filename == 'index.html'
-                and _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(_html_unescape(content)))):
+                and (_EXTERNAL_URL_RE.search(_strip_allowed_xmlns(_html_unescape(content)))
+                     or _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(
+                         _url_normalized(_html_unescape(content)))))):
             raise TemplateRegistryError(f'{folder.name}: {filename} 不能引用外部网络资源')
     # Main style.css gets the same external-ref scan as extra .css files:
     # protocol-relative and http(s) @import / url(...) refs are forbidden
@@ -289,7 +296,9 @@ def _page_contract(folder: Path) -> None:
             raise TemplateRegistryError(f'{folder.name}: {rel_text} 不能引用外部网络资源')
         if _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(content)) or (
                 suffix == '.html'
-                and _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(_html_unescape(content)))):
+                and (_EXTERNAL_URL_RE.search(_strip_allowed_xmlns(_html_unescape(content)))
+                     or _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(
+                         _url_normalized(_html_unescape(content)))))):
             raise TemplateRegistryError(f'{folder.name}: {rel_text} 不能引用外部网络资源')
 
 

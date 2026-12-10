@@ -2859,6 +2859,7 @@ def test_legacy_put_settings_file_restore_failure_warns_type_only(tmp_path, monk
         assert resp.status_code == 500, resp.text
         assert "保存主配置文件失败" in resp.text
         assert "settings rollback file restore failed" in caplog.text
+        assert "settings rollback file restore failed: settings_file (RuntimeError)" in caplog.text
         assert "RuntimeError" in caplog.text
         assert "secret-restore-123" not in caplog.text and "secret-restore-123" not in resp.text
         assert {attr: getattr(config, attr) for attr in _LEGACY_PUT_CONFIG_ATTRS} == before
@@ -2911,6 +2912,9 @@ def test_registry_css_line_continuation_blocked_and_legit(tmp_path):
         'body{background:url("/\\\r\n/evil.example/x.png")}',
         'body{background:url(/\\\n/evil.example/x.png)}',
         'body{background:url(/\\\r\n/evil.example/x.png)}',
+        '@import "/\\\n/evil.example/x.css";',
+        'body{background:url("/\\\r/evil.example/x.png")}',
+        'body{background:url("/\\\f/evil.example/x.png")}',
     )
     for form in blocked:
         assert _css_external_ref(form), form
@@ -2947,6 +2951,10 @@ def test_registry_url_normalization_blocked_and_legit(tmp_path):
         '@import"ht\ttps://evil.example/x.css";',
         'body{background:url("\x01//evil.example/x.png")}',
         '@import" \x02 https://evil.example/x.css";',
+        'body{background:url( \x02https://evil.example/x.png)}',
+        'body{background:url("\x01\x02//evil.example/x.png")}',
+        'body{background:url(\t"https://evil.example/x.png")}',
+        '@import \x01"/abs.css";',
     )
     for form in blocked:
         assert _css_external_ref(form), repr(form)
@@ -2972,4 +2980,42 @@ def test_registry_url_normalization_blocked_and_legit(tmp_path):
         (folder / "style.css").write_text(form, encoding="utf-8")
         _page_contract(folder)
         (folder / "style.css").write_text("body{}", encoding="utf-8")
+    _page_contract(folder)
+
+
+# --------------------------------------------------------- Round 18 --
+def test_registry_html_attr_url_normalization_blocked_and_legit(tmp_path):
+    from backend.services.studio.templates.registry import TemplateRegistryError, _page_contract
+
+    folder = _minimal_template(tmp_path / "mytpl18attr")
+    base = '<link href="style.css"><script src="template.js"></script>'
+    blocked = (
+        '<link href="ht\ttps://evil.example/x.css">',
+        '<link href="/\t/evil.example/x.css">',
+        '<img src="/\t/evil.example/x.png">',
+        '<script src="ht\ttps://evil.example/x.js"></script>',
+        '<script src="/\t/evil.example/x.js"></script>',
+        '<img srcset="/a.png 1x, /\t/evil.example/y.png 2x">',
+        '<meta http-equiv="refresh" content="0;url=/\t/evil.example/x">',
+        '<meta http-equiv="refresh" content="0;u\trl=//evil.example/x">',
+    )
+    for snippet in blocked:
+        (folder / "index.html").write_text(base + snippet, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), repr(snippet)
+        (folder / "index.html").write_text(base, encoding="utf-8")
+        (folder / "extra.html").write_text(snippet, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.html" in str(excinfo.value), repr(snippet)
+    (folder / "extra.html").unlink()
+    for snippet in ('<link href="/local/path">',
+                    '<a href="#anchor">x</a>',
+                    '<img src="data:image/png;base64,AAA">',
+                    '<img srcset="/local.png 1x">',
+                    '<img srcset="local.png 1x, /b.png 2x">'):
+        (folder / "index.html").write_text(base + snippet, encoding="utf-8")
+        _page_contract(folder)
+    (folder / "index.html").write_text(base, encoding="utf-8")
     _page_contract(folder)
