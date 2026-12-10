@@ -35,7 +35,7 @@ from backend.services.publish_common import (
     resolve_schedule_zone,
     safe_record_segment,
     tz_database_present,
-    validate_safe_segment,
+    validate_record_lookup_id,
     write_secret_json,
 )
 
@@ -533,6 +533,8 @@ def upload_cover(
         params={"ts": int(time.time() * 1000)},
         data={"csrf": parsed["bili_jct"], "cover": data_uri},
         timeout=60,
+        # Cookie header must not follow a redirect to another host.
+        allow_redirects=False,
     )
     result = _json_body(resp, "上传封面")
     if result.get("code") != 0:
@@ -639,8 +641,12 @@ def _upload_via_line(
                 },
                 data=blob,
                 timeout=120,
+                # X-Upos-Auth must not follow a redirect to another host.
+                allow_redirects=False,
             )
             text = (put.text or "").strip()
+            if 300 <= put.status_code < 400:
+                raise BilibiliError(f"分片上传失败（HTTP {put.status_code}）")
             if put.status_code == 401:
                 raise BilibiliError("B 站登录状态已过期，请重新扫码登录或更新 Cookie。", 401)
             if put.status_code in (403, 412):
@@ -855,10 +861,12 @@ def publish_clip(req: BilibiliPublishRequest, session: requests.Session | None =
 
 def cancel_record(project_id: str, request_id: str, session: requests.Session | None = None) -> dict[str, Any]:
     """取消还没到点的 B 站定时稿。已经公开的不从这里删。"""
-    validate_safe_segment(request_id, label="request_id")
+    # Same mapping as _write_record: traversal rejected, dotted ids resolve
+    # to their mapped file; the remote call uses the record's aid.
+    validate_record_lookup_id(request_id, label="request_id")
     from backend.services.upload_post_publisher import records_dir
 
-    path = records_dir(project_id) / f"{request_id}.json"
+    path = records_dir(project_id) / f"{safe_record_segment(request_id, label='request_id')}.json"
     if not path.exists():
         raise BilibiliError("没有这条发布记录", 404)
     try:

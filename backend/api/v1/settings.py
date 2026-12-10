@@ -727,6 +727,11 @@ async def update_settings(settings: DesktopSettings):
     try:
         # Masked round-trip: GET returns mask_secret() values; a PUT echoing
         # the mask unchanged must not clobber the stored secret with the mask.
+        # Accepted trade-off: a real new key that exactly equals the stored
+        # mask (same first/last 3 chars and length class) is indistinguishable
+        # from a mask echo and is treated as "unchanged" — measure-zero in
+        # practice, and the alternative (storing the mask) would lock the
+        # user out of a working key on every settings save.
         try:
             _stored = await _load_desktop_settings()
             for _field in ApiKeys.model_fields:

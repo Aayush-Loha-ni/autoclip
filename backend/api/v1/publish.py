@@ -751,6 +751,7 @@ async def get_clip_cover(project_id: str, clip_id: str, platform: str = "bilibil
 
 @router.get("/covers/{project_id}/clips/{clip_id}/file")
 async def get_clip_cover_file(project_id: str, clip_id: str, platform: str = "bilibili"):
+    _require_clip_meta(project_id, clip_id)
     platform = cover_svc.normalize_platform(platform)
     path = cover_svc.cover_path(project_id, clip_id, platform)
     if not path.exists() or path.stat().st_size <= 0:

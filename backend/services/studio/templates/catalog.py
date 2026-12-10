@@ -224,6 +224,23 @@ def read_cached_catalog(*, user_root: Path | None = None) -> tuple[CatalogManife
 _cache_write_lock = threading.Lock()
 
 
+def _fsync_dir(directory: Path) -> None:
+    """Best-effort directory fsync so the rename survives power loss (POSIX;
+    Windows has no directory fsync and forbids opening dirs this way)."""
+    if os.name == 'nt':
+        return
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+    except (AttributeError, OSError):
+        return
+    try:
+        os.fsync(fd)
+    except (AttributeError, OSError):
+        pass
+    finally:
+        os.close(fd)
+
+
 def _write_cached_catalog(manifest: CatalogManifest, *, etag: str = '', user_root: Path | None = None) -> None:
     path = _cache_path(user_root)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -238,30 +255,42 @@ def _write_cached_catalog(manifest: CatalogManifest, *, etag: str = '', user_roo
         try:
             tmp.write_text(encoded, encoding='utf-8')
             tmp.replace(path)
+            _fsync_dir(path.parent)
         except Exception:
             tmp.unlink(missing_ok=True)
             raise
 
 
 def _open_with_proxy_fallback(req: urllib.request.Request, *, timeout: float):
+    # Redirects re-validated hop-by-hop (same _validate_public_https_url rules
+    # as the initial URL); catalog mirrors historically need at most 3 hops.
     try:
-        return urllib.request.urlopen(req, timeout=timeout)
+        opener = urllib.request.build_opener(_LimitedRedirectHandler(max_redirects=3))
+        return opener.open(req, timeout=timeout)
     except (urllib.error.URLError, TimeoutError, OSError):
         has_proxy = bool(urllib.request.getproxies()) or any(
             os.environ.get(k) for k in ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY', 'all_proxy')
         )
         if not has_proxy:
             raise
-        direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        direct_opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), _LimitedRedirectHandler(max_redirects=3))
         return direct_opener.open(req, timeout=timeout)
 
 
-def _http_get(url: str, *, headers: dict[str, str] | None = None, timeout: float = CATALOG_TIMEOUT_SEC, max_bytes: int = MAX_CATALOG_BYTES) -> tuple[int, bytes, dict[str, str]]:
-    if not _allowed_url(url):
-        raise TemplateCatalogError('模板目录地址不安全，仅支持 HTTPS')
+def _http_get(url: str, *, headers: dict[str, str] | None = None, timeout: float = CATALOG_TIMEOUT_SEC, max_bytes: int = MAX_CATALOG_BYTES, opener=None) -> tuple[int, bytes, dict[str, str]]:
+    # Same hardening as fetch_remote_media: https-only, literal + DNS-resolved
+    # public-IP check, every redirect hop re-validated. When a proxy env is
+    # present the local DNS check is best-effort only (the proxy resolves
+    # remotely), and the usual DNS-rebinding TOCTOU residual applies.
+    _validate_public_https_url(url)
     req = urllib.request.Request(url, headers={'User-Agent': 'AutoClip-TemplateCatalog/1.0', **(headers or {})})
     try:
-        with _open_with_proxy_fallback(req, timeout=timeout) as resp:
+        if opener is not None:
+            resp_cm = opener.open(req, timeout=timeout)
+        else:
+            resp_cm = _open_with_proxy_fallback(req, timeout=timeout)
+        with resp_cm as resp:
             chunks: list[bytes] = []
             total = 0
             while True:
@@ -318,6 +347,7 @@ class _LimitedRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 _REMOTE_MEDIA_SUFFIX_TYPES = {
+    '.avif': 'image/avif',
     '.webp': 'image/webp',
     '.jpg': 'image/jpeg',
     '.jpeg': 'image/jpeg',

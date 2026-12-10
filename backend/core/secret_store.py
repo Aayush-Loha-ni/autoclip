@@ -73,20 +73,25 @@ def encrypt_secret(value: str) -> str:
         return value
     try:
         return PREFIX + base64.b64encode(dpapi_protect(value.encode("utf-8"))).decode("ascii")
-    except Exception:  # noqa: BLE001 - fall back to plaintext rather than brick saves
-        logger.warning("DPAPI encrypt failed; storing secret plaintext")
-        return value
+    except Exception as exc:  # noqa: BLE001 - fail closed on Windows: never store fallback plaintext
+        raise RuntimeError("DPAPI encrypt failed; refusing to store secret plaintext") from exc
 
 
-def decrypt_secret(value: str) -> str:
+def decrypt_secret(value: str, *, field: str | None = None) -> str:
     if not value or not is_encrypted(value):
         return value or ""
     if not dpapi_available():
+        # Dev pass-through on non-Windows (documented behavior): the stored
+        # ciphertext is returned as-is, so warn instead of silently using it.
+        logger.warning(
+            "DPAPI ciphertext cannot be decrypted on this platform (field=%s); returning ciphertext as-is",
+            field or "unknown",
+        )
         return value
     try:
         return dpapi_unprotect(base64.b64decode(value[len(PREFIX):])).decode("utf-8")
     except Exception:  # noqa: BLE001
-        logger.warning("DPAPI decrypt failed; treating secret as empty")
+        logger.warning("DPAPI decrypt failed (field=%s); treating secret as empty", field or "unknown")
         return ""
 
 
@@ -104,7 +109,7 @@ def decrypt_fields(payload: dict[str, Any], fields: Iterable[str]) -> dict[str, 
     for field in fields:
         value = out.get(field)
         if isinstance(value, str) and value:
-            out[field] = decrypt_secret(value)
+            out[field] = decrypt_secret(value, field=field)
     return out
 
 

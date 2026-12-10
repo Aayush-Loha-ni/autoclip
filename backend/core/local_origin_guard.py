@@ -49,6 +49,9 @@ LOOPBACK_BINDS = {"", "127.0.0.1", "localhost", "::1", "[::1]"}
 
 
 def _is_loopback_bind(value: str) -> bool:
+    # Trailing root dot ("localhost.") names the same host; normalize it away
+    # so AUTOCLIP_HOST=localhost. still classifies as a loopback bind.
+    value = value.strip().lower().rstrip('.')
     if value in LOOPBACK_BINDS:
         return True
     try:
@@ -105,6 +108,20 @@ def _hostname(host: str) -> str:
     return host.rsplit(":", 1)[0] if ":" in host else host
 
 
+def _is_loopback_host(host: str) -> bool:
+    """Enforced-Host acceptance: normalize (lowercase, strip port via
+    _hostname, strip trailing root dot, unwrap brackets) and accept any
+    loopback form the bind classifier accepts — 127.0.0.0/8 addresses,
+    shorthand numerics like 127.1 (inet_aton/getaddrinfo fallback inside
+    _is_loopback_bind), localhost., and ::1. Non-numeric hostnames other
+    than localhost are never resolved, so DNS-rebinding names still fail.
+    """
+    cleaned = _hostname(host).rstrip('.')
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        cleaned = cleaned[1:-1]
+    return _is_loopback_bind(cleaned)
+
+
 def is_same_origin(origin: str, host: str) -> bool:
     """Origin 的 host:port 与请求 Host 一致（Docker 直接访问 :8000 或反代保留 Host 的情况）。"""
     if not origin or not host:
@@ -125,7 +142,7 @@ class LocalOriginGuard:
             return
 
         host = _header(scope, b"host")
-        if self.enforce_local_host and host and _hostname(host) not in LOCAL_HOSTNAMES:
+        if self.enforce_local_host and host and not _is_loopback_host(host):
             await self._reject(scope, receive, send, "host_not_allowed")
             return
 

@@ -63,6 +63,21 @@ def safe_record_segment(value: Any, *, label: str = "id") -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_OID, value))
 
 
+def validate_record_lookup_id(value: Any, *, label: str = "id") -> str:
+    """Route-entry guard for record lookups by server-supplied id.
+
+    Dotted/overlong server ids are legitimate (they map to a safe filename
+    via safe_record_segment), so only traversal-shaped ids are rejected
+    here: path separators, NUL, or a bare ``.``/``..`` segment. Remote
+    calls always use the original id this returns unchanged.
+    """
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"invalid {label}: {value!r}")
+    if "/" in value or "\\" in value or "\0" in value or value.strip() in {".", ".."}:
+        raise ValueError(f"invalid {label}: {value!r}")
+    return value
+
+
 def _fsync_dir(path: Path) -> None:
     if os.name == "nt":
         return

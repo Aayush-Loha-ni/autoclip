@@ -166,6 +166,23 @@ def _coerce_config(data: object) -> YoutubeConfig:
     return YoutubeConfig(**values)
 
 
+def _fsync_dir(directory: Path) -> None:
+    """Best-effort directory fsync so the rename survives power loss (POSIX;
+    Windows has no directory fsync and forbids opening dirs this way)."""
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+    except (AttributeError, OSError):
+        return
+    try:
+        os.fsync(fd)
+    except (AttributeError, OSError):
+        pass
+    finally:
+        os.close(fd)
+
+
 def _write_private(path: Path, data: object) -> None:
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
@@ -178,6 +195,7 @@ def _write_private(path: Path, data: object) -> None:
         except OSError:
             pass
         os.replace(tmp, path)
+        _fsync_dir(path.parent)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise

@@ -42,9 +42,10 @@ from backend.services.publish_common import (
     raise_for_response,
     read_secret_json,
     resolve_schedule_zone,
+    safe_record_segment,
     tz_database_present,
     validate_https_base_url,
-    validate_safe_segment,
+    validate_record_lookup_id,
     write_secret_json,
 )
 from backend.services.upload_post_publisher import (
@@ -752,7 +753,10 @@ def get_post_status(
     session: requests.Session | None = None,
     project_id: str | None = None,
 ) -> dict[str, Any]:
-    validate_safe_segment(post_id, label="post_id")
+    # Original (possibly dotted) post_id goes to the remote query; only the
+    # local record write-back below uses the mapped filename (the record
+    # request_id is f"zernio_{post_id}", mapped by safe_record_segment).
+    validate_record_lookup_id(post_id, label="post_id")
     cfg = _require(config)
     resp = (session or requests.Session()).get(
         f"{cfg.base_url}/posts/{post_id}",
@@ -788,7 +792,7 @@ def get_post_status(
     }
     if project_id:
         from backend.services.upload_post_publisher import records_dir
-        path = records_dir(project_id) / f"zernio_{post_id}.json"
+        path = records_dir(project_id) / f"{safe_record_segment(f'zernio_{post_id}', label='request_id')}.json"
         if path.exists():
             try:
                 record = json.loads(path.read_text(encoding="utf-8"))
@@ -806,7 +810,7 @@ def cancel_post(
     *,
     expected_key_hash: str | None = None,
 ) -> dict[str, Any]:
-    validate_safe_segment(post_id, label="post_id")
+    validate_record_lookup_id(post_id, label="post_id")
     cfg = _require(config)
     if expected_key_hash and cfg.key_fingerprint() != expected_key_hash:
         raise ZernioError(

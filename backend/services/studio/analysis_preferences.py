@@ -4,10 +4,7 @@ Foundation for dual routing. Callers must wire this contract into planning and
 production before exposing a mode selector; this module does not switch routes.
 """
 from backend.core.failure_codes import UserFacingError
-import json
-import os
 import threading
-import uuid
 from pathlib import Path
 from typing import Literal
 
@@ -62,15 +59,11 @@ def load() -> AnalysisPreferences:
 
 
 def _write_json(path: Path, payload: dict) -> None:
+    # Same shape as ai_model_settings._atomic_write_json (indented JSON), so
+    # route through it for file + directory fsync durability.
+    from backend.services import ai_model_settings as ai
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix('.' + uuid.uuid4().hex + '.tmp')
-    try:
-        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-            json.dump(payload, stream, ensure_ascii=False, indent=2)
-        os.replace(temp, path)
-    finally:
-        temp.unlink(missing_ok=True)
+    ai._atomic_write_json(path, payload)
 
 
 def _mirror_into_model_settings(validated: AnalysisPreferences) -> None:

@@ -354,6 +354,23 @@ def path():
     return get_data_directory() / 'ai-model-settings.json'
 
 
+def _fsync_dir(directory) -> None:
+    """Best-effort directory fsync so the rename survives power loss (POSIX;
+    Windows has no directory fsync and forbids opening dirs this way)."""
+    if os.name == 'nt':
+        return
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+    except (AttributeError, OSError):
+        return
+    try:
+        os.fsync(fd)
+    except (AttributeError, OSError):
+        pass
+    finally:
+        os.close(fd)
+
+
 def _atomic_write_json(target, data) -> None:
     temp = target.with_suffix('.' + uuid.uuid4().hex + '.tmp')
     try:
@@ -363,6 +380,7 @@ def _atomic_write_json(target, data) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temp, target)
+        _fsync_dir(target.parent)
     finally:
         temp.unlink(missing_ok=True)
 

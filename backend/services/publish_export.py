@@ -198,8 +198,9 @@ def _load_srt_entries(project_id: str) -> List[Dict[str, Any]]:
     project_dir = get_project_directory(project_id)
     try:
         chunks = load_srt_chunks(project_dir / "metadata")
-    except ValueError:
+    except ValueError as exc:
         # Corrupt manifest: fall back to the source SRT below.
+        logger.warning("字幕清单损坏（%s），改用源字幕文件回退", exc)
         chunks = []
     if chunks:
         return chunks

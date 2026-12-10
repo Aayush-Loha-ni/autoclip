@@ -296,6 +296,13 @@ def _direct_llm_json(prompt: str, data: Any):
     base = str(endpoint["base_url"]).rstrip("/")
     model = str(endpoint["model"])
     api_key = str(endpoint.get("api_key") or "EMPTY")
+    # Connection http_headers (decrypted by load()) merge over the defaults
+    # below; values are secrets and are never logged.
+    extra_headers: dict[str, str] = {}
+    if isinstance(getattr(connection, "http_headers", None), dict):
+        extra_headers.update(
+            {str(k): str(v) for k, v in connection.http_headers.items() if isinstance(v, str)}
+        )
     # Prefer the saved ai-model-settings.json document verbatim: for_editing()
     # can synthesize a cloud default (dashscope) that is not what the user
     # configured locally, which 401s without a cloud key.
@@ -325,13 +332,19 @@ def _direct_llm_json(prompt: str, data: Any):
             from backend.core.secret_store import decrypt_secret
 
             api_key = decrypt_secret(str(file_conn.get("api_key") or "")) or "EMPTY"
+            file_headers = file_conn.get("http_headers")
+            if isinstance(file_headers, dict):
+                extra_headers.update({
+                    str(k): decrypt_secret(v) if isinstance(v, str) else str(v)
+                    for k, v in file_headers.items()
+                })
     except Exception:  # noqa: BLE001 - fall through to the synthesized endpoint
         pass
     if base.endswith("/chat/completions"):
         base = base[: -len("/chat/completions")].rstrip("/")
     try:
         models_req = urllib.request.Request(
-            f"{base}/models", headers={"Authorization": f"Bearer {api_key}"})
+            f"{base}/models", headers={"Authorization": f"Bearer {api_key}", **extra_headers})
         with urllib.request.urlopen(models_req, timeout=5) as resp:  # noqa: S310 - user-configured endpoint
             listed = json.loads(resp.read().decode("utf-8"))
         ids = [m.get("id") for m in (listed.get("data") or []) if isinstance(m, dict) and m.get("id")]
@@ -350,7 +363,7 @@ def _direct_llm_json(prompt: str, data: Any):
     }
     req = urllib.request.Request(
         f"{base}/chat/completions", data=json.dumps(body).encode("utf-8"), method="POST",
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"})
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}", **extra_headers})
     with urllib.request.urlopen(req, timeout=300) as resp:  # noqa: S310 - user-configured endpoint
         payload = json.loads(resp.read().decode("utf-8"))
     return decode_json(payload["choices"][0]["message"]["content"])

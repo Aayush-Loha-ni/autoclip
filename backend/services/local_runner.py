@@ -372,35 +372,62 @@ ProgressFn = Callable[[Dict[str, Any]], None]
 
 def run_pipeline(req: RunRequest, video_in_raw: Path, on_progress: Optional[ProgressFn] = None) -> Dict[str, Any]:
     """同步跑完整条流水线（阻塞）。返回 adapter 的结果 dict（status: succeeded / failed）。"""
-    from backend.services.simple_progress import add_progress_listener, remove_progress_listener
-    from backend.services.simple_pipeline_adapter import SimplePipelineAdapter
-
-    import backend.pipeline.step3_scoring as step3
-    # CLI 显式给的阈值优先于设置页；没给就让 step3 自己读设置页 / 默认值
-    step3.MIN_SCORE_OVERRIDE = float(req.min_score) if req.min_score is not None else None
-
-    srt_in_raw = video_in_raw.parent / "input.srt"
-    srt_arg = str(srt_in_raw) if srt_in_raw.exists() else ""
-
-    listener = None
-    if on_progress:
-        def listener(payload: Dict[str, Any]) -> None:  # noqa: E306
-            if payload.get("project_id") == req.project_id:
-                on_progress(payload)
-        add_progress_listener(listener)
+    # Cross-process admission (same lock the desktop runner holds): a CLI/MCP
+    # run must not race a desktop run of the same project. Non-blocking —
+    # contention is reported as a failed result (existing caller convention)
+    # without touching the other run's DB status.
+    cross_lock = None
+    lock_acquired = False
     try:
-        adapter = SimplePipelineAdapter(req.project_id, task_id=f"cli-{req.project_id[:8]}")
-        result = asyncio.run(adapter.process_project_sync(str(video_in_raw), srt_arg))
-    finally:
-        if listener:
-            remove_progress_listener(listener)
+        from backend.services.studio.store import pipeline_lock
+        cross_lock = pipeline_lock(req.project_id)
+        lock_acquired = bool(cross_lock.acquire(blocking=False))
+    except Exception:  # noqa: BLE001 - e.g. a legacy id the lock path cannot sanitize: run unguarded like the desktop runner
+        logger.warning("跨进程流水线锁不可用: project=%s", req.project_id, exc_info=True)
+        cross_lock = None
+        lock_acquired = False
+    if cross_lock is not None and not lock_acquired:
+        message = "该项目的流水线已在运行（already running），请稍后再试"
+        return {
+            "status": "failed",
+            "project_id": req.project_id,
+            "task_id": f"cli-{req.project_id[:8]}",
+            "error": message,
+            "message": message,
+        }
+    try:
+        from backend.services.simple_progress import add_progress_listener, remove_progress_listener
+        from backend.services.simple_pipeline_adapter import SimplePipelineAdapter
 
-    if req.register_db:
-        if result.get("status") == "succeeded":
-            _set_project_status(req.project_id, "completed")
-        else:
-            _set_project_status(req.project_id, "failed", result.get("error"), result.get("error_code"))
-    return result
+        import backend.pipeline.step3_scoring as step3
+        # CLI 显式给的阈值优先于设置页；没给就让 step3 自己读设置页 / 默认值
+        step3.MIN_SCORE_OVERRIDE = float(req.min_score) if req.min_score is not None else None
+
+        srt_in_raw = video_in_raw.parent / "input.srt"
+        srt_arg = str(srt_in_raw) if srt_in_raw.exists() else ""
+
+        listener = None
+        if on_progress:
+            def listener(payload: Dict[str, Any]) -> None:  # noqa: E306
+                if payload.get("project_id") == req.project_id:
+                    on_progress(payload)
+            add_progress_listener(listener)
+        try:
+            adapter = SimplePipelineAdapter(req.project_id, task_id=f"cli-{req.project_id[:8]}")
+            result = asyncio.run(adapter.process_project_sync(str(video_in_raw), srt_arg))
+        finally:
+            if listener:
+                remove_progress_listener(listener)
+
+        if req.register_db:
+            if result.get("status") == "succeeded":
+                _set_project_status(req.project_id, "completed")
+            else:
+                _set_project_status(req.project_id, "failed", result.get("error"), result.get("error_code"))
+        return result
+    finally:
+        if cross_lock is not None and lock_acquired:
+            cross_lock.release()
 
 
 # ---------------------------------------------------------------- results ---

@@ -310,6 +310,9 @@ def clear_config() -> CoverConfig:
 
 def cover_dir(project_id: str, clip_id: str) -> Path:
     from backend.core.path_utils import get_project_directory
+    # clip_id becomes a path segment here: reject traversal (e.g. "..\\evil")
+    # at the confinement point itself so every caller is covered.
+    validate_safe_segment(clip_id, label="clip_id")
     path = get_project_directory(project_id) / "output" / "covers" / str(clip_id)
     path.mkdir(parents=True, exist_ok=True)
     return path

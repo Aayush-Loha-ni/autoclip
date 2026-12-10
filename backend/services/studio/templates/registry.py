@@ -122,6 +122,26 @@ def _page_contract(folder: Path) -> None:
     for filename, content in (('index.html', html), ('template.js', script), ('style.css', style)):
         if _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(content)):
             raise TemplateRegistryError(f'{folder.name}: {filename} 不能引用外部网络资源')
+    # Extend the same scan to every other .js/.html file the template ships
+    # (e.g. back.js/back.html): extra files must not smuggle network calls or
+    # external URLs past the page contract. _shared/ is shipped-trusted
+    # (served from the app's own assets, never scanned here).
+    for path in sorted(folder.rglob('*')):
+        if not path.is_file() or path.suffix.lower() not in ('.js', '.html'):
+            continue
+        rel = path.relative_to(folder)
+        if '_shared' in rel.parts or rel.as_posix() in PAGE_FILES:
+            continue
+        content = path.read_text(encoding='utf-8', errors='replace')
+        rel_text = rel.as_posix()
+        bodies = [content] if path.suffix.lower() == '.js' else re.findall(
+            r'<script[^>]*>(.*?)</script>', content, flags=re.IGNORECASE | re.DOTALL)
+        for body in bodies:
+            for token in _FORBIDDEN_SCRIPT_TOKENS:
+                if token in body:
+                    raise TemplateRegistryError(f'{folder.name}: {rel_text} 包含禁止的调用 {token}')
+        if _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(content)):
+            raise TemplateRegistryError(f'{folder.name}: {rel_text} 不能引用外部网络资源')
 
 
 def load_folder(folder: Path) -> TemplateSpec:
