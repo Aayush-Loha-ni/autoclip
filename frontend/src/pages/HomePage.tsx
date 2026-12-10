@@ -23,7 +23,7 @@ import { syncFollowingCover } from '../features/settings/modelDefaults'
 import { recommendTimelineReplacement } from '../features/settings/timelineReplacement'
 import { analysisProviderId, listSwitchModelOptions, usableConnectionCount } from '../features/studio/switchModelOptions'
 import { studioApi } from '../features/studio/api'
-import { Btn, Dialog } from '../ui'
+import { Btn, Dialog, Icon } from '../ui'
 import { useSimpleProgressStore } from '../stores/useSimpleProgressStore'
 import { Project, useProjectStore } from '../store/useProjectStore'
 import { useProjectPolling } from '../hooks/useProjectPolling'
@@ -338,12 +338,17 @@ export default function HomePage() {
                   {allVisibleSelected ? t('取消全选') : t('全选')}
                 </label>
                 <Select
+                  className="ac-status-filter-select"
                   placeholder={t("全部状态")}
                   value={statusFilter}
                   onChange={setStatusFilter}
                   variant="borderless"
                   style={{ minWidth: '120px', fontSize: '13px' }}
-                  suffixIcon={<span style={{ color: 'var(--ac-muted)', fontSize: '10px' }}>⌄</span>}
+                  suffixIcon={
+                    <span className="ac-status-filter-caret" aria-hidden="true">
+                      <Icon.ChevronDown size={14} />
+                    </span>
+                  }
                   allowClear
                 >
                   <Option value="all">{t("全部状态")}</Option>
