@@ -2985,6 +2985,8 @@
   "settings.overview.cover_ai": "Copertina · Immagine IA pronta",
   "settings.overview.cover_local_frame": "Copertina · Fotogramma video locale",
   "settings.overview.advanced_custom_models": "Avanzate: personalizza i modelli per fase",
+  "studio.subtitle_mode.keep_original": "Mantieni la riga originale (bilingue)",
+  "studio.subtitle_mode.bilingual_toggle": "Sottotitoli bilingue",
   "选择项目": "Select project",
   "删除 {{count}} 个项目": "Delete {{count}} projects",
   "确定要删除这 {{count}} 个项目吗？": "Delete these {{count}} projects?",

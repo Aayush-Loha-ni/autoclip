@@ -2985,6 +2985,8 @@
   "settings.overview.cover_ai": "تصميم الغلاف · صور الذكاء الاصطناعي جاهزة",
   "settings.overview.cover_local_frame": "تصميم الغلاف · إطار فيديو محلي",
   "settings.overview.advanced_custom_models": "متقدم: تخصيص النماذج لكل خطوة",
+  "studio.subtitle_mode.keep_original": "الاحتفاظ بالنص الأصلي (ترجمة ثنائية اللغة)",
+  "studio.subtitle_mode.bilingual_toggle": "ترجمة ثنائية اللغة",
   "选择项目": "Select project",
   "删除 {{count}} 个项目": "Delete {{count}} projects",
   "确定要删除这 {{count}} 个项目吗？": "Delete these {{count}} projects?",

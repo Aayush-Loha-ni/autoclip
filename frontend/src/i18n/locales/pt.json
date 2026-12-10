@@ -2985,6 +2985,8 @@
   "settings.overview.cover_ai": "Capa · Imagem IA pronta",
   "settings.overview.cover_local_frame": "Capa · Quadro de vídeo local",
   "settings.overview.advanced_custom_models": "Avançado: personalizar modelos por etapa",
+  "studio.subtitle_mode.keep_original": "Manter texto original (bilíngue)",
+  "studio.subtitle_mode.bilingual_toggle": "Legendas bilíngues",
   "选择项目": "Select project",
   "删除 {{count}} 个项目": "Delete {{count}} projects",
   "确定要删除这 {{count}} 个项目吗？": "Delete these {{count}} projects?",

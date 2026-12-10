@@ -2985,6 +2985,8 @@
   "settings.overview.cover_ai": "Cover design · AI image ready",
   "settings.overview.cover_local_frame": "Cover design · Local video frame",
   "settings.overview.advanced_custom_models": "Advanced: customize models per step",
+  "studio.subtitle_mode.keep_original": "Keep original line (bilingual)",
+  "studio.subtitle_mode.bilingual_toggle": "Bilingual captions",
   "选择项目": "Select project",
   "删除 {{count}} 个项目": "Delete {{count}} projects",
   "确定要删除这 {{count}} 个项目吗？": "Delete these {{count}} projects?",

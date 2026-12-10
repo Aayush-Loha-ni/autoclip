@@ -2985,6 +2985,8 @@
   "settings.overview.cover_ai": "サムネイル作成 · AI画像生成対応",
   "settings.overview.cover_local_frame": "サムネイル作成 · ローカル映像フレーム",
   "settings.overview.advanced_custom_models": "詳細設定：各ステップのモデルをカスタマイズ",
+  "studio.subtitle_mode.keep_original": "原文も残す（バイリンガル字幕）",
+  "studio.subtitle_mode.bilingual_toggle": "バイリンガル字幕",
   "选择项目": "Select project",
   "删除 {{count}} 个项目": "Delete {{count}} projects",
   "确定要删除这 {{count}} 个项目吗？": "Delete these {{count}} projects?",

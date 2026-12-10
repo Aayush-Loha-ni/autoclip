@@ -2985,6 +2985,8 @@
   "settings.overview.cover_ai": "Обложка · ИИ-генерация готова",
   "settings.overview.cover_local_frame": "Обложка · Локальный кадр видео",
   "settings.overview.advanced_custom_models": "Расширенные: настроить модели по этапам",
+  "studio.subtitle_mode.keep_original": "Сохранить оригинал (двуязычные субтитры)",
+  "studio.subtitle_mode.bilingual_toggle": "Двуязычные субтитры",
   "选择项目": "Select project",
   "删除 {{count}} 个项目": "Delete {{count}} projects",
   "确定要删除这 {{count}} 个项目吗？": "Delete these {{count}} projects?",
