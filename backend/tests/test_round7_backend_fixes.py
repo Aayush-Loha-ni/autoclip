@@ -3066,6 +3066,9 @@ def test_registry_backslash_and_slashless_attr_blocked_main_and_extra(tmp_path):
         '<img srcset="https:/evil.example/x.png 1x">',
         '<img imagesrcset="https:/evil.example/y.png 2x">',
         '<a href="https:/\tevil.example/x">x</a>',
+        # QoL-b round 21: tab right after the colon, stripped by
+        # _url_normalized before the slash-less scan.
+        '<a href="https:\tevil.example/x">x</a>',
         '<a href="https://evil.example/x">x</a>',
         # Later srcset/imagesrcset candidates and meta refresh,
         # slash-less and single-slash (backslash via the copies).
@@ -3125,13 +3128,14 @@ def test_registry_backslash_css_blocked_main_extra_inline_and_style(tmp_path):
 
     folder = _minimal_template(tmp_path / "mytpl19css")
     base = '<link href="style.css"><script src="template.js"></script>'
+    # Round 21 decode-first: url("\\evil...") forms moved to the allowed
+    # controls below (decoded "\evil" is root-relative/local); the
+    # double-backslash @import forms stay blocked (root-relative import).
     css_forms = (
-        r'body{background:url("\\evil.example/x.png")}',
-        r'body{background:url(\\evil.example/x.png)}',
         r'@import "\\evil.example/x.css";',
         r'@import url("\\evil.example/x.css");',
-        r'@import "\evil.example/x.css";',
         r'body{background:url("https:\\evil.example/x.png")}',
+        r'body{background:url(https:\\evil.example/x.png)}',
         'body{background:url(https:evil.example/x.png)}',
         'body{background:url(https:/evil.example/x.png)}',
         r'body{background:url(https:\evil.example/x.png)}',
@@ -3167,9 +3171,17 @@ def test_registry_backslash_css_blocked_main_extra_inline_and_style(tmp_path):
         assert "index.html" in str(excinfo.value), repr(form)
         (folder / "index.html").write_text(base, encoding="utf-8")
     _page_contract(folder)
+    # Round 21 flips (decode-first bn copies, browser-true): CSS source
+    # "\\evil" decodes to "\evil" -> root-relative "/evil" for url()
+    # (local file, not external), and "\evil" in an @import string
+    # decodes via the \e hex escape to a relative ref. Both were
+    # blocked only by the dropped bn(raw) copy.
     for form in ('body{background:url(/local.png)}',
                  r'body{background:url("\/local.png")}',
                  r'body{background:url(\/local.png)}',
+                 r'body{background:url("\\evil.example/x.png")}',
+                 r'body{background:url(\\evil.example/x.png)}',
+                 r'@import "\evil.example/x.css";',
                  r'body{background:url(images\foo.png)}',
                  r'body{background:url(../fonts\faces.css)}',
                  r'@import "local.css";',
@@ -3224,8 +3236,12 @@ def test_registry_css_escaped_slash_legit_and_blocked_evil(tmp_path):
     base = '<link href="style.css"><script src="template.js"></script>'
     # CSS-escaped "\/" decodes to a single slash: a root-relative
     # url("/local.png") through the escape stays allowed everywhere.
+    # Round 21: CSS source "\\evil" decodes to "\evil" -> "/evil"
+    # root-relative for url() (local, allowed; was blocked only by the
+    # dropped bn(raw) copy -- see the round-21 test for "\\/evil").
     for form in (r'body{background:url("\/local.png")}',
-                 r'body{background:url(\/local.png)}'):
+                 r'body{background:url(\/local.png)}',
+                 r'body{background:url("\\evil.example/x.png")}'):
         assert not _css_external_ref(form), repr(form)
         (folder / "style.css").write_text(form, encoding="utf-8")
         _page_contract(folder)
@@ -3236,10 +3252,10 @@ def test_registry_css_escaped_slash_legit_and_blocked_evil(tmp_path):
         (folder / "index.html").write_text(base + f"<style>{form}</style>", encoding="utf-8")
         _page_contract(folder)
         (folder / "index.html").write_text(base, encoding="utf-8")
-    # Doubled backslashes still flag, and an escaped-slash absolute
-    # @import stays blocked ("/abs.css" semantics unchanged).
-    for form in (r'body{background:url("\\evil.example/x.png")}',
-                 r'@import "\/abs.css";',
+    # An escaped-slash absolute @import stays blocked ("/abs.css"
+    # semantics unchanged). (Round 21: url("\\evil...") moved to the
+    # allowed loop above -- decode-first bn copies.)
+    for form in (r'@import "\/abs.css";',
                  r'@import url(\/abs.css);'):
         assert _css_external_ref(form), repr(form)
         (folder / "style.css").write_text(form, encoding="utf-8")
@@ -3253,4 +3269,68 @@ def test_registry_css_escaped_slash_legit_and_blocked_evil(tmp_path):
             _page_contract(folder)
         assert "index.html" in str(excinfo.value), repr(form)
         (folder / "index.html").write_text(base, encoding="utf-8")
+    _page_contract(folder)
+
+
+# --------------------------------------------------------- Round 21 --
+def test_registry_css_double_backslash_slash_collapse_blocked_all_seats(tmp_path):
+    from backend.services.studio.templates.registry import (
+        TemplateRegistryError, _css_external_ref, _page_contract,
+    )
+
+    folder = _minimal_template(tmp_path / "mytpl21css")
+    base = '<link href="style.css"><script src="template.js"></script>'
+    # L1 pins: CSS source "\\/..." decodes to "\/...", which URL-parses
+    # (backslash as slash for special schemes) to "//host" -- blocked in
+    # ALL FOUR CSS seats. "\\/local.png" is likewise "//local.png".
+    for form in (r'body{background:url("\\/evil.example/x.png")}',
+                 r'body{background:url("\\/local.png")}'):
+        assert _css_external_ref(form), repr(form)
+        (folder / "style.css").write_text(form, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "style.css" in str(excinfo.value), repr(form)
+        assert "不能引用外部网络资源" in str(excinfo.value), repr(form)
+        (folder / "style.css").write_text("body{}", encoding="utf-8")
+        (folder / "extra.css").write_text(form, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.css" in str(excinfo.value), repr(form)
+        (folder / "extra.css").unlink()
+        (folder / "index.html").write_text(base + f"<style>{form}</style>", encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), repr(form)
+        (folder / "index.html").write_text(base, encoding="utf-8")
+        (folder / "index.html").write_text(
+            base + f"<div style='{form}'></div>", encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), repr(form)
+        (folder / "index.html").write_text(base, encoding="utf-8")
+    _page_contract(folder)
+    # Decode-first pins that stay blocked: double-backslash @import
+    # decodes to "\evil..." -> bn "/evil..." root-relative @import;
+    # url(https:\\evil) decodes to "https:\evil" -> bn "https:/evil"
+    # single-slash slash-less scheme.
+    for form in (r'@import "\\evil.example/x.css";',
+                 r'body{background:url(https:\\evil.example/x.png)}'):
+        assert _css_external_ref(form), repr(form)
+        (folder / "style.css").write_text(form, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "style.css" in str(excinfo.value), repr(form)
+        (folder / "style.css").write_text("body{}", encoding="utf-8")
+    # L2: literal NUL probe passes the contract (browsers map NUL to
+    # U+FFFD, a relative ref); a backslash elsewhere in the sheet must
+    # not turn the NUL into "/" via the bn placeholder.
+    nul_probe = ('a{background:url(images\\foo.png)} '
+                 'b{background:url(\x00/evil.example/x.png)}')
+    assert not _css_external_ref(nul_probe), repr(nul_probe)
+    (folder / "style.css").write_text(nul_probe, encoding="utf-8")
+    _page_contract(folder)
+    (folder / "style.css").write_text("body{}", encoding="utf-8")
+    (folder / "extra.css").write_text(nul_probe, encoding="utf-8")
+    _page_contract(folder)
+    (folder / "extra.css").unlink()
     _page_contract(folder)

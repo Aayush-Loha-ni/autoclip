@@ -51,6 +51,9 @@ _ALLOWED_XMLNS_RE = re.compile(r'https?://www\.w3\.org/(2000/svg|1999/xlink)\b',
 # Protocol-relative and http(s) @import / url(...) refs (relative refs stay allowed).
 # Slash-less / single-slash https: refs too ("https:evil/x", "https:/evil/x"):
 # browsers resolve both against an http(s) base (WHATWG special schemes).
+# Bare "https:" with no following host/path chars is not flagged (no host
+# to reach; browsers treat it as invalid/same-page), while single-slash
+# "https:/x" IS flagged conservatively (WHATWG resolves it to https://x).
 _CSS_EXTERNAL_REF_SCHEME = r'(?:https?:)?//|https?:(?:/(?![/])|(?![/\s\"\'\)]))'
 _EXTERNAL_CSS_REF_RE = re.compile(
     r'(?:@import[^;]*(?:url\(\s*[\'"]?\s*(?:' + _CSS_EXTERNAL_REF_SCHEME + r')'
@@ -185,11 +188,15 @@ def _url_normalized(text: str) -> str:
 
 
 def _css_backslash_normalized(text: str) -> str:
-    # Collapse a CSS-escaped "\/" to a single "/" before the blanket
-    # backslash->slash pass, so url("\/local.png") stays single-slash
-    # instead of becoming "//local.png" ("\\/" also ends up "//": the
-    # placeholder step leaves the first backslash to become "/").
-    return text.replace('\\/', '\x00').replace('\\', '/').replace('\x00', '/')
+    # Scanner copy of CSS-DECODED text (see _css_external_ref): browsers
+    # treat backslash as slash for special schemes, so decoded "\/..."
+    # (from source "\\/...") becomes "//..." (protocol-relative) while
+    # decoded "/local" (from source "\/local") stays single-slash -- the
+    # decode already collapsed source "\/", so no placeholder collapse
+    # here (it would wrongly turn decoded "\/evil" into "/evil").
+    # Strip pre-existing NULs first so a literal NUL cannot become "/"
+    # (browsers map NUL to U+FFFD, i.e. relative, not external).
+    return text.replace('\x00', '').replace('\\', '/')
 
 
 def _css_external_ref(text: str) -> bool:
@@ -204,12 +211,16 @@ def _css_external_ref(text: str) -> bool:
 
     if _hit(text) or '\\' not in text:
         return _hit(text)
-    # Browsers treat backslash as slash for special schemes, so also scan
-    # backslash-normalized copies: url("\\evil/x") -> url("//evil/x").
+    # Browsers CSS-decode before URL resolution, and treat backslash as
+    # slash for special schemes, so backslash-normalized copies derive
+    # ONLY from the decoded texts (spec + short): "\\/evil" decodes to
+    # "\/evil" -> "//evil" (blocked), while "\\evil" decodes to "\evil"
+    # -> "/evil" root-relative (allowed for url(), still blocked for
+    # @import by the root-relative import regexes). bn(raw) is dropped:
+    # it would over-block "\\evil" as "//evil".
     unescaped = _css_unescape(text)
     short = _sub_css_escapes(text, _CSS_SHORT_ESCAPE_RE)
     return (_hit(unescaped) or _hit(short)
-            or _hit(_css_backslash_normalized(text))
             or _hit(_css_backslash_normalized(unescaped))
             or _hit(_css_backslash_normalized(short)))
 
