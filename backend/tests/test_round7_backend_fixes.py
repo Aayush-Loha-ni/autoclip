@@ -941,3 +941,410 @@ def test_write_cached_catalog_fsyncs_temp_file(tmp_path, monkeypatch):
     assert calls  # temp file fsynced before replace
     manifest, _meta = catalog.read_cached_catalog(user_root=tmp_path)
     assert manifest is not None and manifest.schema_version == 1
+
+
+# ------------------------------------------------------------- Round 9 ---
+def test_context_route_and_websockets_registered_cover_workers(tmp_path, monkeypatch):
+    import asyncio
+
+    from backend.services.studio import packaging_html as html
+    from backend.services.studio.templates import registry as reg
+
+    tpl = tmp_path / "tpl"
+    tpl.mkdir()
+    (tpl / "index.html").write_text("<html>", encoding="utf-8")
+
+    class FakePage:
+        def __init__(self):
+            self.route_calls = []
+            self.ws_calls = []
+
+        async def route(self, pattern, handler):
+            self.route_calls.append((pattern, handler))
+
+        async def route_web_socket(self, pattern, handler):
+            self.ws_calls.append((pattern, handler))
+
+        async def goto(self, _url):
+            pass
+
+        async def evaluate(self, *_a, **_k):
+            return {}
+
+        async def screenshot(self, **_k):
+            return b"png"
+
+    class FakeContext:
+        def __init__(self):
+            self.route_calls = []
+            self.ws_calls = []
+            self.page = FakePage()
+
+        async def route(self, pattern, handler):
+            self.route_calls.append((pattern, handler))
+
+        async def route_web_socket(self, pattern, handler):
+            self.ws_calls.append((pattern, handler))
+
+        async def new_page(self):
+            return self.page
+
+    context = FakeContext()
+
+    class FakeBrowser:
+        async def new_context(self, **_k):
+            return context
+
+        async def new_page(self):
+            raise AssertionError("context path must not use browser.new_page")
+
+        async def close(self):
+            pass
+
+    class FakeChromium:
+        async def launch(self, **_k):
+            return FakeBrowser()
+
+    class FakePlaywright:
+        chromium = FakeChromium()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    async def fake_capture(_n, _fps, _render, _shoot, out_dir=None):
+        return []
+
+    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: FakePlaywright())
+    monkeypatch.setattr("backend.services.packaging_runtime.launch_kwargs", lambda: {})
+    monkeypatch.setattr(reg, "get", lambda _tid: SimpleNamespace(
+        canvas=SimpleNamespace(overlay_px=(8, 8)), variables=None))
+    monkeypatch.setattr(reg, "resolve_dir", lambda _tid: tpl)
+    monkeypatch.setattr(html, "capture_changed", fake_capture)
+
+    assert asyncio.run(html._playwright_frames("demo", {}, 1, 30)) == []
+    # Context-level route + websockets registered; page route skipped so a
+    # request is never handled twice (context routing covers pages+workers).
+    assert [p for p, _h in context.route_calls] == ["**/*"]
+    assert [p for p, _h in context.ws_calls] == ["**/*"]
+    assert context.page.route_calls == []
+    handler = context.route_calls[0][1]
+
+    class _Route:
+        def __init__(self, url, fail=False):
+            self.request = SimpleNamespace(url=url)
+            self.action = None
+            self._fail = fail
+
+        async def _act(self, name):
+            if self._fail:
+                raise RuntimeError("already handled")
+            self.action = name
+
+        async def continue_(self):
+            await self._act("continue")
+
+        async def abort(self):
+            await self._act("abort")
+
+        async def fulfill(self, **_k):
+            await self._act("fulfill")
+
+    # A worker-origin https fetch hits the same abort; blob/data continue.
+    route = _Route("https://example.com/worker-fetch")
+    asyncio.run(handler(route))
+    assert route.action == "abort"
+    route = _Route("blob:https://example.com/1234")
+    asyncio.run(handler(route))
+    assert route.action == "continue"
+    # Already-handled routes do not raise out of the handler.
+    asyncio.run(handler(_Route("https://example.com/x", fail=True)))
+
+
+def test_round9_dpapi_runtime_error_routes_are_safe_500(tmp_path, monkeypatch):
+    _data_env(tmp_path, monkeypatch)
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.api.v1 import publish as publish_api
+
+    def boom(*_a, **_k):
+        raise RuntimeError("DPAPI encrypt failed secret-value-123")
+
+    app = FastAPI()
+    app.include_router(publish_api.router, prefix="/api/v1")
+    client = TestClient(app, raise_server_exceptions=False)
+
+    def assert_safe_500(resp, secret):
+        assert resp.status_code == 500, resp.text
+        assert "密钥加密失败" in resp.text
+        assert "secret-value-123" not in resp.text and secret not in resp.text
+
+    # PUT /publish/youtube/config
+    monkeypatch.setattr(publish_api.yt, "save_client", boom)
+    assert_safe_500(
+        client.put("/api/v1/publish/youtube/config",
+                   json={"client_json": '{"client_secret":"sk-should-not-leak"}'}),
+        "sk-should-not-leak")
+
+    # GET /publish/youtube/callback (HTML error page, same shape as failures)
+    monkeypatch.setattr(publish_api.yt, "finish_connect", boom)
+    resp = client.get("/api/v1/publish/youtube/callback", params={"state": "s", "code": "c"})
+    assert_safe_500(resp, "secret-value-123")
+    assert "text/html" in resp.headers.get("content-type", "")
+    monkeypatch.setattr(publish_api.yt, "finish_connect", lambda *_a, **_k: None)
+    resp = client.get("/api/v1/publish/youtube/callback", params={"state": "s", "code": "c"})
+    assert resp.status_code == 200 and "已连接" in resp.text
+
+    # GET /publish/bilibili/qr-login/{id} poll: RuntimeError -> safe 500,
+    # while BilibiliError (a RuntimeError subclass) keeps its own mapping.
+    monkeypatch.setattr(publish_api.bili, "poll_qr_login", boom)
+    assert_safe_500(client.get("/api/v1/publish/bilibili/qr-login/abc123"), "secret-value-123")
+
+    def bili_boom(_sid):
+        raise publish_api.bili.BilibiliError("登录状态已过期", 401)
+
+    monkeypatch.setattr(publish_api.bili, "poll_qr_login", bili_boom)
+    assert client.get("/api/v1/publish/bilibili/qr-login/abc123").status_code == 401
+
+    # Remaining publisher config PUTs (round-8 covered ai-models/covers/bilibili).
+    monkeypatch.setattr(publish_api.up, "verify_api_key", lambda _cfg: {"ok": True})
+    monkeypatch.setattr(publish_api.up, "save_config", boom)
+    assert_safe_500(
+        client.put("/api/v1/publish/upload-post/config", json={"api_key": "sk-should-not-leak"}),
+        "sk-should-not-leak")
+
+    monkeypatch.setattr(publish_api.zernio, "verify_api_key",
+                        lambda *_a, **_k: {"accounts": [], "connected_platforms": [], "reconnect_platforms": []})
+    monkeypatch.setattr(publish_api.zernio, "load_config", lambda: SimpleNamespace(base_url="https://x.test"))
+    monkeypatch.setattr(publish_api.zernio, "save_config", boom)
+    assert_safe_500(
+        client.put("/api/v1/publish/zernio/config", json={"api_key": "sk-should-not-leak"}),
+        "sk-should-not-leak")
+
+    monkeypatch.setattr(publish_api.bsky, "verify_credentials",
+                        lambda *_a, **_k: {"handle": "h.bsky.social", "did": "did:plc:x",
+                                           "pds_url": "https://bsky.social"})
+    monkeypatch.setattr(publish_api.bsky, "save_config", boom)
+    assert_safe_500(
+        client.put("/api/v1/publish/bluesky/config",
+                   json={"handle": "h.bsky.social", "app_password": "pw-should-not-leak"}),
+        "pw-should-not-leak")
+
+
+def test_round9_vision_settings_dpapi_runtime_error_is_safe_500(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.api.v1 import studio as studio_api
+    from backend.services.studio import vision_settings as vision
+
+    def boom(*_a, **_k):
+        raise RuntimeError("DPAPI encrypt failed secret-value-123")
+
+    monkeypatch.setattr(vision, "save", boom)
+    app = FastAPI()
+    app.include_router(studio_api.router, prefix="/studio")
+    client = TestClient(app, raise_server_exceptions=False)
+    resp = client.put("/studio/vision-settings", json={
+        "mode": "custom", "base_url": "https://x.test/v1", "model": "m",
+        "api_key": "sk-should-not-leak"})
+    assert resp.status_code == 500
+    assert "密钥加密失败" in resp.text
+    assert "secret-value-123" not in resp.text and "sk-should-not-leak" not in resp.text
+
+
+def test_bilibili_qr_and_verify_disable_redirects_and_3xx_errors(tmp_path, monkeypatch):
+    import time as _time
+
+    _data_env(tmp_path, monkeypatch)
+    from backend.services import bilibili_publisher as bili
+
+    class Sess:
+        def __init__(self, payload, status=200):
+            self.payload = payload
+            self.status_code = status
+            self.gets = []
+
+        def get(self, url, **kw):
+            self.gets.append((url, kw))
+            return _Resp(self.payload, status_code=self.status_code)
+
+    monkeypatch.setattr(bili, "make_qr_data_url", lambda _u: "data:image/png;base64,x")
+    qr_payload = {"code": 0, "data": {"url": "https://passport.bilibili.com/login/scan?x=1",
+                                       "qrcode_key": "k1"}}
+    sess = Sess(qr_payload)
+    assert bili.start_qr_login(session=sess)["session_id"]
+    assert sess.gets[0][1].get("allow_redirects") is False
+    with pytest.raises(bili.BilibiliError):
+        bili.start_qr_login(session=Sess(qr_payload, status=302))
+
+    sid = "round9poll1"
+    bili._qr_sessions[sid] = {"qrcode_key": "k1", "created_at": _time.monotonic()}
+    try:
+        sess = Sess({"code": 0, "data": {"code": 86101}})
+        assert bili.poll_qr_login(sid, session=sess)["status"] == "pending"
+        assert sess.gets[0][1].get("allow_redirects") is False
+        with pytest.raises(bili.BilibiliError):
+            bili.poll_qr_login(sid, session=Sess({"code": 0, "data": {}}, status=302))
+    finally:
+        bili._qr_sessions.pop(sid, None)
+
+    cookie = "SESSDATA=sess; bili_jct=jct; DedeUserID=42"
+    nav_payload = {"code": 0, "data": {"isLogin": True, "uname": "N", "mid": 42}}
+    sess = Sess(nav_payload)
+    assert bili.verify_cookie(cookie, session=sess)["nickname"] == "N"
+    assert sess.gets[0][1].get("allow_redirects") is False
+    with pytest.raises(bili.BilibiliError):
+        bili.verify_cookie(cookie, session=Sess(nav_payload, status=302))
+
+
+def test_redirect_dispatch_through_http_error_302(monkeypatch):
+    import email.message
+    import urllib.request
+
+    from backend.services.studio.templates import catalog
+
+    monkeypatch.setattr(catalog.socket, "getaddrinfo", _public_dns)
+
+    class FakeFP:
+        def read(self):
+            return b""
+
+        def close(self):
+            pass
+
+    class FakeParent:
+        def __init__(self):
+            self.opened = []
+
+        def open(self, req, timeout=None):
+            self.opened.append(req.full_url)
+            return "resp"
+
+    def drive(handler, location, base="https://example.com/dir/start.json"):
+        req = urllib.request.Request(base)
+        req.timeout = 5
+        headers = email.message.Message()
+        headers["Location"] = location
+        return handler.http_error_302(req, FakeFP(), 302, "Found", headers)
+
+    handler = catalog._LimitedRedirectHandler(max_redirects=3)
+    handler.parent = FakeParent()
+    # Relative locations urljoin to the public base and pass.
+    assert drive(handler, "/final.json") == "resp"
+    assert handler.parent.opened[-1] == "https://example.com/final.json"
+    assert drive(handler, "final.json") == "resp"
+    assert handler.parent.opened[-1] == "https://example.com/dir/final.json"
+
+    # Blocked hops never reach the parent opener.
+    for bad in ("//127.0.0.1/x.json", "http://example.com/x.json",
+                "https://2130706433/x.json", "ftp://example.com/x.json"):
+        before = list(handler.parent.opened)
+        assert drive(handler, bad) is None, bad
+        assert handler.parent.opened == before, bad
+
+    # Cap: hop max+1 is blocked.
+    capped = catalog._LimitedRedirectHandler(max_redirects=2)
+    capped.parent = FakeParent()
+    assert drive(capped, "https://example.com/a.json") == "resp"
+    assert drive(capped, "https://example.com/b.json") == "resp"
+    assert drive(capped, "https://example.com/c.json") is None
+    assert len(capped.parent.opened) == 2
+
+
+def test_registry_main_style_and_index_handlers_scanned(tmp_path):
+    from backend.services.studio.templates.registry import (
+        TemplateRegistryError, _page_contract, load_shipping,
+    )
+    from backend.services.studio.templates.spec import HTML_TEMPLATE_IDS
+
+    folder = _minimal_template(tmp_path / "mytpl9")
+    _page_contract(folder)  # clean main files pass
+
+    for style in ('@import url(//evil.example/x.css); body{}',
+                  '@import "http://evil.example/x.css"; body{}',
+                  'body{background:url(//evil.example/x.png)}',
+                  '@import url(http://evil.example/x.css); body{}'):
+        (folder / "style.css").write_text(style, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "style.css" in str(excinfo.value), style
+
+    # Relative @import / url() stay allowed.
+    (folder / "style.css").write_text(
+        '@import "foo.css"; body{background:url(bar.png)}', encoding="utf-8")
+    _page_contract(folder)
+
+    (folder / "style.css").write_text("body{}", encoding="utf-8")
+    (folder / "index.html").write_text(
+        '<link href="style.css"><script src="template.js"></script>'
+        '<button onclick="steal()">x</button>', encoding="utf-8")
+    with pytest.raises(TemplateRegistryError) as excinfo:
+        _page_contract(folder)
+    assert "index.html" in str(excinfo.value)
+    (folder / "index.html").write_text(
+        '<link href="style.css"><script src="template.js"></script>'
+        '<a href="javascript:alert(1)">x</a>', encoding="utf-8")
+    with pytest.raises(TemplateRegistryError):
+        _page_contract(folder)
+    (folder / "index.html").write_text(
+        '<link href="style.css"><script src="template.js"></script>', encoding="utf-8")
+    _page_contract(folder)
+
+    # The full built-in catalog and the shipped templates-catalog still
+    # load under the widened scan.
+    assert set(load_shipping()) == set(HTML_TEMPLATE_IDS)
+    from backend.services.studio.templates.registry import load_directory
+
+    catalog_root = Path(__file__).resolve().parents[2] / "templates-catalog"
+    if catalog_root.is_dir():
+        assert len(load_directory(catalog_root)) >= 30
+
+
+def test_run_pipeline_lock_failure_fails_closed_without_adapter(tmp_path, monkeypatch):
+    _data_env(tmp_path, monkeypatch)
+    from backend.services import local_runner
+
+    ran = []
+
+    class FakeAdapter:
+        def __init__(self, *args, **kwargs):
+            ran.append("init")
+
+        async def process_project_sync(self, video, srt, **kwargs):
+            ran.append("run")
+            return {"status": "succeeded"}
+
+    def boom_lock(_project_id):
+        raise RuntimeError("lock path cannot be sanitized")
+
+    monkeypatch.setattr("backend.services.simple_pipeline_adapter.SimplePipelineAdapter", FakeAdapter)
+    monkeypatch.setattr("backend.services.studio.store.pipeline_lock", boom_lock)
+    req = local_runner.RunRequest(
+        video=tmp_path / "v.mp4", project_id="p-lock-fail-1", register_db=False)
+    result = local_runner.run_pipeline(req, tmp_path / "raw" / "input.mp4")
+    assert result["status"] == "failed"
+    assert "lock unavailable" in result["error"]
+    assert result["project_id"] == "p-lock-fail-1"
+    assert ran == []
+
+
+def test_cover_load_config_decrypts_with_field_label(tmp_path, monkeypatch):
+    _data_env(tmp_path, monkeypatch)
+    from backend.services import ai_model_settings as ai
+    from backend.services import cover
+
+    calls = []
+
+    def fake_decrypt(value, field=None):
+        calls.append((value, field))
+        return " decrypted-key "
+
+    monkeypatch.setattr(ai, "load", lambda: None)
+    monkeypatch.setattr(cover, "decrypt_secret", fake_decrypt)
+    monkeypatch.setattr(cover, "text_model_image_service", lambda: None)
+    cover.load_config()
+    assert calls and calls[0][1] == "api_key"

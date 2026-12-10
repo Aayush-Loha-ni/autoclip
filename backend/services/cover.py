@@ -209,7 +209,7 @@ def load_config() -> CoverConfig:
                 data = loaded
         except (OSError, ValueError) as exc:
             logger.warning("读取 %s 失败: %s", path, exc)
-    file_key = decrypt_secret(str(data.get("api_key") or "").strip()).strip()
+    file_key = decrypt_secret(str(data.get("api_key") or "").strip(), field="api_key").strip()
     source = "file" if (file_key or data) else "none"
     api_key = env_key or file_key
     key_source = "env" if env_key else "own" if file_key else "none"

@@ -339,6 +339,10 @@ async def poll_bilibili_qr_login(session_id: str):
         return await asyncio.to_thread(bili.poll_qr_login, session_id)
     except bili.BilibiliError as e:
         raise _bili_error(e)
+    except RuntimeError as exc:
+        # DPAPI encrypt failure on confirm-save (BilibiliError is a
+        # RuntimeError subclass, handled above): safe detail, no secrets.
+        raise HTTPException(status_code=500, detail="密钥加密失败，保存配置失败，请重试") from exc
 
 
 @router.put("/bilibili/config")
@@ -593,6 +597,9 @@ async def put_youtube_client(body: YoutubeClientBody):
         return yt.save_client(body.client_json)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as exc:
+        # DPAPI encrypt failure (fail-closed): safe detail, never the secret.
+        raise HTTPException(status_code=500, detail="密钥加密失败，保存配置失败，请重试") from exc
 
 
 @router.delete("/youtube/config")
@@ -623,7 +630,14 @@ async def start_youtube_connect(request: Request):
 async def youtube_oauth_callback(state: str = "", code: str = "", error: str = ""):
     import html as _html
 
-    err = yt.finish_connect(state, code, error)
+    try:
+        err = yt.finish_connect(state, code, error)
+    except RuntimeError:
+        # DPAPI encrypt failure on save (fail-closed): same HTML error page
+        # shape as other connect failures, safe detail only.
+        return HTMLResponse(
+            "<html><body><h2>连接失败</h2><p>密钥加密失败，保存配置失败，请重试</p>"
+            "<p>请回到 AutoClip 重新点击连接。</p></body></html>", status_code=500)
     if err:
         return HTMLResponse(
             f"<html><body><h2>连接失败</h2><p>{_html.escape(err)}</p>"

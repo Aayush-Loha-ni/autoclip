@@ -189,6 +189,9 @@ def call(fn, *args, **kwargs):
         if getattr(error, "error_code", None):  # a coded refusal (frontend errorText maps the code)
             raise HTTPException(error.status, {"error_code": error.error_code, "message": str(error)}) from None
         raise HTTPException(409, str(error)) from None
+    except RuntimeError as exc:
+        # DPAPI encrypt failure (fail-closed): safe detail, never the secret.
+        raise HTTPException(500, "密钥加密失败，保存设置失败，请重试") from exc
     except FileNotFoundError as error:
         raise HTTPException(404, str(error)) from None
     except ValueError as error:

@@ -283,6 +283,8 @@ def _open_with_proxy_fallback(req: urllib.request.Request, *, timeout: float):
         )
         if not has_proxy:
             raise
+        # Fresh handler per attempt: the redirect count resets, but hop
+        # validation still applies on every attempt.
         direct_opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({}), _LimitedRedirectHandler(max_redirects=3))
         return direct_opener.open(req, timeout=timeout)
@@ -401,6 +403,8 @@ def fetch_remote_media(
         )
         if not has_proxy or opener is not None:
             raise TemplateCatalogError('无法连接远端模板媒体，请稍后重试') from error
+        # Redirect count resets per attempt (fresh handler); hop validation
+        # still applies on every attempt.
         direct = urllib.request.build_opener(
             urllib.request.ProxyHandler({}), _LimitedRedirectHandler()
         )

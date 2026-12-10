@@ -305,6 +305,7 @@ def start_qr_login(session: requests.Session | None = None) -> dict[str, Any]:
             QR_GENERATE_URL,
             headers={"User-Agent": UA, "Referer": "https://passport.bilibili.com/login"},
             timeout=15,
+            allow_redirects=False,
         )
     except requests.RequestException as exc:
         raise BilibiliError(f"获取 B 站登录二维码失败（{type(exc).__name__}）") from exc
@@ -372,6 +373,7 @@ def poll_qr_login(session_id: str, session: requests.Session | None = None) -> d
             params={"qrcode_key": entry["qrcode_key"]},
             headers={"User-Agent": UA, "Referer": "https://passport.bilibili.com/login"},
             timeout=15,
+            allow_redirects=False,
         )
     except requests.RequestException as exc:
         raise BilibiliError(f"查询扫码状态失败（{type(exc).__name__}）") from exc
@@ -410,6 +412,7 @@ def verify_cookie(raw: str, session: requests.Session | None = None) -> dict[str
         "https://api.bilibili.com/x/web-interface/nav",
         headers=_headers(header, {"Referer": "https://www.bilibili.com/"}),
         timeout=15,
+        allow_redirects=False,
     )
     data = _json_body(resp, "校验 Cookie")
     info = data.get("data") if isinstance(data.get("data"), dict) else {}

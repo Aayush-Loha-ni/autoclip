@@ -624,6 +624,14 @@ def _make_route_handler(shared_dir: Path, template_root: Path | None = None):
         except ValueError:
             return False
 
+    async def _safe(action):
+        # A route already handled (e.g. a second matching handler fired)
+        # raises on a repeat fulfill/continue/abort; that is not an error.
+        try:
+            await action
+        except Exception:  # noqa: BLE001
+            pass
+
     async def _handler(route):
         url = route.request.url
         if '/_shared/' in url:
@@ -631,9 +639,9 @@ def _make_route_handler(shared_dir: Path, template_root: Path | None = None):
             cand = (shared_dir / name).resolve()
             if '/' not in name and '\\' not in name and cand.parent == shared_dir and cand.is_file():
                 ctype = 'text/css' if name.endswith('.css') else 'application/javascript'
-                await route.fulfill(body=cand.read_bytes(), content_type=ctype)
+                await _safe(route.fulfill(body=cand.read_bytes(), content_type=ctype))
             else:
-                await route.abort()
+                await _safe(route.abort())
             return
         scheme = _route_scheme(url)
         if scheme == 'file':
@@ -651,13 +659,13 @@ def _make_route_handler(shared_dir: Path, template_root: Path | None = None):
                 except Exception:  # noqa: BLE001
                     allowed = False
             if allowed:
-                await route.continue_()
+                await _safe(route.continue_())
             else:
-                await route.abort()
+                await _safe(route.abort())
         elif scheme in _ALLOWED_ROUTE_SCHEMES:
-            await route.continue_()
+            await _safe(route.continue_())
         else:
-            await route.abort()
+            await _safe(route.abort())
 
     return _handler
 
@@ -700,12 +708,18 @@ async def _playwright_frames(template: str, fill: dict, frame_count: int, fps: i
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(**launch_kwargs())
         try:
-            # Context-level websocket blocking covers workers; page-level is
-            # kept below as well (harmless). Bundled Playwright BrowserContext
-            # has route_web_socket; fall back to page-only if a version lacks it.
+            # Context-level routing covers pages AND Web Workers (a blob:
+            # worker's fetches never hit a page handler); context-level
+            # websocket blocking likewise. When a context exists the page
+            # handlers are skipped so a route is never handled twice;
+            # page-level registration remains only for the no-context
+            # fallback (browser.new_page creates an implicit context we
+            # cannot reach). Bundled Playwright BrowserContext has
+            # route_web_socket; fall back to page-only if a version lacks it.
             context = None
             if hasattr(browser, 'new_context'):
                 context = await browser.new_context(viewport={'width': width, 'height': height}, device_scale_factor=1)
+                await context.route('**/*', route_handler)
                 await _block_websockets(context)
             pages = []
             for _ordinal in range(min(PAGES, max(1, frame_count))):
@@ -713,7 +727,7 @@ async def _playwright_frames(template: str, fill: dict, frame_count: int, fps: i
                     page = await context.new_page()
                 else:
                     page = await browser.new_page(viewport={'width': width, 'height': height}, device_scale_factor=1)
-                await page.route('**/*', route_handler)
+                    await page.route('**/*', route_handler)
                 await _block_websockets(page)
                 await page.goto(page_url)
                 await page.evaluate('(fill) => window.setData(fill)', effective_fill)

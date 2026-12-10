@@ -122,6 +122,18 @@ def _page_contract(folder: Path) -> None:
     for filename, content in (('index.html', html), ('template.js', script), ('style.css', style)):
         if _EXTERNAL_URL_RE.search(_strip_allowed_xmlns(content)):
             raise TemplateRegistryError(f'{folder.name}: {filename} 不能引用外部网络资源')
+    # Main style.css gets the same external-ref scan as extra .css files:
+    # protocol-relative and http(s) @import / url(...) refs are forbidden
+    # (relative @import "foo.css" stays allowed).
+    if re.search(
+            r'(?:@import[^;]*(?:url\(\s*[\'"]?\s*(?:https?:)?//|[\'"]\s*(?:https?:)?//)'
+            r'|url\(\s*[\'"]?\s*(?:https?:)?//)',
+            style, flags=re.IGNORECASE):
+        raise TemplateRegistryError(f'{folder.name}: style.css 不能引用外部网络资源')
+    # Inline handlers are forbidden in the main page too, not just extras.
+    if re.search(r'\bon\w+\s*=', html, flags=re.IGNORECASE) or re.search(
+            r'javascript\s*:', html, flags=re.IGNORECASE):
+        raise TemplateRegistryError(f'{folder.name}: index.html 包含禁止的调用 inline 事件处理器')
     # Extend the same scan to every other .js/.mjs/.html/.css file the template
     # ships (e.g. back.js/back.html): extra files must not smuggle network
     # calls or external URLs past the page contract. Only the ROOT-level

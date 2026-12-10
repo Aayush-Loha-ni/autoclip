@@ -391,10 +391,16 @@ def run_pipeline(req: RunRequest, video_in_raw: Path, on_progress: Optional[Prog
         from backend.services.studio.store import pipeline_lock
         cross_lock = pipeline_lock(req.project_id)
         lock_acquired = bool(cross_lock.acquire(blocking=False))
-    except Exception:  # noqa: BLE001 - e.g. a legacy id the lock path cannot sanitize: run unguarded like the desktop runner
+    except Exception:  # noqa: BLE001 - fail closed: never run unguarded without the cross-process lock
         logger.warning("跨进程流水线锁不可用: project=%s", req.project_id, exc_info=True)
-        cross_lock = None
-        lock_acquired = False
+        message = "流水线锁不可用（lock unavailable），请稍后再试"
+        return {
+            "status": "failed",
+            "project_id": req.project_id,
+            "task_id": f"cli-{req.project_id[:8]}",
+            "error": message,
+            "message": message,
+        }
     if cross_lock is not None and not lock_acquired:
         message = "该项目的流水线已在运行（already running），请稍后再试"
         return {
