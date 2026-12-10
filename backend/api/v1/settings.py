@@ -800,7 +800,7 @@ async def update_settings(settings: DesktopSettings):
                 try:
                     setattr(config, _attr, _value)
                 except Exception as exc:  # noqa: BLE001 - a failing setter kept its old value
-                    logger.warning("settings rollback field failed: %s",
+                    logger.warning("settings rollback field failed: %s (%s)", _attr,
                                    sanitize_exception_text(type(exc).__name__))
 
         def _restore_settings_file() -> None:
@@ -813,7 +813,7 @@ async def update_settings(settings: DesktopSettings):
 
                     atomic_write_bytes(settings_file, _prior_settings_bytes)
             except Exception as exc:  # noqa: BLE001 - best-effort file restore
-                logger.warning("settings rollback file restore failed: %s",
+                logger.warning("settings rollback file restore failed: settings_file (%s)",
                                sanitize_exception_text(type(exc).__name__))
 
         try:

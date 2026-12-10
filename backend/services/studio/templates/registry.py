@@ -126,18 +126,21 @@ def _strip_allowed_xmlns(text: str) -> str:
     return _ALLOWED_XMLNS_RE.sub('', text)
 
 
-_CSS_ESCAPE_RE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n\f])?|([\s\S]))")
+_CSS_ESCAPE_RE = re.compile(r"\\(?:(\r\n|[\n\r\f])|([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n\f])?|([\s\S]))")
 # Scanner-only stricter variant: also read hex escapes as <=2 digits, so an
 # ambiguous escape such as \2fevil (greedy CSS reads U+02FE) cannot smuggle
 # a //evil ref past the scan. Shipped templates are verified to still load.
-_CSS_SHORT_ESCAPE_RE = re.compile(r"\\(?:([0-9a-fA-F]{1,2})|([\s\S]))")
+_CSS_SHORT_ESCAPE_RE = re.compile(r"\\(?:(\r\n|[\n\r\f])|([0-9a-fA-F]{1,2})|([\s\S]))")
 
 
 def _sub_css_escapes(text: str, pattern: re.Pattern) -> str:
     def _repl(match: re.Match) -> str:
-        hex_part = match.group(1)
+        # CSS line continuation: \<newline> (CRLF as one) decodes to nothing.
+        if match.group(1) is not None:
+            return ""
+        hex_part = match.group(2)
         if hex_part is None:
-            return match.group(2)
+            return match.group(3)
         codepoint = int(hex_part, 16)
         if codepoint == 0 or codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
             return match.group(0)
@@ -152,11 +155,23 @@ def _css_unescape(text: str) -> str:
     return _sub_css_escapes(text, _CSS_ESCAPE_RE)
 
 
+def _url_normalized(text: str) -> str:
+    # WHATWG URL parsing strips all TAB/LF/CR and trims leading C0/space
+    # before resolution, so also scan a normalized copy of each candidate.
+    normalized = re.sub(r'[\t\n\r]', '', text)
+    normalized = re.sub(r'(["\'])[\x00-\x20]+', r'\1', normalized)
+    return re.sub(r'(url\(\s*)[\x00-\x20]+', r'\1', normalized, flags=re.IGNORECASE)
+
+
 def _css_external_ref(text: str) -> bool:
     def _hit(candidate: str) -> bool:
+        normalized = _url_normalized(candidate)
         return bool(_EXTERNAL_CSS_REF_RE.search(candidate)
+                    or _EXTERNAL_CSS_REF_RE.search(normalized)
                     or _ABSOLUTE_CSS_IMPORT_RE.search(candidate)
-                    or _ROOT_RELATIVE_IMPORT_URL_RE.search(candidate))
+                    or _ABSOLUTE_CSS_IMPORT_RE.search(normalized)
+                    or _ROOT_RELATIVE_IMPORT_URL_RE.search(candidate)
+                    or _ROOT_RELATIVE_IMPORT_URL_RE.search(normalized))
 
     if _hit(text) or '\\' not in text:
         return _hit(text)

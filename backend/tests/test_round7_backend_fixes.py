@@ -2815,6 +2815,9 @@ def test_legacy_put_settings_exception_branch_rollback_setter_failure_continues(
         warns = [r for r in caplog.records if "settings rollback field failed" in r.getMessage()]
         assert len(warns) == 2
         assert all("RuntimeError" in r.getMessage() for r in warns)
+        # Round-17 QoL: warnings also name the field that failed to roll back.
+        assert any("debug_mode" in r.getMessage() for r in warns)
+        assert any("log_level" in r.getMessage() for r in warns)
         # debug_mode rollback raised -> keeps its applied value; every other
         # field is restored/unchanged despite the mid-rollback failures
         # (host, applied before the port failure, is restored after the
@@ -2882,3 +2885,91 @@ def test_atomic_write_bytes_fsyncs_temp_before_replace(tmp_path, monkeypatch):
     assert events.index("fsync") < events.index("replace")  # temp fsynced before replace
     assert target.read_bytes() == b"\x00new\xff"
     assert [p.name for p in target.parent.iterdir()] == ["data.bin"]
+
+
+# --------------------------------------------------------- Round 17 --
+def test_registry_css_line_continuation_blocked_and_legit(tmp_path):
+    from backend.services.studio.templates.registry import (
+        _CSS_SHORT_ESCAPE_RE, TemplateRegistryError, _css_external_ref,
+        _css_unescape, _page_contract, _sub_css_escapes,
+    )
+
+    # CSS line continuation: backslash + newline (CRLF as one) vanishes in
+    # both the spec pass and the <=2-hex strict pass.
+    assert _css_unescape("/\\\n/evil") == "//evil"
+    assert _css_unescape("/\\\r\n/evil") == "//evil"
+    assert _css_unescape("/\\\r/evil") == "//evil"
+    assert _css_unescape("/\\\f/evil") == "//evil"
+    assert _sub_css_escapes("/\\\r\n/evil", _CSS_SHORT_ESCAPE_RE) == "//evil"
+    assert _css_unescape("../foo\\\nbar.png") == "../foobar.png"
+    assert _css_unescape("../foo\\\r\nbar.png") == "../foobar.png"
+
+    folder = _minimal_template(tmp_path / "mytpl17cont")
+    base = '<link href="style.css"><script src="template.js"></script>'
+    blocked = (
+        'body{background:url("/\\\n/evil.example/x.png")}',
+        'body{background:url("/\\\r\n/evil.example/x.png")}',
+        'body{background:url(/\\\n/evil.example/x.png)}',
+        'body{background:url(/\\\r\n/evil.example/x.png)}',
+    )
+    for form in blocked:
+        assert _css_external_ref(form), form
+        (folder / "style.css").write_text(form, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "style.css" in str(excinfo.value), form
+        (folder / "style.css").write_text("body{}", encoding="utf-8")
+        (folder / "index.html").write_text(
+            base + '<div style="background:url(/\\\n/evil.example/x.png)"></div>',
+            encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), form
+        (folder / "index.html").write_text(base, encoding="utf-8")
+    for form in ('body{background:url(../foo\\\nbar.png)}',
+                 'body{background:url(../foo\\\r\nbar.png)}'):
+        (folder / "style.css").write_text(form, encoding="utf-8")
+        _page_contract(folder)
+        (folder / "style.css").write_text("body{}", encoding="utf-8")
+    _page_contract(folder)
+
+
+def test_registry_url_normalization_blocked_and_legit(tmp_path):
+    from backend.services.studio.templates.registry import (
+        TemplateRegistryError, _css_external_ref, _page_contract,
+    )
+
+    folder = _minimal_template(tmp_path / "mytpl17norm")
+    base = '<link href="style.css"><script src="template.js"></script>'
+    blocked = (
+        'body{background:url("ht\ttps://evil.example/x.png")}',
+        'body{background:url("/\t/evil.example/x.png")}',
+        '@import"ht\ttps://evil.example/x.css";',
+        'body{background:url("\x01//evil.example/x.png")}',
+        '@import" \x02 https://evil.example/x.css";',
+    )
+    for form in blocked:
+        assert _css_external_ref(form), repr(form)
+        (folder / "style.css").write_text(form, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "style.css" in str(excinfo.value), repr(form)
+        (folder / "style.css").write_text("body{}", encoding="utf-8")
+    # One inline-style form of the same bypasses.
+    (folder / "index.html").write_text(
+        base + "<div style='background:url(\"ht\ttps://evil.example/x.png\")'></div>",
+        encoding="utf-8")
+    with pytest.raises(TemplateRegistryError) as excinfo:
+        _page_contract(folder)
+    assert "index.html" in str(excinfo.value)
+    (folder / "index.html").write_text(base, encoding="utf-8")
+    # Controls: tab inside a relative path strips to a relative ref, quoted
+    # root-relative and data: refs stay allowed.
+    for form in ('body{background:url("../foo\tbar.png")}',
+                 'body{background:url("/local.png")}',
+                 'body{background:url(data:image/png;base64,xx)}'):
+        assert not _css_external_ref(form), repr(form)
+        (folder / "style.css").write_text(form, encoding="utf-8")
+        _page_contract(folder)
+        (folder / "style.css").write_text("body{}", encoding="utf-8")
+    _page_contract(folder)
