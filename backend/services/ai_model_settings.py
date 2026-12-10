@@ -675,6 +675,11 @@ def public(settings: ModelSettings) -> dict:
         else:
             c['has_key'] = bool(key)
             c['api_key_masked'] = mask_secret(key)
+    try:
+        from backend.core.model_router import build_routing_summary
+        value['routing_summary'] = build_routing_summary(settings)
+    except Exception:  # noqa: BLE001 - summary must never break settings GET
+        pass
     return value
 
 
