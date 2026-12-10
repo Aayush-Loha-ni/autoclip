@@ -2426,7 +2426,7 @@ def test_registry_unquoted_entity_meta_quote_bypasses(tmp_path):
     _page_contract(folder)
 
 
-def test_legacy_put_settings_false_branch_rollback_setter_failure_continues(tmp_path, monkeypatch):
+def test_legacy_put_settings_false_branch_rollback_setter_failure_continues(tmp_path, monkeypatch, caplog):
     settings_api, config, client = _legacy_settings_client(tmp_path, monkeypatch)
     from backend.core import desktop_config as desktop_config_mod
     from backend.core.desktop_config import DesktopConfig
@@ -2447,7 +2447,12 @@ def test_legacy_put_settings_false_branch_rollback_setter_failure_continues(tmp_
     monkeypatch.setattr(DesktopConfig, "port", property(orig_port.fget, failing_port_setter))
     monkeypatch.setattr(desktop_config_mod, "save_desktop_config", lambda _cfg: False)
     try:
-        resp = client.put("/api/v1/settings/", json=_legacy_put_payload(settings_api))
+        with caplog.at_level(logging.WARNING, logger="backend.api.v1.settings"):
+            resp = client.put("/api/v1/settings/", json=_legacy_put_payload(settings_api))
+        # L2: rollback setter failure is logged (exception type only, no message).
+        assert "settings rollback field failed" in caplog.text
+        assert "RuntimeError" in caplog.text
+        assert "port rollback boom" not in caplog.text
         # The save-failure 500, not the rollback setter exception.
         assert resp.status_code == 500, resp.text
         assert "保存主配置文件失败" in resp.text
@@ -2637,3 +2642,243 @@ def test_legacy_put_settings_rollback_restores_prior_bytes_via_atomic_bytes(tmp_
     finally:
         for attr, value in before.items():
             setattr(config, attr, value)
+
+
+# --------------------------------------------------------- Round 16 --
+def test_registry_css_escapes_blocked_main_extra_inline_and_style(tmp_path):
+    from backend.services.studio.templates.registry import (
+        TemplateRegistryError, _css_unescape, _page_contract,
+    )
+
+    # _css_unescape pins: \/ -> /, hex + one consumed space, guards.
+    assert _css_unescape(r"\/") == "/"
+    assert _css_unescape(r"\2f x.css") == "/x.css"
+    assert _css_unescape(r"\6c ocal.png") == "local.png"
+    assert _css_unescape(r"\d800 x") == r"\d800 x"
+    assert _css_unescape(r"\110000 x") == r"\110000 x"
+
+    folder = _minimal_template(tmp_path / "mytpl16css")
+    base = '<link href="style.css"><script src="template.js"></script>'
+    css_forms = (
+        r'@import"\/x.css";',
+        r'@import"\2f x.css";',
+        r'body{background:url(\2f\2fevil/x.png)}',
+    )
+    for form in css_forms:
+        # Main style.css.
+        (folder / "style.css").write_text(form, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "style.css" in str(excinfo.value), form
+        (folder / "style.css").write_text("body{}", encoding="utf-8")
+        # Extra .css shipped beside the page files.
+        (folder / "extra.css").write_text(form, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.css" in str(excinfo.value), form
+        (folder / "extra.css").unlink()
+        # <style> body in index.html.
+        (folder / "index.html").write_text(base + f"<style>{form}</style>", encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), form
+        (folder / "index.html").write_text(base, encoding="utf-8")
+    _page_contract(folder)
+
+    inline_forms = (
+        "<div style='@import\"\\/x.css\";'></div>",
+        "<div style='@import\"\\2f x.css\";'></div>",
+        r'<div style="background:url(\2f\2fevil/x.png)"></div>',
+    )
+    for snippet in inline_forms:
+        (folder / "index.html").write_text(base + snippet, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), snippet
+        (folder / "index.html").write_text(base, encoding="utf-8")
+        (folder / "extra.html").write_text(snippet, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.html" in str(excinfo.value), snippet
+    (folder / "extra.html").unlink()
+    (folder / "index.html").write_text(base, encoding="utf-8")
+    _page_contract(folder)
+
+    # Legit escapes decode to harmless relative refs and stay allowed.
+    for form in (r'body{background:url(\6c ocal.png)}',
+                 r'body{background:url(data:image/png;base64,\2f\2f)}',
+                 r'@import"local.css";',
+                 r'body{background:url(local.png)}'):
+        (folder / "style.css").write_text(form, encoding="utf-8")
+        _page_contract(folder)
+        (folder / "style.css").write_text("body{}", encoding="utf-8")
+        (folder / "extra.css").write_text(form, encoding="utf-8")
+        _page_contract(folder)
+    (folder / "extra.css").unlink()
+    for snippet in (r'<div style="background:url(\6c ocal.png)"></div>',
+                    r'<div style="background:url(data:image/png;base64,\2f\2f)"></div>'):
+        (folder / "index.html").write_text(base + snippet, encoding="utf-8")
+        _page_contract(folder)
+    (folder / "index.html").write_text(base, encoding="utf-8")
+    _page_contract(folder)
+
+
+def test_legacy_put_settings_snapshot_failure_never_writes_settings_file(tmp_path, monkeypatch):
+    settings_api, config, client = _legacy_settings_client(tmp_path, monkeypatch)
+    from backend.core.desktop_config import DesktopConfig
+
+    settings_file = tmp_path / "settings.json"
+    orig_port = DesktopConfig.port
+    orig_port.fset(config, 8000)
+    before = {attr: getattr(config, attr) for attr in _LEGACY_PUT_CONFIG_ATTRS}
+    settings_file.write_text(
+        json.dumps(settings_api.DesktopSettings().model_dump()), encoding="utf-8")
+    prior_bytes = settings_file.read_bytes()
+
+    def raising_port_getter(self):
+        raise RuntimeError("port snapshot boom secret-snapshot-123")
+
+    # Snapshot (getattr) raises before the settings.json write below it, so
+    # the write must never happen: existing bytes stay, absent stays absent.
+    monkeypatch.setattr(DesktopConfig, "port", property(raising_port_getter, orig_port.fset))
+    try:
+        resp = client.put("/api/v1/settings/", json=_legacy_put_payload(settings_api))
+        assert resp.status_code == 500, resp.text
+        assert "更新设置失败，请重试" in resp.text
+        assert "secret-snapshot-123" not in resp.text
+        assert settings_file.read_bytes() == prior_bytes
+        assert orig_port.fget(config) == before["port"]
+        for attr, value in before.items():
+            if attr != "port":
+                assert getattr(config, attr) == value, attr
+        settings_file.unlink()
+        resp = client.put("/api/v1/settings/", json=_legacy_put_payload(settings_api))
+        assert resp.status_code == 500, resp.text
+        assert "更新设置失败，请重试" in resp.text
+        assert "secret-snapshot-123" not in resp.text
+        assert not settings_file.exists()
+    finally:
+        for attr, value in before.items():
+            if attr == "port":
+                orig_port.fset(config, value)
+            else:
+                setattr(config, attr, value)
+
+
+def test_legacy_put_settings_exception_branch_rollback_setter_failure_continues(tmp_path, monkeypatch, caplog):
+    settings_api, config, client = _legacy_settings_client(tmp_path, monkeypatch)
+    from backend.core.desktop_config import DesktopConfig
+
+    settings_file = tmp_path / "settings.json"
+    assert not settings_file.exists()
+    orig_port = DesktopConfig.port
+    orig_debug = DesktopConfig.debug_mode
+    orig_log = DesktopConfig.log_level
+    orig_port.fset(config, 8000)
+    orig_debug.fset(config, False)
+    orig_log.fset(config, "INFO")
+    before = {attr: getattr(config, attr) for attr in _LEGACY_PUT_CONFIG_ATTRS}
+    old_debug, old_log = before["debug_mode"], before["log_level"]
+
+    def port_setter(self, value):
+        # Mid-apply failure (after debug_mode/host were already applied).
+        if value == 8765:
+            raise RuntimeError("port apply boom secret-apply-123")
+        orig_port.fset(self, value)
+
+    def debug_setter(self, value):
+        # Allows the apply (True) but raises on rollback restore (old value).
+        if value == old_debug:
+            raise RuntimeError("debug rollback boom secret-rollback-456")
+        orig_debug.fset(self, value)
+
+    def log_setter(self, value):
+        # Later field: allowed-if-applied, raises on rollback restore.
+        if value == old_log:
+            raise RuntimeError("log rollback boom secret-rollback-789")
+        orig_log.fset(self, value)
+
+    monkeypatch.setattr(DesktopConfig, "port", property(orig_port.fget, port_setter))
+    monkeypatch.setattr(DesktopConfig, "debug_mode", property(orig_debug.fget, debug_setter))
+    monkeypatch.setattr(DesktopConfig, "log_level", property(orig_log.fget, log_setter))
+    try:
+        with caplog.at_level(logging.WARNING, logger="backend.api.v1.settings"):
+            resp = client.put("/api/v1/settings/", json=_legacy_put_payload(settings_api))
+        # Exception branch: generic 500, not the save-failure detail and not
+        # any setter exception message.
+        assert resp.status_code == 500, resp.text
+        assert "更新设置失败，请重试" in resp.text
+        assert "保存主配置文件失败" not in resp.text
+        for marker in ("secret-apply-123", "secret-rollback-456", "secret-rollback-789"):
+            assert marker not in resp.text and marker not in caplog.text, marker
+        # L2: both rollback setter failures warned with exception type only.
+        warns = [r for r in caplog.records if "settings rollback field failed" in r.getMessage()]
+        assert len(warns) == 2
+        assert all("RuntimeError" in r.getMessage() for r in warns)
+        # debug_mode rollback raised -> keeps its applied value; every other
+        # field is restored/unchanged despite the mid-rollback failures
+        # (host, applied before the port failure, is restored after the
+        # debug_mode rollback failure).
+        assert config.debug_mode == True  # noqa: E712 - applied payload value
+        for attr, value in before.items():
+            if attr != "debug_mode":
+                assert getattr(config, attr) == value, attr
+        # Absent-prior branch: the just-written file is deleted again.
+        assert not settings_file.exists()
+    finally:
+        orig_port.fset(config, before["port"])
+        orig_debug.fset(config, before["debug_mode"])
+        orig_log.fset(config, before["log_level"])
+        for attr, value in before.items():
+            if attr not in ("port", "debug_mode", "log_level"):
+                setattr(config, attr, value)
+
+
+def test_legacy_put_settings_file_restore_failure_warns_type_only(tmp_path, monkeypatch, caplog):
+    settings_api, config, client = _legacy_settings_client(tmp_path, monkeypatch)
+    from backend.core import desktop_config as desktop_config_mod
+    from backend.services import publish_common
+
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(
+        json.dumps(settings_api.DesktopSettings().model_dump()), encoding="utf-8")
+    before = {attr: getattr(config, attr) for attr in _LEGACY_PUT_CONFIG_ATTRS}
+
+    def failing_restore(_path, _payload):
+        raise RuntimeError("restore boom secret-restore-123")
+
+    monkeypatch.setattr(publish_common, "atomic_write_bytes", failing_restore)
+    monkeypatch.setattr(desktop_config_mod, "save_desktop_config", lambda _cfg: False)
+    try:
+        with caplog.at_level(logging.WARNING, logger="backend.api.v1.settings"):
+            resp = client.put("/api/v1/settings/", json=_legacy_put_payload(settings_api))
+        # File-restore failure must not mask the original save-failure 500.
+        assert resp.status_code == 500, resp.text
+        assert "保存主配置文件失败" in resp.text
+        assert "settings rollback file restore failed" in caplog.text
+        assert "RuntimeError" in caplog.text
+        assert "secret-restore-123" not in caplog.text and "secret-restore-123" not in resp.text
+        assert {attr: getattr(config, attr) for attr in _LEGACY_PUT_CONFIG_ATTRS} == before
+    finally:
+        for attr, value in before.items():
+            setattr(config, attr, value)
+
+
+def test_atomic_write_bytes_fsyncs_temp_before_replace(tmp_path, monkeypatch):
+    from backend.services import publish_common
+
+    events = []
+    monkeypatch.setattr(publish_common.os, "fsync", lambda fd: events.append("fsync"))
+    orig_replace = publish_common.os.replace
+
+    def recording_replace(src, dst):
+        events.append("replace")
+        return orig_replace(src, dst)
+
+    monkeypatch.setattr(publish_common.os, "replace", recording_replace)
+    target = tmp_path / "sub" / "data.bin"
+    publish_common.atomic_write_bytes(target, b"\x00new\xff")
+    assert "fsync" in events and "replace" in events
+    assert events.index("fsync") < events.index("replace")  # temp fsynced before replace
+    assert target.read_bytes() == b"\x00new\xff"
+    assert [p.name for p in target.parent.iterdir()] == ["data.bin"]

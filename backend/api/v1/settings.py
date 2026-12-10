@@ -799,8 +799,9 @@ async def update_settings(settings: DesktopSettings):
             for _attr, _value in snapshot.items():
                 try:
                     setattr(config, _attr, _value)
-                except Exception:  # noqa: BLE001 - a failing setter kept its old value
-                    pass
+                except Exception as exc:  # noqa: BLE001 - a failing setter kept its old value
+                    logger.warning("settings rollback field failed: %s",
+                                   sanitize_exception_text(type(exc).__name__))
 
         def _restore_settings_file() -> None:
             # Best-effort: rollback must never mask the original 500.
@@ -811,8 +812,9 @@ async def update_settings(settings: DesktopSettings):
                     from backend.services.publish_common import atomic_write_bytes
 
                     atomic_write_bytes(settings_file, _prior_settings_bytes)
-            except Exception:  # noqa: BLE001 - best-effort file restore
-                pass
+            except Exception as exc:  # noqa: BLE001 - best-effort file restore
+                logger.warning("settings rollback file restore failed: %s",
+                               sanitize_exception_text(type(exc).__name__))
 
         try:
             for _attr, _value in new_values.items():

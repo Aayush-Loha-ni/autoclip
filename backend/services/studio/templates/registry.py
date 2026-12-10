@@ -126,9 +126,41 @@ def _strip_allowed_xmlns(text: str) -> str:
     return _ALLOWED_XMLNS_RE.sub('', text)
 
 
+_CSS_ESCAPE_RE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n\f])?|([\s\S]))")
+# Scanner-only stricter variant: also read hex escapes as <=2 digits, so an
+# ambiguous escape such as \2fevil (greedy CSS reads U+02FE) cannot smuggle
+# a //evil ref past the scan. Shipped templates are verified to still load.
+_CSS_SHORT_ESCAPE_RE = re.compile(r"\\(?:([0-9a-fA-F]{1,2})|([\s\S]))")
+
+
+def _sub_css_escapes(text: str, pattern: re.Pattern) -> str:
+    def _repl(match: re.Match) -> str:
+        hex_part = match.group(1)
+        if hex_part is None:
+            return match.group(2)
+        codepoint = int(hex_part, 16)
+        if codepoint == 0 or codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
+            return match.group(0)
+        return chr(codepoint)
+
+    return pattern.sub(_repl, text)
+
+
+def _css_unescape(text: str) -> str:
+    # Browsers CSS-decode escapes before resolving refs: \/ -> /, \2f +space
+    # -> /. Decode like CSS so escaped refs hit the raw-text regexes too.
+    return _sub_css_escapes(text, _CSS_ESCAPE_RE)
+
+
 def _css_external_ref(text: str) -> bool:
-    return bool(_EXTERNAL_CSS_REF_RE.search(text) or _ABSOLUTE_CSS_IMPORT_RE.search(text)
-                or _ROOT_RELATIVE_IMPORT_URL_RE.search(text))
+    def _hit(candidate: str) -> bool:
+        return bool(_EXTERNAL_CSS_REF_RE.search(candidate)
+                    or _ABSOLUTE_CSS_IMPORT_RE.search(candidate)
+                    or _ROOT_RELATIVE_IMPORT_URL_RE.search(candidate))
+
+    if _hit(text) or '\\' not in text:
+        return _hit(text)
+    return _hit(_css_unescape(text)) or _hit(_sub_css_escapes(text, _CSS_SHORT_ESCAPE_RE))
 
 
 def _inline_css_sources(html_text: str) -> list[str]:
