@@ -13,6 +13,8 @@ def normalize_bind_host(host: str | None) -> str:
     # "" passed to uvicorn means all interfaces; the guard treats "" as
     # loopback, so normalize empty to loopback here to keep them consistent.
     cleaned = (host or "").strip()
+    if cleaned and set(cleaned) == {"."}:
+        raise ValueError(f'无效的 AUTOCLIP_HOST 绑定地址: {host!r}（"." / ".." 不是合法主机名）')
     return cleaned or "127.0.0.1"
 
 

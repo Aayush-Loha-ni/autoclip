@@ -22,6 +22,11 @@ PREFIX = "dpapi:"
 _CRYPTPROTECT_UI_FORBIDDEN = 0x1
 
 
+class SecretEncryptionError(RuntimeError):
+    """DPAPI encrypt failure (fail-closed). RuntimeError subclass so existing
+    route catches in publish.py/settings.py keep working unchanged."""
+
+
 class _DataBlob(ctypes.Structure):
     _fields_ = [("cbData", ctypes.c_uint32), ("pbData", ctypes.POINTER(ctypes.c_char))]
 
@@ -76,7 +81,7 @@ def encrypt_secret(value: str) -> str:
     try:
         return PREFIX + base64.b64encode(dpapi_protect(value.encode("utf-8"))).decode("ascii")
     except Exception as exc:  # noqa: BLE001 - fail closed on Windows: never store fallback plaintext
-        raise RuntimeError("DPAPI encrypt failed; refusing to store secret plaintext") from exc
+        raise SecretEncryptionError("DPAPI encrypt failed; refusing to store secret plaintext") from exc
 
 
 def decrypt_secret(value: str, *, field: str | None = None) -> str:

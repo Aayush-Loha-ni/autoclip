@@ -52,6 +52,7 @@ test('remote catalog media routes through the backend proxy; local assets untouc
   assert.equal(client.resolveTemplateAssetUrl('http://example.com/x.jpg'), null)
   assert.equal(client.resolveTemplateAssetUrl('http://127.0.0.1:8000/x.jpg'), 'http://127.0.0.1:8000/x.jpg')
   assert.equal(client.resolveTemplateAssetUrl('http://localhost:8000/x.jpg'), 'http://localhost:8000/x.jpg')
+  assert.equal(client.resolveTemplateAssetUrl('http://localhost.:8000/x.jpg'), 'http://localhost.:8000/x.jpg')
   assert.equal(client.resolveTemplateAssetUrl('http://[::1]:8000/x.jpg'), 'http://[::1]:8000/x.jpg')
   assert.equal(client.resolveTemplateAssetUrl('http://127.5.0.9/x.jpg'), 'http://127.5.0.9/x.jpg')
   assert.equal(client.resolveTemplateAssetUrl('http://[::1'), null)

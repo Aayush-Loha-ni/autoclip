@@ -100,7 +100,7 @@ export function resolveTemplateAssetUrl(url: string | null | undefined): string 
   if (/^http:\/\//i.test(url)) {
     // Only loopback http passes through (backend-test catalogs); other http must not load raw.
     try {
-      const host = new URL(url).hostname.toLowerCase()
+      const host = new URL(url).hostname.toLowerCase().replace(/\.+$/, '')
       return host === 'localhost' || host === '::1' || host === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ? url : null
     } catch {
       return null

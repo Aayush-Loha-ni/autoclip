@@ -139,6 +139,7 @@ from backend.api.v1.studio_routes.workspace import (  # noqa: F401
 from backend.core.database import get_db
 from backend.core.failure_codes import sentence
 from backend.core.quota_precheck import QuotaExhausted
+from backend.core.secret_store import SecretEncryptionError
 from backend.core.sentry_setup import capture_studio_exception
 from backend.models.project import Project
 from backend.services.project_service import ProjectService
@@ -189,8 +190,10 @@ def call(fn, *args, **kwargs):
         if getattr(error, "error_code", None):  # a coded refusal (frontend errorText maps the code)
             raise HTTPException(error.status, {"error_code": error.error_code, "message": str(error)}) from None
         raise HTTPException(409, str(error)) from None
-    except RuntimeError as exc:
+    except SecretEncryptionError as exc:
         # DPAPI encrypt failure (fail-closed): safe detail, never the secret.
+        # Other RuntimeErrors propagate (real traceback in logs) instead of
+        # being mislabelled as DPAPI failures.
         raise HTTPException(500, "密钥加密失败，保存设置失败，请重试") from exc
     except FileNotFoundError as error:
         raise HTTPException(404, str(error)) from None

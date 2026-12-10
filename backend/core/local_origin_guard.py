@@ -58,9 +58,10 @@ def _is_loopback_bind(value: str) -> bool:
         return ipaddress.ip_address(value).is_loopback
     except ValueError:
         pass
-    # Shorthand numeric binds ipaddress rejects (e.g. "127.1"): resolve
-    # ip-like strings and require every result to be loopback.
-    if not value or not all(ch.isdigit() or ch == "." for ch in value):
+    # Shorthand numeric binds ipaddress rejects (e.g. "127.1", "0x7f000001",
+    # "2130706433"): resolve ip-like strings (incl. hex forms inet_aton
+    # parses) and require every result to be loopback.
+    if not value or not all(ch.isdigit() or ch == "." or ch in "abcdefx" for ch in value):
         return False
     ips: set[str] = set()
     try:
@@ -151,7 +152,9 @@ class LocalOriginGuard:
             return
 
         host = _header(scope, b"host")
-        if self.enforce_local_host and host and not _is_loopback_host(host):
+        # Missing/empty Host fails closed when enforcing (_is_loopback_host('') is False);
+        # browsers/WebView always send Host, raw HTTP/1.0 without Host is rejected.
+        if self.enforce_local_host and not _is_loopback_host(host):
             await self._reject(scope, receive, send, "host_not_allowed")
             return
 

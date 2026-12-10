@@ -521,6 +521,10 @@ async def put_bluesky_config(body: BlueskyConfigBody):
             did=verified["did"],
             pds_url=verified["pds_url"],
         )
+    except bsky.BlueskyError as exc:
+        # BlueskyError (e.g. invalid pds_url) is a RuntimeError subclass with
+        # its own domain mapping; it must win over the DPAPI catch below.
+        raise _bsky_error(exc) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail="密钥加密失败，保存配置失败，请重试") from exc
     payload = {"ok": True, **cfg.public()}

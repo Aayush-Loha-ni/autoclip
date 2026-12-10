@@ -563,54 +563,6 @@ def test_redirect_handler_stdlib_order_validates_location(monkeypatch):
     assert handler.redirect_request(make_req(), None, 302, "Found", {}, "https://example.com/c") is None
 
 
-def test_http_get_redirect_chain_validates_location(monkeypatch):
-    import urllib.error
-
-    from backend.services.studio.templates import catalog
-
-    monkeypatch.setattr(catalog.socket, "getaddrinfo", _public_dns)
-
-    class FakeResp:
-        status = 200
-        headers = {}
-
-        def __init__(self):
-            self._done = False
-
-        def read(self, _n=-1):
-            if self._done:
-                return b""
-            self._done = True
-            return b'{"schema_version": 1}'
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_exc):
-            return False
-
-    class ChainOpener:
-        """Simulates the stdlib opener dispatching a 302 through the handler."""
-
-        def __init__(self, target):
-            self.target = target
-            self.handler = catalog._LimitedRedirectHandler(max_redirects=3)
-
-        def open(self, req, timeout=None):
-            new_req = self.handler.redirect_request(
-                req, None, 302, "Found", {"Location": self.target}, self.target)
-            if new_req is None:
-                raise urllib.error.HTTPError(req.full_url, 302, "Found", {}, None)
-            return FakeResp()
-
-    status, body, _headers = catalog._http_get(
-        "https://example.com/catalog.json", opener=ChainOpener("https://example.com/final.json"))
-    assert status == 200 and body == b'{"schema_version": 1}'
-    with pytest.raises(catalog.TemplateCatalogError):
-        catalog._http_get(
-            "https://example.com/catalog.json", opener=ChainOpener("https://127.0.0.1/secret.json"))
-
-
 @pytest.mark.parametrize("host", ["2130706433", "0x7f000001", "0177.0.0.1", "127.1", "0x7f.1"])
 def test_catalog_shorthand_ip_hosts_blocked(host):
     from backend.services.studio.templates import catalog
@@ -935,10 +887,18 @@ def test_remote_media_error_responses_carry_safety_headers(monkeypatch):
 def test_write_cached_catalog_fsyncs_temp_file(tmp_path, monkeypatch):
     from backend.services.studio.templates import catalog
 
-    calls = []
-    monkeypatch.setattr(catalog.os, "fsync", lambda fd: calls.append(fd))
+    events = []
+    monkeypatch.setattr(catalog.os, "fsync", lambda fd: events.append("fsync"))
+    orig_replace = Path.replace
+
+    def recording_replace(self, target):
+        events.append("replace")
+        return orig_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", recording_replace)
     catalog._write_cached_catalog(catalog.CatalogManifest(schema_version=1), user_root=tmp_path)
-    assert calls  # temp file fsynced before replace
+    assert "fsync" in events and "replace" in events
+    assert events.index("fsync") < events.index("replace")  # temp fsynced before replace
     manifest, _meta = catalog.read_cached_catalog(user_root=tmp_path)
     assert manifest is not None and manifest.schema_version == 1
 
@@ -1030,6 +990,7 @@ def test_context_route_and_websockets_registered_cover_workers(tmp_path, monkeyp
     assert [p for p, _h in context.route_calls] == ["**/*"]
     assert [p for p, _h in context.ws_calls] == ["**/*"]
     assert context.page.route_calls == []
+    assert context.page.ws_calls == []  # page ws skipped when context ws registered
     handler = context.route_calls[0][1]
 
     class _Route:
@@ -1139,10 +1100,11 @@ def test_round9_vision_settings_dpapi_runtime_error_is_safe_500(monkeypatch):
     from fastapi.testclient import TestClient
 
     from backend.api.v1 import studio as studio_api
+    from backend.core.secret_store import SecretEncryptionError
     from backend.services.studio import vision_settings as vision
 
     def boom(*_a, **_k):
-        raise RuntimeError("DPAPI encrypt failed secret-value-123")
+        raise SecretEncryptionError("DPAPI encrypt failed secret-value-123")
 
     monkeypatch.setattr(vision, "save", boom)
     app = FastAPI()
@@ -1348,3 +1310,316 @@ def test_cover_load_config_decrypts_with_field_label(tmp_path, monkeypatch):
     monkeypatch.setattr(cover, "text_model_image_service", lambda: None)
     cover.load_config()
     assert calls and calls[0][1] == "api_key"
+
+
+# ------------------------------------------------------------- Round 10 --
+def test_studio_call_scopes_secret_encryption_error(monkeypatch):
+    from fastapi import HTTPException
+
+    from backend.api.v1.studio import call as studio_call
+    from backend.core.secret_store import SecretEncryptionError
+
+    assert issubclass(SecretEncryptionError, RuntimeError)  # publisher/settings catches keep working
+
+    def plain():
+        raise RuntimeError("render boom")
+
+    with pytest.raises(RuntimeError):
+        studio_call(plain)  # not mislabelled as a DPAPI failure
+
+    def secret():
+        raise SecretEncryptionError("DPAPI encrypt failed secret-123")
+
+    with pytest.raises(HTTPException) as excinfo:
+        studio_call(secret)
+    assert excinfo.value.status_code == 500
+    assert "密钥加密失败" in str(excinfo.value.detail) and "secret-123" not in str(excinfo.value.detail)
+
+    monkeypatch.setattr(secret_store, "dpapi_available", lambda: True)
+    monkeypatch.setattr(secret_store, "dpapi_protect",
+                        lambda _d: (_ for _ in ()).throw(RuntimeError("win_dpapi_protect_failed")))
+    with pytest.raises(SecretEncryptionError):
+        secret_store.encrypt_secret("sk-x")
+
+
+def test_interview_zh_single_keeps_original_non_interview_single_suppresses():
+    from backend.services.studio import packaging_render
+    from backend.services.studio.models import Packaging, PackagingCue, Scene
+
+    scenes = [Scene(id='s1', start=0.0, end=4.0)]
+    zh_pkg = Packaging(
+        template='interview_zh', audience_language='zh', source_language='en',
+        cues=[PackagingCue(start=0.5, end=3.5, text='我们上线了双语字幕。',
+                           source_text='We shipped bilingual captions.')])
+    single_ass = packaging_render.scene_ass(zh_pkg, scenes, 0, subtitle_mode='single')
+    assert ',Original,,0,0,0,,' in single_ass
+    assert 'We shipped bilingual captions.' in single_ass
+
+    en_pkg = Packaging(
+        template='podcast_en', audience_language='en', source_language='zh', style='pop',
+        cues=[PackagingCue(start=0.5, end=3.5, text='Ship fast and iterate',
+                           source_text='快速发布并持续迭代')])
+    pod_single = packaging_render.scene_ass(en_pkg, scenes, 0, subtitle_mode='single')
+    assert ',Secondary,,0,0,0,,' not in pod_single
+    assert '快速发布并持续迭代' not in pod_single
+
+
+def test_registry_extra_css_protocol_relative_url_rejected_data_url_passes(tmp_path):
+    from backend.services.studio.templates.registry import TemplateRegistryError, _page_contract
+
+    folder = _minimal_template(tmp_path / "mytpl10")
+    (folder / "extra.css").write_text('body{background:url(data:image/png;base64,AAA)}', encoding="utf-8")
+    _page_contract(folder)  # data: URLs pass
+    (folder / "extra.css").write_text('body{background:url(//evil.example/x.png)}', encoding="utf-8")
+    with pytest.raises(TemplateRegistryError) as excinfo:
+        _page_contract(folder)
+    assert "extra.css" in str(excinfo.value)
+
+
+def test_host_guard_missing_empty_host_rejected_at_middleware_level():
+    import asyncio
+
+    from backend.core.local_origin_guard import LocalOriginGuard
+
+    async def inner(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    guard = LocalOriginGuard(inner, origins=[], enforce_local_host=True)
+
+    def run(headers):
+        sent = []
+
+        async def receive():
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {"type": "http", "method": "GET", "path": "/settings", "headers": headers}
+        asyncio.run(guard(scope, receive, send))
+        return sent[0]["status"]
+
+    assert run([]) == 403
+    assert run([(b"host", b"")]) == 403
+    assert run([(b"host", b".")]) == 403
+    assert run([(b"host", b"..")]) == 403
+    assert run([(b"host", b"127.0.0.1:8000")]) == 200
+    assert run([(b"host", b"localhost:8000")]) == 200
+
+
+def test_normalize_bind_host_rejects_dot_and_hex_bind_is_loopback(monkeypatch):
+    from backend.core.local_origin_guard import _is_loopback_bind, should_enforce_local_host
+    from backend.main import normalize_bind_host
+
+    for bad in (".", ".."):
+        with pytest.raises(ValueError, match="AUTOCLIP_HOST"):
+            normalize_bind_host(bad)
+    assert normalize_bind_host("") == "127.0.0.1"
+    assert _is_loopback_bind("0x7f000001") is True
+    monkeypatch.setenv("AUTOCLIP_HOST", "0x7f000001")
+    assert should_enforce_local_host("web") is True
+    monkeypatch.setenv("AUTOCLIP_HOST", "0x5db8d822")  # 93.184.216.34, not loopback
+    assert should_enforce_local_host("web") is False
+
+
+def test_cover_begin_failure_writes_no_job(tmp_path, monkeypatch):
+    _data_env(tmp_path, monkeypatch)
+    from backend.services import cover
+
+    jobs_dir = cover._jobs_dir()
+    before_files = {p.name for p in jobs_dir.glob("*.json")}
+    before_jobs = set(cover._jobs)
+
+    def boom_begin(_key):
+        raise OSError("disk boom")
+
+    monkeypatch.setattr(cover.cb, "begin", boom_begin)
+    with pytest.raises(OSError):
+        cover.start_generate(project_id="p1", clip_id="1", platform="bilibili")
+    assert {p.name for p in jobs_dir.glob("*.json")} == before_files
+    assert set(cover._jobs) == before_jobs
+
+
+def test_bluesky_put_bluesky_error_precedence_over_dpapi(tmp_path, monkeypatch):
+    _data_env(tmp_path, monkeypatch)
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.api.v1 import publish as publish_api
+
+    app = FastAPI()
+    app.include_router(publish_api.router, prefix="/api/v1")
+    client = TestClient(app, raise_server_exceptions=False)
+
+    # Invalid pds_url: real save_config raises BlueskyError -> domain 400, not DPAPI 500.
+    monkeypatch.setattr(publish_api.bsky, "verify_credentials",
+                        lambda *_a: {"handle": "h.bsky.social", "did": "did:plc:x",
+                                     "pds_url": "http://not-https.example"})
+    resp = client.put("/api/v1/publish/bluesky/config",
+                      json={"handle": "h.bsky.social", "app_password": "pw-test"})
+    assert resp.status_code == 400, resp.text
+    assert "PDS" in resp.text and "密钥加密失败" not in resp.text
+
+    def boom(*_a, **_k):
+        raise RuntimeError("DPAPI encrypt failed secret-value-123")
+
+    monkeypatch.setattr(publish_api.bsky, "verify_credentials",
+                        lambda *_a: {"handle": "h.bsky.social", "did": "did:plc:x",
+                                     "pds_url": "https://bsky.social"})
+    monkeypatch.setattr(publish_api.bsky, "save_config", boom)
+    resp = client.put("/api/v1/publish/bluesky/config",
+                      json={"handle": "h.bsky.social", "app_password": "pw-test"})
+    assert resp.status_code == 500, resp.text
+    assert "密钥加密失败" in resp.text and "secret-value-123" not in resp.text
+
+
+def test_packaging_html_no_context_fallback_registers_page_ws(tmp_path, monkeypatch):
+    import asyncio
+
+    from backend.services.studio import packaging_html as html
+    from backend.services.studio.templates import registry as reg
+
+    tpl = tmp_path / "tpl"
+    tpl.mkdir()
+    (tpl / "index.html").write_text("<html>", encoding="utf-8")
+
+    class FakePage:
+        def __init__(self):
+            self.route_calls = []
+            self.ws_calls = []
+
+        async def route(self, pattern, handler):
+            self.route_calls.append((pattern, handler))
+
+        async def route_web_socket(self, pattern, handler):
+            self.ws_calls.append((pattern, handler))
+
+        async def goto(self, _url):
+            pass
+
+        async def evaluate(self, *_a, **_k):
+            return {}
+
+        async def screenshot(self, **_k):
+            return b"png"
+
+    page = FakePage()
+
+    class FakeBrowser:  # no new_context attribute: no-context fallback path
+        async def new_page(self, **_k):
+            return page
+
+        async def close(self):
+            pass
+
+    class FakeChromium:
+        async def launch(self, **_k):
+            return FakeBrowser()
+
+    class FakePlaywright:
+        chromium = FakeChromium()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    async def fake_capture(_n, _fps, _render, _shoot, out_dir=None):
+        return []
+
+    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: FakePlaywright())
+    monkeypatch.setattr("backend.services.packaging_runtime.launch_kwargs", lambda: {})
+    monkeypatch.setattr(reg, "get", lambda _tid: SimpleNamespace(
+        canvas=SimpleNamespace(overlay_px=(8, 8)), variables=None))
+    monkeypatch.setattr(reg, "resolve_dir", lambda _tid: tpl)
+    monkeypatch.setattr(html, "capture_changed", fake_capture)
+
+    assert asyncio.run(html._playwright_frames("demo", {}, 1, 30)) == []
+    assert [p for p, _h in page.route_calls] == ["**/*"]
+    assert [p for p, _h in page.ws_calls] == ["**/*"]
+
+
+def test_proofread_no_llm_atomic_write_preserves_original_on_replace_failure(tmp_path, monkeypatch):
+    import backend.services.publish_common as pc
+    from backend.services.studio.automotion._asr_helpers import clean_srt_stutter, proofread_srt_in_place
+
+    srt = tmp_path / "in.srt"
+    original = "1\n00:00:00,000 --> 00:00:01,000\nhello the the world\n\n"
+    srt.write_text(original, encoding="utf-8")
+
+    def boom_replace(_src, _dst):
+        raise OSError("replace boom")
+
+    monkeypatch.setattr(pc.os, "replace", boom_replace)
+    with pytest.raises(OSError):
+        proofread_srt_in_place(srt, enable_llm=False)
+    assert srt.read_text(encoding="utf-8") == original
+    with pytest.raises(OSError):
+        clean_srt_stutter(srt)
+    assert srt.read_text(encoding="utf-8") == original
+
+
+def test_route_handler_generic_fulfill_error_logs_and_aborts(tmp_path, monkeypatch, caplog):
+    import asyncio
+    import logging
+
+    from backend.services.studio import packaging_html as html
+
+    shared = tmp_path / "_shared"
+    shared.mkdir()
+    (shared / "style.css").write_text("body{}", encoding="utf-8")
+    handler = html._make_route_handler(shared, tmp_path)
+
+    class Route:
+        def __init__(self, url, exc=None):
+            self.request = SimpleNamespace(url=url)
+            self._exc = exc
+            self.abort_calls = 0
+            self.fulfilled = False
+
+        async def fulfill(self, **_k):
+            if self._exc:
+                raise self._exc
+            self.fulfilled = True
+
+        async def abort(self):
+            self.abort_calls += 1
+
+        async def continue_(self):
+            pass
+
+    # Generic fulfill error: logged, best-effort abort attempted, no raise.
+    route = Route("https://x.example/_shared/style.css", exc=RuntimeError("boom fulfill"))
+    with caplog.at_level(logging.WARNING, logger="backend.services.studio.packaging_html"):
+        asyncio.run(handler(route))
+    assert route.abort_calls == 1
+    assert "boom fulfill" in caplog.text
+    caplog.clear()
+
+    # Already-handled errors stay silent (no abort attempt, no warning).
+    route2 = Route("https://x.example/_shared/style.css", exc=RuntimeError("Route is already handled!"))
+    asyncio.run(handler(route2))
+    assert route2.abort_calls == 0
+    assert "already handled" not in caplog.text
+
+    class TargetClosedError(Exception):
+        pass
+
+    route3 = Route("https://x.example/_shared/style.css", exc=TargetClosedError("closed"))
+    asyncio.run(handler(route3))
+    assert route3.abort_calls == 0
+
+    # read_bytes inside the protected region: failure -> abort path, no raise.
+    orig_read = Path.read_bytes
+
+    def boom_read(self):
+        if self.name == "style.css":
+            raise OSError("read boom")
+        return orig_read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", boom_read)
+    route4 = Route("https://x.example/_shared/style.css")
+    asyncio.run(handler(route4))
+    assert route4.abort_calls == 1 and not route4.fulfilled

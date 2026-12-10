@@ -46,6 +46,10 @@ _FORBIDDEN_SCRIPT_TOKENS = (
 )
 _EXTERNAL_URL_RE = re.compile(r'https?://', re.IGNORECASE)
 _ALLOWED_XMLNS_RE = re.compile(r'https?://www\.w3\.org/(2000/svg|1999/xlink)\b', re.IGNORECASE)
+# Protocol-relative and http(s) @import / url(...) refs (relative refs stay allowed).
+_EXTERNAL_CSS_REF_RE = re.compile(
+    r'(?:@import[^;]*(?:url\(\s*[\'"]?\s*(?:https?:)?//|[\'"]\s*(?:https?:)?//)'
+    r'|url\(\s*[\'"]?\s*(?:https?:)?//)', re.IGNORECASE)
 
 
 class TemplateRegistryError(RuntimeError):
@@ -125,10 +129,7 @@ def _page_contract(folder: Path) -> None:
     # Main style.css gets the same external-ref scan as extra .css files:
     # protocol-relative and http(s) @import / url(...) refs are forbidden
     # (relative @import "foo.css" stays allowed).
-    if re.search(
-            r'(?:@import[^;]*(?:url\(\s*[\'"]?\s*(?:https?:)?//|[\'"]\s*(?:https?:)?//)'
-            r'|url\(\s*[\'"]?\s*(?:https?:)?//)',
-            style, flags=re.IGNORECASE):
+    if _EXTERNAL_CSS_REF_RE.search(style):
         raise TemplateRegistryError(f'{folder.name}: style.css 不能引用外部网络资源')
     # Inline handlers are forbidden in the main page too, not just extras.
     if re.search(r'\bon\w+\s*=', html, flags=re.IGNORECASE) or re.search(
@@ -154,9 +155,10 @@ def _page_contract(folder: Path) -> None:
             for token in _FORBIDDEN_SCRIPT_TOKENS:
                 if token in body:
                     raise TemplateRegistryError(f'{folder.name}: {rel_text} 包含禁止的调用 {token}')
-        if suffix == '.css' and re.search(
-                r'@import[^;]*(?:url\(\s*[\'"]?\s*(?:https?:)?//|url\(\s*[\'"]?\s*/|[\'"]\s*(?:https?:)?//)',
-                content, flags=re.IGNORECASE):
+        # Same external-ref scan as main style.css, plus the older
+        # root-relative @import url(/...) check extra files already had.
+        if suffix == '.css' and (_EXTERNAL_CSS_REF_RE.search(content)
+                                 or re.search(r'@import[^;]*url\(\s*[\'"]?\s*/', content, flags=re.IGNORECASE)):
             raise TemplateRegistryError(f'{folder.name}: {rel_text} 不能引用外部网络资源')
         if suffix == '.html' and (
                 re.search(r'\bon\w+\s*=', content, flags=re.IGNORECASE)

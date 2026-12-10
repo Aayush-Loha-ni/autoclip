@@ -57,7 +57,9 @@ def clean_srt_stutter(srt_path: Path) -> None:
             out.append(ln)
         else:
             out.append(clean_asr_stutter(ln))
-    srt_path.write_text('\n'.join(out) + '\n', encoding='utf-8')
+    from backend.services.publish_common import atomic_write_text
+
+    atomic_write_text(srt_path, '\n'.join(out) + '\n')
 
 
 def _norm_key(token: str) -> str:
@@ -236,7 +238,9 @@ def proofread_srt_in_place(
     }
 
     if not enable_llm:
-        srt_path.write_text(_format_srt_blocks(blocks), encoding='utf-8')
+        from backend.services.publish_common import atomic_write_text
+
+        atomic_write_text(srt_path, _format_srt_blocks(blocks))
         return report
 
     # Batch cues so one LLM call never carries a whole long transcript: at most
@@ -505,5 +509,7 @@ def resegment_srt_for_shorts(
                 'text': p,
             })
             cur_t = nxt_t
-    target.write_text(_format_srt_blocks(new_blocks), encoding='utf-8')
+    from backend.services.publish_common import atomic_write_text
+
+    atomic_write_text(target, _format_srt_blocks(new_blocks))
     return target

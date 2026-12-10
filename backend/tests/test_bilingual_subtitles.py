@@ -214,8 +214,9 @@ def test_ass_bilingual_rendering_stacks_primary_and_secondary_across_templates_a
     single_ass = packaging_render.scene_ass(zh_pkg, scenes, 0, subtitle_mode='single')
     assert ',Caption,,0,0,0,,' in single_ass
     assert ',Secondary,,0,0,0,,' not in single_ass
-    assert ',Original,,0,0,0,,' not in single_ass
-    assert 'We shipped bilingual captions.' not in single_ass
+    # Fork contract: interview_zh keeps its original line even in single mode.
+    assert ',Original,,0,0,0,,' in single_ass
+    assert 'We shipped bilingual captions.' in single_ass
 
     # 2. podcast_en bilingual (pop style)
     en_pkg = Packaging(

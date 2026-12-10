@@ -624,48 +624,61 @@ def _make_route_handler(shared_dir: Path, template_root: Path | None = None):
         except ValueError:
             return False
 
-    async def _safe(action):
+    def _is_handled(exc: Exception) -> bool:
         # A route already handled (e.g. a second matching handler fired)
         # raises on a repeat fulfill/continue/abort; that is not an error.
-        try:
-            await action
-        except Exception:  # noqa: BLE001
-            pass
+        # Playwright surfaces this as TargetClosedError / "already handled"
+        # / "Target ... has been closed" messages.
+        if type(exc).__name__ == 'TargetClosedError':
+            return True
+        msg = str(exc).lower()
+        return 'already handled' in msg or 'has been closed' in msg
 
     async def _handler(route):
-        url = route.request.url
-        if '/_shared/' in url:
-            name = url.rsplit('/_shared/', 1)[-1].split('?', 1)[0].split('#', 1)[0]
-            cand = (shared_dir / name).resolve()
-            if '/' not in name and '\\' not in name and cand.parent == shared_dir and cand.is_file():
-                ctype = 'text/css' if name.endswith('.css') else 'application/javascript'
-                await _safe(route.fulfill(body=cand.read_bytes(), content_type=ctype))
-            else:
-                await _safe(route.abort())
-            return
-        scheme = _route_scheme(url)
-        if scheme == 'file':
-            # Mirror automotion renderer allowlist: only ""/localhost netloc,
-            # resolved path must sit under an allowlisted root.
-            import urllib.parse
-            import urllib.request
+        # Whole body (incl. cand.read_bytes()) sits inside the try: a read
+        # failure takes the abort path instead of raising out of the handler.
+        try:
+            url = route.request.url
+            if '/_shared/' in url:
+                name = url.rsplit('/_shared/', 1)[-1].split('?', 1)[0].split('#', 1)[0]
+                cand = (shared_dir / name).resolve()
+                if '/' not in name and '\\' not in name and cand.parent == shared_dir and cand.is_file():
+                    ctype = 'text/css' if name.endswith('.css') else 'application/javascript'
+                    await route.fulfill(body=cand.read_bytes(), content_type=ctype)
+                else:
+                    await route.abort()
+                return
+            scheme = _route_scheme(url)
+            if scheme == 'file':
+                # Mirror automotion renderer allowlist: only ""/localhost netloc,
+                # resolved path must sit under an allowlisted root.
+                import urllib.parse
+                import urllib.request
 
-            parsed = urllib.parse.urlsplit(url)
-            allowed = False
-            if parsed.netloc in ('', 'localhost'):
-                try:
-                    local = Path(urllib.request.url2pathname(urllib.parse.unquote(parsed.path))).resolve()
-                    allowed = _under(local, template_resolved) or _under(local, shared_resolved)
-                except Exception:  # noqa: BLE001
-                    allowed = False
-            if allowed:
-                await _safe(route.continue_())
+                parsed = urllib.parse.urlsplit(url)
+                allowed = False
+                if parsed.netloc in ('', 'localhost'):
+                    try:
+                        local = Path(urllib.request.url2pathname(urllib.parse.unquote(parsed.path))).resolve()
+                        allowed = _under(local, template_resolved) or _under(local, shared_resolved)
+                    except Exception:  # noqa: BLE001
+                        allowed = False
+                if allowed:
+                    await route.continue_()
+                else:
+                    await route.abort()
+            elif scheme in _ALLOWED_ROUTE_SCHEMES:
+                await route.continue_()
             else:
-                await _safe(route.abort())
-        elif scheme in _ALLOWED_ROUTE_SCHEMES:
-            await _safe(route.continue_())
-        else:
-            await _safe(route.abort())
+                await route.abort()
+        except Exception as exc:  # noqa: BLE001
+            if _is_handled(exc):
+                return
+            logger.warning('template route handling failed (%s: %s); aborting route', type(exc).__name__, exc)
+            try:
+                await route.abort()
+            except Exception:  # noqa: BLE001 - best-effort only
+                pass
 
     return _handler
 
@@ -710,17 +723,20 @@ async def _playwright_frames(template: str, fill: dict, frame_count: int, fps: i
         try:
             # Context-level routing covers pages AND Web Workers (a blob:
             # worker's fetches never hit a page handler); context-level
-            # websocket blocking likewise. When a context exists the page
-            # handlers are skipped so a route is never handled twice;
-            # page-level registration remains only for the no-context
-            # fallback (browser.new_page creates an implicit context we
-            # cannot reach). Bundled Playwright BrowserContext has
-            # route_web_socket; fall back to page-only if a version lacks it.
+            # websocket blocking likewise. When a context exists (and its
+            # route_web_socket registered) the page handlers are skipped so
+            # a route/websocket is never handled twice; page-level
+            # registration remains only for the no-context fallback
+            # (browser.new_page creates an implicit context we cannot reach)
+            # or a context without route_web_socket. Bundled Playwright
+            # BrowserContext has route_web_socket; fall back to page-only
+            # if a version lacks it.
             context = None
+            context_ws = False
             if hasattr(browser, 'new_context'):
                 context = await browser.new_context(viewport={'width': width, 'height': height}, device_scale_factor=1)
                 await context.route('**/*', route_handler)
-                await _block_websockets(context)
+                context_ws = await _block_websockets(context)
             pages = []
             for _ordinal in range(min(PAGES, max(1, frame_count))):
                 if context is not None:
@@ -728,7 +744,8 @@ async def _playwright_frames(template: str, fill: dict, frame_count: int, fps: i
                 else:
                     page = await browser.new_page(viewport={'width': width, 'height': height}, device_scale_factor=1)
                     await page.route('**/*', route_handler)
-                await _block_websockets(page)
+                if not context_ws:
+                    await _block_websockets(page)
                 await page.goto(page_url)
                 await page.evaluate('(fill) => window.setData(fill)', effective_fill)
                 from backend.services.studio.caption_appearance import build_html_caption_css
