@@ -82,6 +82,6 @@ export const bilibiliApi = {
   pollQrLogin: (sessionId: string): Promise<BilibiliQrPollView> =>
     api.get(`/publish/bilibili/qr-login/${encodeURIComponent(sessionId)}`),
   start: (projectId: string, clipId: string, body: BilibiliPublishBody): Promise<{ ok: boolean; job_id: string; status: string }> =>
-    observeStudioOperation('social_publish', () => api.post(`/publish/bilibili/${projectId}/clips/${clipId}`, body), undefined, { ...workflow.context(projectId), source_type: /^studio-[a-f0-9]{32}$/.test(clipId) ? 'studio' : 'legacy', gateway: 'bilibili', scheduled: !!body.scheduled_date }),
-  job: (jobId: string): Promise<BilibiliJobView> => api.get(`/publish/bilibili/jobs/${jobId}`),
+    observeStudioOperation('social_publish', () => api.post(`/publish/bilibili/${encodeURIComponent(projectId)}/clips/${encodeURIComponent(clipId)}`, body), undefined, { ...workflow.context(projectId), source_type: /^studio-[a-f0-9]{32}$/.test(clipId) ? 'studio' : 'legacy', gateway: 'bilibili', scheduled: !!body.scheduled_date }),
+  job: (jobId: string): Promise<BilibiliJobView> => api.get(`/publish/bilibili/jobs/${encodeURIComponent(jobId)}`),
 }

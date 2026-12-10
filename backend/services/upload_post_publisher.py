@@ -335,6 +335,7 @@ def _write_record(project_id: str, record: dict[str, Any]) -> Path:
 def cancel_scheduled(job_id: str, config: UploadPostConfig | None = None,
                      session: requests.Session | None = None) -> dict[str, Any]:
     """DELETE /api/uploadposts/schedule/{job_id}。只取消还没发出去的排期。"""
+    validate_record_lookup_id(job_id, label="job_id")
     cfg = _require(config)
     resp = (session or requests.Session()).delete(
         f"{cfg.base_url}/api/uploadposts/schedule/{quote(job_id, safe='-._~')}",

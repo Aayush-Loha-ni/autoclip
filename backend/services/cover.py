@@ -322,7 +322,7 @@ def _safe_platform(platform: str | None) -> str:
     # Chokepoint normalization: strip/lower + safe-segment validation so a
     # service-direct caller cannot traverse via the platform segment, then
     # the existing normalize_platform mapping (aliases/unknown -> canonical).
-    cleaned = (platform or "bilibili").strip().lower()
+    cleaned = (platform or "").strip().lower() or "bilibili"
     validate_safe_segment(cleaned, label="platform")
     return normalize_platform(cleaned)
 

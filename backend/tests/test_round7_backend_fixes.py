@@ -1074,11 +1074,15 @@ def test_round9_dpapi_runtime_error_routes_are_safe_500(tmp_path, monkeypatch):
     resp = client.get("/api/v1/publish/youtube/callback", params={"state": "s", "code": "c"})
     assert resp.status_code == 200 and "已连接" in resp.text
 
-    # GET /publish/bilibili/qr-login/{id} poll: RuntimeError -> safe 500
-    # (left as RuntimeError on purpose), while BilibiliError (a
-    # RuntimeError subclass) keeps its own mapping.
-    monkeypatch.setattr(publish_api.bili, "poll_qr_login", plain_boom)
+    # GET /publish/bilibili/qr-login/{id} poll: SecretEncryptionError ->
+    # safe DPAPI 500, while BilibiliError keeps its own mapping and a
+    # plain RuntimeError propagates without the DPAPI detail.
+    monkeypatch.setattr(publish_api.bili, "poll_qr_login", boom)
     assert_safe_500(client.get("/api/v1/publish/bilibili/qr-login/abc123"), "secret-value-123")
+    monkeypatch.setattr(publish_api.bili, "poll_qr_login", plain_boom)
+    resp = client.get("/api/v1/publish/bilibili/qr-login/abc123")
+    assert resp.status_code == 500, resp.text
+    assert "密钥加密失败" not in resp.text and "secret-value-123" not in resp.text
 
     def bili_boom(_sid):
         raise publish_api.bili.BilibiliError("登录状态已过期", 401)
@@ -1104,12 +1108,18 @@ def test_round9_dpapi_runtime_error_routes_are_safe_500(tmp_path, monkeypatch):
     monkeypatch.setattr(publish_api.bsky, "verify_credentials",
                         lambda *_a, **_k: {"handle": "h.bsky.social", "did": "did:plc:x",
                                            "pds_url": "https://bsky.social"})
-    # Bluesky PUT left as RuntimeError with BlueskyError-first ordering.
-    monkeypatch.setattr(publish_api.bsky, "save_config", plain_boom)
+    # Bluesky PUT: SecretEncryptionError -> DPAPI 500 (BlueskyError first);
+    # plain RuntimeError propagates without the DPAPI detail.
+    monkeypatch.setattr(publish_api.bsky, "save_config", boom)
     assert_safe_500(
         client.put("/api/v1/publish/bluesky/config",
                    json={"handle": "h.bsky.social", "app_password": "pw-should-not-leak"}),
         "pw-should-not-leak")
+    monkeypatch.setattr(publish_api.bsky, "save_config", plain_boom)
+    resp = client.put("/api/v1/publish/bluesky/config",
+                      json={"handle": "h.bsky.social", "app_password": "pw-should-not-leak"})
+    assert resp.status_code == 500, resp.text
+    assert "密钥加密失败" not in resp.text and "secret-value-123" not in resp.text
 
 
 def test_round9_vision_settings_dpapi_runtime_error_is_safe_500(monkeypatch):
@@ -1478,8 +1488,10 @@ def test_bluesky_put_bluesky_error_precedence_over_dpapi(tmp_path, monkeypatch):
     assert resp.status_code == 400, resp.text
     assert "PDS" in resp.text and "密钥加密失败" not in resp.text
 
+    from backend.core.secret_store import SecretEncryptionError
+
     def boom(*_a, **_k):
-        raise RuntimeError("DPAPI encrypt failed secret-value-123")
+        raise SecretEncryptionError("DPAPI encrypt failed secret-value-123")
 
     monkeypatch.setattr(publish_api.bsky, "verify_credentials",
                         lambda *_a: {"handle": "h.bsky.social", "did": "did:plc:x",
@@ -1489,6 +1501,16 @@ def test_bluesky_put_bluesky_error_precedence_over_dpapi(tmp_path, monkeypatch):
                       json={"handle": "h.bsky.social", "app_password": "pw-test"})
     assert resp.status_code == 500, resp.text
     assert "密钥加密失败" in resp.text and "secret-value-123" not in resp.text
+
+    # Plain RuntimeError is NOT mislabelled as a DPAPI failure.
+    def plain_boom(*_a, **_k):
+        raise RuntimeError("DPAPI encrypt failed secret-value-123")
+
+    monkeypatch.setattr(publish_api.bsky, "save_config", plain_boom)
+    resp = client.put("/api/v1/publish/bluesky/config",
+                      json={"handle": "h.bsky.social", "app_password": "pw-test"})
+    assert resp.status_code == 500, resp.text
+    assert "密钥加密失败" not in resp.text and "secret-value-123" not in resp.text
 
 
 def test_packaging_html_no_context_fallback_registers_page_ws(tmp_path, monkeypatch):
@@ -1789,3 +1811,223 @@ def test_legacy_put_settings_secret_encryption_error_safe_500(tmp_path, monkeypa
     assert excinfo.value.status_code == 500
     assert "密钥加密失败" in str(excinfo.value.detail)
     assert "secret-value-123" not in str(excinfo.value.detail)
+
+
+# --------------------------------------------------------- Round 11 --
+def test_desktop_config_host_setter_normalizes(monkeypatch):
+    import os
+
+    from backend.core.desktop_config import get_desktop_config
+
+    cfg = get_desktop_config()
+    monkeypatch.setenv("AUTOCLIP_HOST", "127.0.0.1")
+    cfg.host = " 127.0.0.1 "
+    assert cfg.host == "127.0.0.1" and os.environ["AUTOCLIP_HOST"] == "127.0.0.1"
+    cfg.host = ""
+    assert cfg.host == "127.0.0.1" and os.environ["AUTOCLIP_HOST"] == "127.0.0.1"
+    cfg.host = "   "
+    assert cfg.host == "127.0.0.1"
+    cfg.host = " 0.0.0.0 "
+    assert cfg.host == "0.0.0.0"
+    for bad in (".", "..", "...", " . "):
+        with pytest.raises(ValueError, match="AUTOCLIP_HOST"):
+            cfg.host = bad
+        # A rejected set leaves the previous env value untouched.
+        assert os.environ["AUTOCLIP_HOST"] == "0.0.0.0"
+
+
+def _legacy_settings_client(tmp_path, monkeypatch):
+    _data_env(tmp_path, monkeypatch)
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.api.v1 import settings as settings_api
+    from backend.core.desktop_config import DesktopPaths
+
+    config = settings_api.get_desktop_config()
+    monkeypatch.setattr(config, "paths", DesktopPaths(
+        data_dir=tmp_path, cache_dir=tmp_path / "cache", temp_dir=tmp_path / "temp",
+        database_url=f"sqlite:///{tmp_path / 'autoclip.db'}"))
+    monkeypatch.setenv("AUTOCLIP_HOST", "127.0.0.1")
+    app = FastAPI()
+    app.include_router(settings_api.router, prefix="/api/v1")
+    return settings_api, config, TestClient(app, raise_server_exceptions=False)
+
+
+def test_legacy_put_settings_host_dot_rejected_400_file_unchanged(tmp_path, monkeypatch):
+    settings_api, config, client = _legacy_settings_client(tmp_path, monkeypatch)
+
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(json.dumps(settings_api.DesktopSettings().model_dump()), encoding="utf-8")
+    before = settings_file.read_bytes()
+
+    def put_payload(host):
+        payload = settings_api.DesktopSettings(
+            service=settings_api.ServiceSettings(host=host)).model_dump()
+        return client.put("/api/v1/settings/", json=payload)
+
+    resp = put_payload(".")
+    assert resp.status_code == 400, resp.text
+    assert settings_file.read_bytes() == before
+    assert config.host == "127.0.0.1"
+    resp = client.get("/api/v1/settings/")
+    assert resp.status_code == 200 and resp.json()["service"]["host"] == "127.0.0.1"
+
+    resp = put_payload(" 127.0.0.1 ")
+    assert resp.status_code == 200, resp.text
+    assert client.get("/api/v1/settings/").json()["service"]["host"] == "127.0.0.1"
+
+    resp = put_payload("")
+    assert resp.status_code == 200, resp.text
+    assert client.get("/api/v1/settings/").json()["service"]["host"] == "127.0.0.1"
+
+
+def test_legacy_put_settings_generic_error_no_echo(tmp_path, monkeypatch):
+    settings_api, _config, client = _legacy_settings_client(tmp_path, monkeypatch)
+
+    def boom(*_a, **_k):
+        raise RuntimeError("unexpected boom secret-value-123")
+
+    monkeypatch.setattr(settings_api.ai_models, "_atomic_write_json", boom)
+    payload = settings_api.DesktopSettings(
+        api=settings_api.ApiSettings(api_keys=settings_api.ApiKeys(dashscope="sk-real-secret-123456"))).model_dump()
+    resp = client.put("/api/v1/settings/", json=payload)
+    assert resp.status_code == 500, resp.text
+    assert "更新设置失败" in resp.text
+    assert "secret-value-123" not in resp.text and "unexpected boom" not in resp.text
+
+
+def test_cover_whitespace_platform_defaults_bilibili(tmp_path, monkeypatch):
+    _data_env(tmp_path, monkeypatch)
+    from backend.services import cover
+
+    assert cover._safe_platform("   ") == "bilibili"
+    assert cover._safe_platform("") == "bilibili"
+    assert cover._safe_platform(None) == "bilibili"
+    assert cover._safe_platform(" Bilibili ") == "bilibili"
+    # Existing normalize_platform mapping for non-empty inputs is preserved.
+    assert cover._safe_platform(" YouTube ") == "douyin"
+    assert cover.cover_path("p1", "clip1", "   ") == cover.cover_path("p1", "clip1", "bilibili")
+    assert cover.meta_path("p1", "clip1", " Bilibili ") == cover.meta_path("p1", "clip1", "bilibili")
+    for bad in ("../evil", "..\\evil", "a/b"):
+        with pytest.raises(ValueError):
+            cover._safe_platform(bad)
+        with pytest.raises(ValueError):
+            cover.cover_path("p1", "clip1", bad)
+
+
+def test_registry_css_string_import_and_protocol_relative_html(tmp_path):
+    from backend.services.studio.templates.registry import (
+        TemplateRegistryError, _page_contract, load_directory, load_shipping,
+    )
+    from backend.services.studio.templates.spec import HTML_TEMPLATE_IDS
+
+    folder = _minimal_template(tmp_path / "mytpl11")
+
+    # Main style.css: string-form absolute + protocol-relative @import.
+    for style in ('@import "/abs.css"; body{}',
+                  "@import '//evil.example/x.css'; body{}",
+                  '@import "//evil.example/x.css"; body{}'):
+        (folder / "style.css").write_text(style, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "style.css" in str(excinfo.value), style
+    # Relative @import and data: url() stay allowed in main style.
+    (folder / "style.css").write_text(
+        '@import "foo.css"; body{background:url(data:image/png;base64,AAA)}', encoding="utf-8")
+    _page_contract(folder)
+    (folder / "style.css").write_text("body{}", encoding="utf-8")
+
+    # Extra css gets the same string-form checks.
+    for style in ('@import "/abs.css"; body{}', "@import '//evil.example/x.css'; body{}"):
+        (folder / "extra.css").write_text(style, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.css" in str(excinfo.value), style
+    (folder / "extra.css").write_text(
+        '@import "foo.css"; body{background:url(data:image/png;base64,AAA)}', encoding="utf-8")
+    _page_contract(folder)
+
+    # Extra html: protocol-relative src=/href= (either quote style).
+    for html_doc in ('<script src="//evil.example/x.js"></script>',
+                     "<a href='//evil.example/x'>x</a>"):
+        (folder / "extra.html").write_text(html_doc, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.html" in str(excinfo.value), html_doc
+    (folder / "extra.html").write_text('<a href="foo.html">x</a>', encoding="utf-8")
+    _page_contract(folder)
+    (folder / "extra.html").unlink()
+
+    # Main index.html protocol-relative refs are flagged too.
+    (folder / "index.html").write_text(
+        '<link href="style.css"><script src="template.js"></script>'
+        '<img src="//evil.example/x.png">', encoding="utf-8")
+    with pytest.raises(TemplateRegistryError) as excinfo:
+        _page_contract(folder)
+    assert "index.html" in str(excinfo.value)
+    (folder / "index.html").write_text(
+        '<link href="style.css"><script src="template.js"></script>', encoding="utf-8")
+    _page_contract(folder)
+
+    # Shipped templates still load under the widened scan.
+    assert set(load_shipping()) == set(HTML_TEMPLATE_IDS)
+    catalog_root = Path(__file__).resolve().parents[2] / "templates-catalog"
+    if catalog_root.is_dir():
+        assert len(load_directory(catalog_root)) >= 30
+
+
+def test_cancel_scheduled_rejects_traversal_ids():
+    from backend.services import upload_post_publisher as up
+
+    seen = []
+
+    class Resp:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return {}
+
+    class Sess:
+        def delete(self, url, **kw):
+            seen.append(url)
+            return Resp()
+
+    cfg = up.UploadPostConfig(api_key="k", base_url="https://u.test")
+    for bad in ("../evil", "a/b", "a\\b", ".", "..", "a%2fb", "a?x=1", "a#frag"):
+        with pytest.raises(ValueError):
+            up.cancel_scheduled(bad, config=cfg, session=Sess())
+    assert seen == []
+    # Space/plus ids are allowed by design (quote() encodes them).
+    up.cancel_scheduled("job 1+x", config=cfg, session=Sess())
+    assert seen == ["https://u.test/api/uploadposts/schedule/job%201%2Bx"]
+
+
+def test_fetch_remote_media_http_error_no_retry(monkeypatch):
+    import urllib.error
+
+    from backend.services.studio.templates import catalog
+
+    monkeypatch.setattr(catalog.socket, "getaddrinfo", _public_dns)
+    calls = []
+
+    class FakeOpener:
+        def open(self, req, timeout=None):
+            calls.append(req.full_url)
+            raise urllib.error.HTTPError(req.full_url, 404, "not found", {}, None)
+
+    with pytest.raises(catalog.TemplateCatalogError, match="HTTP 404"):
+        catalog.fetch_remote_media("https://example.com/poster.webp", opener=FakeOpener())
+    assert len(calls) == 1
+
+
+def test_packaging_html_fonts_probe_uses_allsettled_source_level():
+    # Source-level only: no JS execution harness for the Playwright evaluate
+    # snippet, so assert the generated probe keeps its per-font degrade shape.
+    from backend.services.studio import packaging_html as html
+
+    source = Path(html.__file__).read_text(encoding="utf-8")
+    assert "await Promise.allSettled(specs.map(async ([spec, text]) => {" in source
+    assert "try { await document.fonts.load(spec, text); } catch (e)" in source
+    assert "await document.fonts.ready;" in source

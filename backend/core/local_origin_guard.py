@@ -51,6 +51,9 @@ LOOPBACK_BINDS = {"", "127.0.0.1", "localhost", "::1", "[::1]"}
 def _is_loopback_bind(value: str) -> bool:
     # Trailing root dot ("localhost.") names the same host; normalize it away
     # so AUTOCLIP_HOST=localhost. still classifies as a loopback bind.
+    # Degenerate all-dots binds ("." / "..") strip to "" here and classify as
+    # enforced-loopback (fail-closed); startup also rejects them via
+    # main.normalize_bind_host.
     value = value.strip().lower().rstrip('.')
     if value in LOOPBACK_BINDS:
         return True

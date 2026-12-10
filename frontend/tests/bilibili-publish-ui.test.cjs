@@ -636,3 +636,39 @@ test('PlatformAuthDialog handles partial/missing channels in initialOverview wit
   })
   assert.ok(document.body.textContent.includes('Zernio'))
 })
+
+test('bilibiliApi and coverApi encodeURIComponent every interpolated path id', async () => {
+  const urls = []
+  const fakeApi = {
+    get: url => { urls.push(['get', url]); return Promise.resolve({}) },
+    post: url => { urls.push(['post', url]); return Promise.resolve({}) },
+    put: url => { urls.push(['put', url]); return Promise.resolve({}) },
+    delete: url => { urls.push(['delete', url]); return Promise.resolve({}) },
+  }
+  const apiModule = { __esModule: true, default: fakeApi }
+  const { bilibiliApi } = loadTs(src('publish/bilibiliApi.ts'), {
+    '../analytics/observer': { workflow: { context: () => ({}) } },
+    '../analytics/studio': { observeStudioOperation: (_name, fn) => fn() },
+    '../services/api': apiModule,
+    './uploadPostApi': {},
+  })
+  const { coverApi } = loadTs(src('publish/coverApi.ts'), {
+    '../services/api': apiModule,
+  })
+
+  await bilibiliApi.start('p 1?x', 'c 1?y', { subtitles: true, title_card: false, visibility: 'private' })
+  await bilibiliApi.job('job 1?x')
+  await bilibiliApi.pollQrLogin('sess 1?x')
+  await coverApi.get('p 1?x', 'c 1?y')
+  await coverApi.start('p 1?x', 'c 1?y')
+  await coverApi.job('job 1?x')
+  await coverApi.cancel('job 1?x')
+
+  const seen = urls.map(([, url]) => url)
+  assert.ok(seen.includes('/publish/bilibili/p%201%3Fx/clips/c%201%3Fy'), seen.join('\n'))
+  assert.ok(seen.includes('/publish/bilibili/jobs/job%201%3Fx'), seen.join('\n'))
+  assert.ok(seen.includes('/publish/bilibili/qr-login/sess%201%3Fx'), seen.join('\n'))
+  assert.ok(seen.includes('/publish/covers/p%201%3Fx/clips/c%201%3Fy'), seen.join('\n'))
+  assert.ok(seen.includes('/publish/covers/jobs/job%201%3Fx'), seen.join('\n'))
+  assert.ok(seen.includes('/publish/covers/jobs/job%201%3Fx/cancel'), seen.join('\n'))
+})

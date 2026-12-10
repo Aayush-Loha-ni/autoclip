@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 from backend import __version__
 from backend.core.llm_telemetry import sanitize_exception_text
-from backend.core.desktop_config import get_desktop_config, is_desktop_mode, DesktopConfig, save_desktop_config
+from backend.core.desktop_config import get_desktop_config, is_desktop_mode, DesktopConfig, normalize_host, save_desktop_config
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -729,6 +729,12 @@ async def test_api_connection(request: TestApiRequest):
 async def update_settings(settings: DesktopSettings):
     """更新设置"""
     try:
+        # Validate service.host before any writes: an all-dots host would
+        # otherwise poison AUTOCLIP_HOST and break later settings reads.
+        try:
+            settings.service.host = normalize_host(settings.service.host)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="服务主机无效（\".\" / \"..\" 不是合法主机名）") from exc
         # Masked round-trip: GET returns mask_secret() values; a PUT echoing
         # the mask unchanged must not clobber the stored secret with the mask.
         # Accepted trade-off: a real new key that exactly equals the stored

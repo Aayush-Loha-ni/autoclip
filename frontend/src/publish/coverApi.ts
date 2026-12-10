@@ -69,9 +69,9 @@ export const coverApi = {
     api.put('/publish/covers/config', body),
   clearConfig: (): Promise<CoverConfigView & { ok?: boolean }> => api.delete('/publish/covers/config'),
   get: (projectId: string, clipId: string, platform = 'bilibili'): Promise<CoverView> =>
-    api.get(`/publish/covers/${projectId}/clips/${clipId}`, { params: { platform } }),
+    api.get(`/publish/covers/${encodeURIComponent(projectId)}/clips/${encodeURIComponent(clipId)}`, { params: { platform } }),
   start: (projectId: string, clipId: string, body: CoverGenerateBody = {}): Promise<{ ok: boolean; job_id: string; status: string } | CoverView> =>
-    api.post(`/publish/covers/${projectId}/clips/${clipId}`, body),
-  job: (jobId: string): Promise<CoverJobView> => api.get(`/publish/covers/jobs/${jobId}`),
-  cancel: (jobId: string): Promise<CoverJobView> => api.post(`/publish/covers/jobs/${jobId}/cancel`),
+    api.post(`/publish/covers/${encodeURIComponent(projectId)}/clips/${encodeURIComponent(clipId)}`, body),
+  job: (jobId: string): Promise<CoverJobView> => api.get(`/publish/covers/jobs/${encodeURIComponent(jobId)}`),
+  cancel: (jobId: string): Promise<CoverJobView> => api.post(`/publish/covers/jobs/${encodeURIComponent(jobId)}/cancel`),
 }

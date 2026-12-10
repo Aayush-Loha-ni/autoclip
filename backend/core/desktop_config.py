@@ -16,6 +16,15 @@ from . import path_utils
 from .config import settings
 
 
+def normalize_host(value: str | None) -> str:
+    # Mirror backend.main.normalize_bind_host (importing it would build the
+    # whole app): strip, empty -> loopback, all-dots -> ValueError.
+    cleaned = (value or "").strip()
+    if cleaned and set(cleaned) == {"."}:
+        raise ValueError(f'无效的 AUTOCLIP_HOST 绑定地址: {value!r}（"." / ".." 不是合法主机名）')
+    return cleaned or "127.0.0.1"
+
+
 @dataclass
 class DesktopPaths:
     data_dir: Path
@@ -169,17 +178,13 @@ class DesktopConfig:
 
     @property
     def host(self) -> str:
-        # Mirror backend.main.normalize_bind_host (importing it would build
-        # the whole app): strip, empty -> loopback, all-dots -> ValueError.
-        raw = os.getenv("AUTOCLIP_HOST", "127.0.0.1")
-        cleaned = (raw or "").strip()
-        if cleaned and set(cleaned) == {"."}:
-            raise ValueError(f'无效的 AUTOCLIP_HOST 绑定地址: {raw!r}（"." / ".." 不是合法主机名）')
-        return cleaned or "127.0.0.1"
+        return normalize_host(os.getenv("AUTOCLIP_HOST", "127.0.0.1"))
 
     @host.setter
     def host(self, value: str) -> None:
-        os.environ["AUTOCLIP_HOST"] = value
+        # Normalize like the getter so a raw "." can never poison the env
+        # and break every later settings read until restart.
+        os.environ["AUTOCLIP_HOST"] = normalize_host(value)
 
     @property
     def port(self) -> int:

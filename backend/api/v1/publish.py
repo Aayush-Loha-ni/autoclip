@@ -340,9 +340,9 @@ async def poll_bilibili_qr_login(session_id: str):
         return await asyncio.to_thread(bili.poll_qr_login, session_id)
     except bili.BilibiliError as e:
         raise _bili_error(e)
-    except RuntimeError as exc:
-        # DPAPI encrypt failure on confirm-save (BilibiliError is a
-        # RuntimeError subclass, handled above): safe detail, no secrets.
+    except SecretEncryptionError as exc:
+        # DPAPI encrypt failure on confirm-save: safe detail, no secrets.
+        # Plain RuntimeError propagates (generic 500, no DPAPI mislabel).
         raise HTTPException(status_code=500, detail="密钥加密失败，保存配置失败，请重试") from exc
 
 
@@ -523,10 +523,10 @@ async def put_bluesky_config(body: BlueskyConfigBody):
             pds_url=verified["pds_url"],
         )
     except bsky.BlueskyError as exc:
-        # BlueskyError (e.g. invalid pds_url) is a RuntimeError subclass with
-        # its own domain mapping; it must win over the DPAPI catch below.
+        # BlueskyError (e.g. invalid pds_url) has its own domain mapping;
+        # it must win over the DPAPI catch below.
         raise _bsky_error(exc) from exc
-    except RuntimeError as exc:
+    except SecretEncryptionError as exc:
         raise HTTPException(status_code=500, detail="密钥加密失败，保存配置失败，请重试") from exc
     payload = {"ok": True, **cfg.public()}
     if cfg.source == "env":
