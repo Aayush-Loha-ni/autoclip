@@ -60,6 +60,7 @@ jobs:
       synced: ${{ steps.decide.outputs.synced }}
       fork_version: ${{ steps.version.outputs.version }}
       upstream_sha: ${{ steps.decide.outputs.upstream_sha }}
+      base_sha: ${{ steps.decide.outputs.base_sha }}
       staging_sha: ${{ steps.push.outputs.staging_sha }}
     steps:
       - name: Checkout fork branch
@@ -94,6 +95,7 @@ jobs:
           # The saved version also feeds fork.N counting in the version step.
           mkdir -p "$RUNNER_TEMP/fork-sync"
           git rev-parse HEAD > "$RUNNER_TEMP/fork-sync/base-sha"
+          echo "base_sha=$(cat "$RUNNER_TEMP/fork-sync/base-sha")" >> "$GITHUB_OUTPUT"
           python3 - <<'PY'
           import json, os, pathlib
           conf = json.loads(pathlib.Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
@@ -343,7 +345,7 @@ jobs:
           echo "staging_sha=$SHA" >> "$GITHUB_OUTPUT"
           # Staging ref, NOT youtube-graft-main: main only advances after the
           # release job publishes successfully (see its final step). A failed
-          # build leaves main un-merged, so the next hourly dispatch retries
+          # build leaves main un-merged, so the next 12-hourly dispatch retries
           # from the old main tip and deterministically re-merges upstream —
           # closing the old push-before-build gap. The Cloudflare worker is
           # unchanged: it only dispatches this workflow.
@@ -370,6 +372,7 @@ jobs:
       FORK_VERSION: ${{ needs.sync.outputs.fork_version }}
       UPSTREAM_SHA: ${{ needs.sync.outputs.upstream_sha }}
       STAGING_SHA: ${{ needs.sync.outputs.staging_sha }}
+      BASE_SHA: ${{ needs.sync.outputs.base_sha }}
     steps:
       - name: Force LF line endings
         run: |
@@ -524,17 +527,18 @@ jobs:
           # --force); a non-FF rejection means main moved meanwhile and
           # fails loudly instead of overwriting it. force_release with no
           # upstream change: staging == old main + version commit, still FF.
-          # The release checkout is shallow (fetch-depth: 1 of the staging
-          # SHA), so fetch the complete commit graph of main first (blobless:
-          # ancestry only, trees/blobs for HEAD are already present):
-          # --deepen=<N> proved unreliable here (the ancestor check silently
-          # failed after a successful publish when the deepened walk did not
-          # connect HEAD to the pre-merge main tip). Without the ancestry
-          # objects git also rejects the push with "remote contains work you
-          # do not have" even for a true fast-forward.
-          git fetch --filter=blob:none origin youtube-graft-main
-          if ! git merge-base --is-ancestor FETCH_HEAD HEAD; then
-            echo "::error::youtube-graft-main moved during this run (FETCH_HEAD is not an ancestor of the built SHA); the release is published but main was not fast-forwarded. The next sync re-merges from the new main tip."
+          # Main-moved check WITHOUT walking ancestry: the release checkout
+          # is shallow (fetch-depth: 1), and both --deepen=<N> and blobless
+          # fetches proved unreliable here (shallow grafts persist and fetch
+          # negotiation assumes the shallow history is present, so the
+          # ancestor check silently failed after successful publishes).
+          # Instead compare the fetched main tip to the base SHA the sync
+          # job recorded before merging (needs.sync.outputs.base_sha): equal
+          # means main did not move during this run. The push below is still
+          # a plain (non-force) fast-forward enforced server-side.
+          git fetch --depth=1 origin youtube-graft-main
+          if [ "$(git rev-parse FETCH_HEAD)" != "$BASE_SHA" ]; then
+            echo "::error::youtube-graft-main moved during this run (now $(git rev-parse FETCH_HEAD), sync base was $BASE_SHA); the release is published but main was not fast-forwarded. The next sync re-merges from the new main tip."
             exit 1
           fi
           git push "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:youtube-graft-main
