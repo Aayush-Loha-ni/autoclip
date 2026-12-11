@@ -636,7 +636,10 @@ test('PlatformAuthDialog handles partial/missing channels in overview without Ty
   })
   assert.ok(document.body.textContent.includes('Zernio'))
   assert.ok(document.body.textContent.includes('Upload-Post'))
-  assert.ok(document.querySelector('button'), 'gateway tab buttons render')
+  const gatewayTabs = [...document.querySelectorAll('.ac-auth-gateway-segmented button')]
+  assert.ok(gatewayTabs.length >= 2, 'gateway tab buttons render')
+  assert.ok(gatewayTabs.some(b => b.textContent.includes('Zernio')))
+  assert.ok(gatewayTabs.some(b => b.textContent.includes('Upload-Post')))
 })
 
 test('bilibiliApi and coverApi encodeURIComponent every interpolated path id', async () => {

@@ -2094,6 +2094,40 @@ def test_packaging_html_fonts_probe_executes_and_resolves_when_a_font_rejects():
     assert "probe-ok" in proc.stdout
 
 
+def test_template_faceready_throwing_fonts_check_degrades_to_ready():
+    # L2: faceReady's fallback check() call sits inside try/catch in both
+    # shipping templates; a throwing fonts.check must degrade to ready=true,
+    # never propagate. Executes the verbatim function under Node.
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node unavailable: cannot execute faceReady")
+
+    root = Path(__file__).resolve().parents[2]
+    for rel in ("backend/assets/templates/street/template.js",
+                "backend/assets/templates/editorial/template.js"):
+        text = (root / rel).read_text(encoding="utf-8")
+        start = text.index("function faceReady(node, face) {")
+        end = text.index("\n  }\n", start) + len("\n  }\n")
+        snippet = text[start:end]
+        script = (
+            "globalThis.document = { fonts: { check: () => { throw new Error('check boom'); } } };\n"
+            f"{snippet}\n"
+            "const node = { textContent: 'Hello' };\n"
+            "const r1 = faceReady(node, '16px Anton');\n"
+            "document.fonts.check = () => false;\n"
+            "const r2 = faceReady(node, '16px Anton');\n"
+            "document.fonts = undefined;\n"
+            "const r3 = faceReady(node, '16px Anton');\n"
+            "console.log([r1, r2, r3].join(' '));\n"
+        )
+        proc = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 0, (rel, proc.stderr)
+        assert proc.stdout.strip() == "true false true", (rel, proc.stdout)
+
+
 # --------------------------------------------------------- Round 12 --
 def test_registry_root_relative_import_url_and_no_space_imports(tmp_path):
     from backend.services.studio.templates.registry import TemplateRegistryError, _page_contract

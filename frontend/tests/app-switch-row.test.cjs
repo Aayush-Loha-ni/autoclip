@@ -33,7 +33,7 @@ function loadRow() {
   const req = (id) => {
     if (id === 'react' || id === 'react/jsx-runtime') return require(id)
     if (id === 'antd') return { Switch }
-    if (id === '../../ui/toast') return { acToast: { error() {} } }
+    if (id === '../../ui/toast') return { acToast: { error() {}, success() {}, warning() {}, info() {} } }
     if (id === '../../i18n') return { t: value => value }
     if (id === '../../ui') return { Row, Btn: ({ children }) => h('button', null, children) }
     throw new Error('unexpected import ' + id)
