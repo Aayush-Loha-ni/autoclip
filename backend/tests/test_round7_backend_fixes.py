@@ -2171,6 +2171,27 @@ def test_html_overlay_egress_guard_and_script_json_escapes_are_pinned():
     assert "websocket egress not blocked in html_overlay render" in source
 
 
+def test_composer_and_stage5_websocket_guards_are_pinned():
+    # Parity pin: the offline contexts in composer/stage5 must also close
+    # websockets explicitly, not rely on offline emulation alone.
+    from backend.services.studio.automotion import stage5_gate
+    from backend.services.studio.automotion.composer import renderer as composer_renderer
+
+    composer_source = Path(composer_renderer.__file__).read_text(encoding="utf-8")
+    assert 'ctx.route_web_socket("**/*", lambda ws: ws.close())' in composer_source
+    assert "websocket egress relies on offline emulation in composer render" in composer_source
+
+    stage5_source = Path(stage5_gate.__file__).read_text(encoding="utf-8")
+    assert 'ctx.route_web_socket("**/*", lambda ws: ws.close())' in stage5_source
+    assert "websocket egress relies on offline emulation in stage5 probe" in stage5_source
+
+    # Packaging warns (once) if neither context nor page can block websockets.
+    from backend.services.studio import packaging_html as ph
+
+    packaging_source = Path(ph.__file__).read_text(encoding="utf-8")
+    assert "websocket egress not blocked in packaging render" in packaging_source
+
+
 # --------------------------------------------------------- Round 12 --
 def test_registry_root_relative_import_url_and_no_space_imports(tmp_path):
     from backend.services.studio.templates.registry import TemplateRegistryError, _page_contract

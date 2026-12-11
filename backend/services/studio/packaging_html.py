@@ -735,6 +735,7 @@ async def _playwright_frames(template: str, fill: dict, frame_count: int, fps: i
             # Playwright BrowserContext has route_web_socket.
             context = None
             context_ws = False
+            ws_warned = False
             if hasattr(browser, 'new_context'):
                 context = await browser.new_context(viewport={'width': width, 'height': height}, device_scale_factor=1)
                 await context.route('**/*', route_handler)
@@ -747,7 +748,9 @@ async def _playwright_frames(template: str, fill: dict, frame_count: int, fps: i
                     page = await browser.new_page(viewport={'width': width, 'height': height}, device_scale_factor=1)
                     await page.route('**/*', route_handler)
                 if not context_ws:
-                    await _block_websockets(page)
+                    if not await _block_websockets(page) and not ws_warned:
+                        ws_warned = True
+                        logger.warning('Playwright context/page has no route_web_socket; websocket egress not blocked in packaging render')
                 await page.goto(page_url)
                 await page.evaluate('(fill) => window.setData(fill)', effective_fill)
                 from backend.services.studio.caption_appearance import build_html_caption_css
