@@ -2192,6 +2192,87 @@ def test_composer_and_stage5_websocket_guards_are_pinned():
     assert "websocket egress not blocked in packaging render" in packaging_source
 
 
+def test_packaging_warns_once_when_no_websocket_blocking_available(tmp_path, monkeypatch, caplog):
+    # Executed warn-once semantics: a Playwright without route_web_socket on
+    # context or page must warn exactly once per render, not per page.
+    import asyncio
+    import logging
+
+    from backend.services.studio import packaging_html as html
+    from backend.services.studio.templates import registry as reg
+
+    tpl = tmp_path / "tpl"
+    tpl.mkdir()
+    (tpl / "index.html").write_text("<html>", encoding="utf-8")
+
+    class FakePage:  # deliberately NO route_web_socket
+        async def goto(self, _url):
+            pass
+
+        async def evaluate(self, *_a, **_k):
+            return {}
+
+        async def screenshot(self, **_k):
+            return b"png"
+
+        async def add_style_tag(self, **_k):
+            pass
+
+    class FakeContext:  # deliberately NO route_web_socket
+        def __init__(self):
+            self.page = FakePage()
+
+        async def route(self, pattern, handler):
+            pass
+
+        async def new_page(self):
+            return self.page
+
+    context = FakeContext()
+
+    class FakeBrowser:
+        async def new_context(self, **_k):
+            return context
+
+        async def new_page(self):
+            raise AssertionError("context path must not use browser.new_page")
+
+        async def close(self):
+            pass
+
+    class FakeChromium:
+        async def launch(self, **_k):
+            return FakeBrowser()
+
+    class FakePlaywright:
+        chromium = FakeChromium()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    async def fake_capture(_n, _fps, _render, _shoot, out_dir=None):
+        return []
+
+    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: FakePlaywright())
+    monkeypatch.setattr("backend.services.packaging_runtime.launch_kwargs", lambda: {})
+    monkeypatch.setattr(reg, "get", lambda _tid: SimpleNamespace(
+        canvas=SimpleNamespace(overlay_px=(8, 8)), variables=None))
+    monkeypatch.setattr(reg, "resolve_dir", lambda _tid: tpl)
+    monkeypatch.setattr(html, "capture_changed", fake_capture)
+
+    with caplog.at_level(logging.WARNING, logger=html.logger.name):
+        # frame_count=2 -> two pages render; warning fires exactly once.
+        assert asyncio.run(html._playwright_frames("demo", {}, 2, 30)) == []
+    warnings = [
+        r for r in caplog.records
+        if "websocket egress not blocked in packaging render" in r.getMessage()
+    ]
+    assert len(warnings) == 1
+
+
 # --------------------------------------------------------- Round 12 --
 def test_registry_root_relative_import_url_and_no_space_imports(tmp_path):
     from backend.services.studio.templates.registry import TemplateRegistryError, _page_contract
