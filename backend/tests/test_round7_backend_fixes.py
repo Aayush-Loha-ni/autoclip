@@ -2218,6 +2218,8 @@ def test_packaging_warns_once_when_no_websocket_blocking_available(tmp_path, mon
         async def add_style_tag(self, **_k):
             pass
 
+    pages = []
+
     class FakeContext:  # deliberately NO route_web_socket
         def __init__(self):
             self.new_page_calls = 0
@@ -2227,7 +2229,9 @@ def test_packaging_warns_once_when_no_websocket_blocking_available(tmp_path, mon
 
         async def new_page(self):
             self.new_page_calls += 1
-            return FakePage()
+            page = FakePage()
+            pages.append(page)
+            return page
 
     context = FakeContext()
 
@@ -2268,6 +2272,7 @@ def test_packaging_warns_once_when_no_websocket_blocking_available(tmp_path, mon
         # frame_count=2 -> two pages render; warning fires exactly once.
         assert asyncio.run(html._playwright_frames("demo", {}, 2, 30)) == []
     assert context.new_page_calls == 2
+    assert len(pages) == 2 and len({id(p) for p in pages}) == 2
     warnings = [
         r for r in caplog.records
         if "websocket egress not blocked in packaging render" in r.getMessage()
@@ -2361,7 +2366,8 @@ def test_packaging_no_websocket_warning_when_page_registers_ws(tmp_path, monkeyp
     with caplog.at_level(logging.WARNING, logger=html.logger.name):
         assert asyncio.run(html._playwright_frames("demo", {}, 2, 30)) == []
     assert context.new_page_calls == 2
-    assert all(page.ws_calls for page in pages)
+    assert len(pages) == 2 and len({id(p) for p in pages}) == 2
+    assert all([pat for pat, _h in page.ws_calls] == ["**/*"] for page in pages)
     warnings = [
         r for r in caplog.records
         if "websocket egress not blocked in packaging render" in r.getMessage()
