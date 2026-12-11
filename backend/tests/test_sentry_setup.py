@@ -707,6 +707,14 @@ def test_before_send_drops_project_deleted_and_cloner_reference_download_user_er
     tb_event = {'exception': {'values': [{'type': 'UserFacingError', 'value': 'download failed'}]}}
     assert sentry_setup.before_send(tb_event, {'exc_info': _exc_info}) is None
 
+    # Negative control: an unrelated UserFacingError traceback is still reported.
+    try:
+        raise _UFE('unrelated')
+    except _UFE:
+        _other_info = _sys.exc_info()
+    other_tb_event = {'exception': {'values': [{'type': 'UserFacingError', 'value': 'unrelated'}]}}
+    assert sentry_setup.before_send(other_tb_event, {'exc_info': _other_info}) is not None
+
     # UserFacingError from an unrelated module is still reported.
     other_user_err = {
         'exception': {'values': [{

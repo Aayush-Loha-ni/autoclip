@@ -2141,6 +2141,9 @@ def test_motion_pipeline_egress_guard_is_context_level_with_ws_block():
     assert "page = context.new_page()" in source
     assert "browser.new_page(" not in source
     assert "page.route(" not in source
+    # Handler semantics: local schemes continue, everything else aborts.
+    assert "startswith(('file://', 'data:', 'about:'))" in source
+    assert "else route.abort()" in source
 
 
 # --------------------------------------------------------- Round 12 --

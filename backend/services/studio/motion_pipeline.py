@@ -415,6 +415,8 @@ def _render_kit_layer_ffv1(
         )
         if hasattr(context, 'route_web_socket'):
             context.route_web_socket('**/*', lambda ws: ws.close())
+        else:
+            logger.warning('Playwright context has no route_web_socket; websocket egress not blocked in motion render')
         page = context.new_page()
         page.goto(html_path.resolve().as_uri(), wait_until='load')
         page.evaluate('() => document.fonts.ready')

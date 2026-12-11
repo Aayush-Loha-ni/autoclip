@@ -663,7 +663,7 @@ const BROLL_WINDOWS = {json.dumps(broll_js)};
 const NATIVE_GRAPHIC_WINDOWS = {json.dumps(native_graphic_js)};
 const SPLIT_WINDOWS = {json.dumps(split_js)};
 const SPLIT_SUB_TOP = {json.dumps(split_sub_top)};
-const BEATS = {json.dumps(beats_meta, ensure_ascii=False)};
+const BEATS = {json.dumps(beats_meta, ensure_ascii=False).replace('</', '<\\/')};
 const CUES = {json.dumps(cues_js, ensure_ascii=False)};
 
 const tl = gsap.timeline({{ paused: true }});
@@ -971,7 +971,18 @@ def render_html_to_alpha_mov(
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(**launch_kwargs)
-            page = browser.new_page(viewport={"width": width, "height": height})
+            context = browser.new_context(viewport={"width": width, "height": height})
+            # Hard-block external egress at context level (covers Workers/websockets);
+            # only local generated assets (file/data/about) may load.
+            context.route(
+                "**/*",
+                lambda route: route.continue_()
+                if route.request.url.startswith(("file://", "data:", "about:"))
+                else route.abort(),
+            )
+            if hasattr(context, "route_web_socket"):
+                context.route_web_socket("**/*", lambda ws: ws.close())
+            page = context.new_page()
             page.goto(html_file.as_uri(), wait_until="load")
             page.wait_for_timeout(120)
             for i in range(n_frames):
