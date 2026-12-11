@@ -606,11 +606,11 @@ test('PublishWeekPage resumes polling an in-flight Bilibili job after a poll err
   }
 })
 
-test('PlatformAuthDialog handles partial/missing channels in initialOverview without TypeError (AUTOCLIP-FRONTEND-W)', async () => {
+test('PlatformAuthDialog handles partial/missing channels in overview without TypeError (AUTOCLIP-FRONTEND-W)', async () => {
   const { PlatformAuthDialog } = loadTs(src('publish/PlatformConnectors.tsx'), {
     '../i18n': { default: { language: 'zh' }, t: key => key },
     'react-i18next': { useTranslation() {} },
-    '../ui/toast': { acToast: { success: () => {} } },
+    '../ui/toast': { acToast: { success: () => {}, error: () => {}, warning: () => {}, info: () => {} } },
     '../ui': ui,
     '../utils/externalLinks': { openExternalLink: () => {} },
     './guide': { publishGuideHref: () => 'https://example.com' },
@@ -629,8 +629,8 @@ test('PlatformAuthDialog handles partial/missing channels in initialOverview wit
   await React.act(async () => {
     root.render(React.createElement(PlatformAuthDialog, {
       open: true,
-      platform: 'youtube',
-      initialOverview: { connected_count: 0, connected_strategy_ids: [], overseas_preferred: 'zernio', platforms: [] },
+      platform: 'overseas',
+      overview: { connected_count: 0, connected_strategy_ids: [], overseas_preferred: 'zernio', platforms: [] },
       onClose: () => {},
     }))
   })

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { message } from 'antd'
+import { acToast } from '../../ui/toast'
 import { settingsApi } from '../../services/api'
 import { t } from '../../i18n'
 import { Row, Segmented } from '../../ui'
@@ -46,7 +46,7 @@ export default function OutputNarrationSetting() {
   const save = (patch: Partial<NarrationDefaults>) => {
     const next = { ...s, ...patch }
     setS(next)
-    settingsApi.setOutputNarration(next).catch(() => message.error(t('保存失败，请稍后重试')))
+    settingsApi.setOutputNarration(next).catch(() => acToast.error(t('保存失败，请稍后重试')))
   }
 
   const setEngine = (engine: string) => {

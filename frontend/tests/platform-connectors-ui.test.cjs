@@ -328,7 +328,7 @@ test('PlatformAuthDialog shows peer Zernio and Upload-Post tabs and defaults to 
   const { PlatformAuthDialog } = loadTs(src('publish/PlatformConnectors.tsx'), {
     '../i18n': { default: { language: 'zh' }, t: key => key },
     'react-i18next': { useTranslation() {} },
-    '../ui/toast': { acToast: { success() {}, error() {} } },
+    '../ui/toast': { acToast: { success() {}, error() {}, warning() {}, info() {} } },
     '../ui': ui,
     '../utils/externalLinks': { openExternalLink: async () => {} },
     './guide': { publishGuideHref: () => 'https://example.com/guide' },
@@ -397,7 +397,7 @@ test('PlatformAuthDialog shows peer Zernio and Upload-Post tabs and defaults to 
   await React.act(async () => root.render(
     React.createElement(PlatformAuthDialog, {
       open: true,
-      platform: 'youtube',
+      platform: 'overseas',
       overview: upOnly,
       onClose: () => {},
     }),

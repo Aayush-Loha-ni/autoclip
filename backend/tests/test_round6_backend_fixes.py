@@ -175,6 +175,7 @@ def test_store_facade_exports_pipeline_locks():
     assert store._pipeline_lock_path is locking._pipeline_lock_path
     assert store._pipeline_locks is locking._pipeline_locks
     assert store._pipeline_locks_guard is locking._pipeline_locks_guard
+    assert store.pipeline_lock is locking.pipeline_lock
 
 
 # ------------------------------------------------------------------- M1 ---

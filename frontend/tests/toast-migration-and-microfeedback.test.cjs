@@ -270,17 +270,9 @@ test('useModelSettings and modelSettingsCatalogActions use keyed acToast and avo
 })
 
 test('no in-scope frontend source file imports or calls AntD message.*', () => {
-  const excluded = new Set([
-    'pages/HomePage.tsx',
-    'pages/ProjectDetailPage.tsx',
-    'components/ProjectCard.tsx',
-    'features/studio/editor/EditorInspector.tsx',
-  ])
-
   const offenders = []
   for (const file of listSourceFiles(SRC_DIR)) {
     const rel = path.relative(SRC_DIR, file).replace(/\\/g, '/')
-    if (excluded.has(rel)) continue
     const content = fs.readFileSync(file, 'utf8')
     if (/\bmessage\.(success|error|warning|info|loading|destroy|open)\s*\(/.test(content)) {
       offenders.push(rel)
