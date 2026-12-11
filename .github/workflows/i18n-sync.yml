@@ -33,6 +33,10 @@ permissions:
 
 jobs:
   check-readmes:
+    # Upstream-only: this fork's README intentionally diverges (fork banner/
+    # additions), so check_readmes can never pass here; running it on fork
+    # pushes only produced failure notifications.
+    if: github.repository == 'zhouxiaoka/autoclip'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

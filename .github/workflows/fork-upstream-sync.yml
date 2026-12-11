@@ -5,11 +5,11 @@ name: Fork Upstream Sync
 # installer + latest.json) that installed fork apps auto-update from via
 # tauri-plugin-updater (endpoint/pubkey live in src-tauri/tauri.conf.json).
 #
-# Backup schedule every 12 hours (30 min after the worker). Primary trigger
-# is the external Cloudflare Worker cron (fork-sync-worker) every 12 hours
-# via workflow_dispatch, since in-fork schedules proved unreliable. Also
-# runs on manual dispatch. The 12-hour cadence bounds upstream-merge-conflict
-# failure notifications to at most about one per half day.
+# Primary trigger is the external Cloudflare Worker cron (fork-sync-worker)
+# every 12 hours via workflow_dispatch. There is deliberately NO in-fork
+# schedule: a backup schedule would deterministically re-fail on the same
+# upstream conflict 30 minutes later, doubling failure notifications. Also
+# runs on manual dispatch.
 # - Clean merge  -> test gate -> version bump -> push to staging ref
 #   (fork-sync-staging) -> build + release -> fast-forward
 #   youtube-graft-main to the built SHA.
@@ -28,8 +28,6 @@ name: Fork Upstream Sync
 # version; every other version file carries only the base X.Y.Z-(patch+1).
 
 on:
-  schedule:
-    - cron: "47 0,12 * * *"
   workflow_dispatch:
     inputs:
       force_release:
@@ -334,7 +332,7 @@ jobs:
           # Clear the index first: checkout alone cannot delete upstream-
           # ADDED workflow files (never in the base), so they would ride
           # along in the staging push and GitHub would reject it every
-          # hour. Untracked leftovers stay out of the restore commit.
+          # sync. Untracked leftovers stay out of the restore commit.
           BASE_SHA="$(cat "$RUNNER_TEMP/fork-sync/base-sha")"
           git rm -rf --cached .github/workflows
           git checkout "$BASE_SHA" -- .github/workflows/
@@ -523,10 +521,11 @@ jobs:
         run: |
           set -euo pipefail
           # Only reached after Publish GitHub Release succeeded. Staging was
-          # derived from youtube-graft-main, so this is a fast-forward (no
-          # --force); a non-FF rejection means main moved meanwhile and
-          # fails loudly instead of overwriting it. force_release with no
-          # upstream change: staging == old main + version commit, still FF.
+          # derived from youtube-graft-main, so advancing main to HEAD is a
+          # fast-forward by construction; the lease push below fails loudly
+          # instead of overwriting if main moved meanwhile. force_release
+          # with no upstream change: staging == old main + version commit,
+          # still a fast-forward.
           # Main-moved check WITHOUT walking ancestry: the release checkout
           # is shallow (fetch-depth: 1), and both --deepen=<N> and blobless
           # fetches proved unreliable here (shallow grafts persist and fetch
@@ -534,25 +533,33 @@ jobs:
           # ancestor check silently failed after successful publishes).
           # Instead compare the fetched main tip to the base SHA the sync
           # job recorded before merging (needs.sync.outputs.base_sha): equal
-          # means main did not move during this run. The push below is still
-          # a plain (non-force) fast-forward enforced server-side.
+          # means main did not move during this run.
+          if [ -z "$BASE_SHA" ]; then
+            echo "::error::BASE_SHA is empty (sync job base_sha output missing); refusing to fast-forward main."
+            exit 1
+          fi
           git fetch --depth=1 origin youtube-graft-main
           if [ "$(git rev-parse FETCH_HEAD)" != "$BASE_SHA" ]; then
             echo "::error::youtube-graft-main moved during this run (now $(git rev-parse FETCH_HEAD), sync base was $BASE_SHA); the release is published but main was not fast-forwarded. The next sync re-merges from the new main tip."
             exit 1
           fi
-          # Lease push: atomically fast-forwards main only if its tip is
-          # still BASE_SHA. A plain push from this shallow checkout is
-          # rejected as non-fast-forward even for a true FF (grafted roots
-          # disconnect HEAD from the main tip during push negotiation);
-          # the lease makes the server enforce exactly the compare above,
-          # with no ancestry walk on either side.
+          # Lease push: atomically advances main only if its tip is still
+          # BASE_SHA. A plain push from this shallow checkout is rejected as
+          # non-fast-forward even for a true FF (grafted roots disconnect
+          # HEAD from the main tip during push negotiation); the lease makes
+          # the server enforce exactly the compare above, with no ancestry
+          # walk on either side. NOTE: --force-with-lease guarantees tip
+          # equality, not ancestry — safety relies on the lineage wired in
+          # the sync job (checkout of youtube-graft-main at :69, base
+          # recorded pre-merge, staging = merge/version/restore commits on
+          # top of base, release checks out staging_sha). Preserve that
+          # lineage or this push could overwrite a diverged main.
           git push --force-with-lease=youtube-graft-main:$BASE_SHA "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:youtube-graft-main
           # Staging has served its purpose (main now FF'd to the built SHA);
           # delete it so it does not lag behind main. Next sync recreates it
           # via the force push above. Best-effort only: the release is already
           # published, so a failed delete must never fail this step.
-          git push "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" --delete fork-sync-staging || true
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" --delete fork-sync-staging || echo "::warning::fork-sync-staging delete failed (next sync force-pushes it anyway)"
 
       - name: Keep shipped bundles out of the Rust cache
         if: always()

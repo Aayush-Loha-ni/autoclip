@@ -302,6 +302,23 @@ def test_workflow_release_create_targets_staging_sha():
     assert 'gh release upload "$TAG" "${ASSETS[@]}" --clobber' in text
 
 
+def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
+    # Static pins (same style as above): a future edit reverting the 12-hour
+    # cadence or the base_sha/lease FF wiring must fail here, not as a
+    # post-publish failure email.
+    text = (ROOT / ".github" / "workflows" / "fork-upstream-sync.yml").read_text(encoding="utf-8")
+    worker_toml = (ROOT / "fork-sync-worker" / "wrangler.toml").read_text(encoding="utf-8")
+    assert 'crons = ["17 */12 * * *"]' in worker_toml
+    assert "\n  schedule:" not in text  # cadence lives in the worker only
+    assert "base_sha: ${{ steps.decide.outputs.base_sha }}" in text
+    assert 'echo "base_sha=$(cat "$RUNNER_TEMP/fork-sync/base-sha")" >> "$GITHUB_OUTPUT"' in text
+    assert "BASE_SHA: ${{ needs.sync.outputs.base_sha }}" in text
+    assert '[ -z "$BASE_SHA" ]' in text
+    assert "--force-with-lease=youtube-graft-main:$BASE_SHA" in text
+    i18n = (ROOT / ".github" / "workflows" / "i18n-sync.yml").read_text(encoding="utf-8")
+    assert "if: github.repository == 'zhouxiaoka/autoclip'" in i18n
+
+
 # ------------------------------------------------------------------- M4 ---
 def _fake_request(origin="", host="testserver"):
     headers = {}

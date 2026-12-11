@@ -29,5 +29,5 @@ gates on the ancestor check, and only builds/releases on a real merge.
 
 - Free tier is plenty (3 GitHub API calls per run, ~6/day).
 - If the PAT expires, runs fail with 401 in Worker logs — renew the secret
-  with step 3. The GitHub schedule in the workflow (12-hourly, offset 30 min)
-  remains a backup.
+  with step 3. There is deliberately no in-fork backup schedule (it would
+  deterministically re-fail on the same conflict and double notifications).
