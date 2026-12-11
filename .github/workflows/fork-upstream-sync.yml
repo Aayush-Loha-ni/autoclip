@@ -541,7 +541,13 @@ jobs:
             echo "::error::youtube-graft-main moved during this run (now $(git rev-parse FETCH_HEAD), sync base was $BASE_SHA); the release is published but main was not fast-forwarded. The next sync re-merges from the new main tip."
             exit 1
           fi
-          git push "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:youtube-graft-main
+          # Lease push: atomically fast-forwards main only if its tip is
+          # still BASE_SHA. A plain push from this shallow checkout is
+          # rejected as non-fast-forward even for a true FF (grafted roots
+          # disconnect HEAD from the main tip during push negotiation);
+          # the lease makes the server enforce exactly the compare above,
+          # with no ancestry walk on either side.
+          git push --force-with-lease=youtube-graft-main:$BASE_SHA "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:youtube-graft-main
           # Staging has served its purpose (main now FF'd to the built SHA);
           # delete it so it does not lag behind main. Next sync recreates it
           # via the force push above. Best-effort only: the release is already
