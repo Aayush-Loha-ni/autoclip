@@ -1,8 +1,8 @@
 import i18n, { t } from '../i18n'
 import { useTranslation } from 'react-i18next'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { message } from 'antd'
 import { Btn, Dialog, Icon, Segmented, StatusDot } from '../ui'
+import { acToast } from '../ui/toast'
 import { openExternalLink } from '../utils/externalLinks'
 import { publishGuideHref } from './guide'
 import { bilibiliApi } from './bilibiliApi'
@@ -208,7 +208,7 @@ export const PlatformAuthDialog: React.FC<{
           setQrSessionId(null)
           setQrImage(null)
           setQrStatus('idle')
-          message.success(t('publish.bili.qr_success', { name: res.nickname || t('B站') }))
+          acToast.success(t('publish.bili.qr_success', { name: res.nickname || t('B站') }))
           notifyConnectorsChanged()
           const next = await refreshOverview()
           onAuthorized?.('bilibili', next ?? undefined)
@@ -254,7 +254,7 @@ export const PlatformAuthDialog: React.FC<{
       const saved = await bilibiliApi.saveConfig({ cookie: val })
       setBiliCookie('')
       stopQr()
-      message.success(saved.nickname ? `${t('Cookie 已校验并保存')} · ${saved.nickname}` : t('Cookie 已校验并保存'))
+      acToast.success(saved.nickname ? `${t('Cookie 已校验并保存')} · ${saved.nickname}` : t('Cookie 已校验并保存'))
       notifyConnectorsChanged()
       const next = await refreshOverview()
       onAuthorized?.('bilibili', next ?? undefined)
@@ -272,7 +272,7 @@ export const PlatformAuthDialog: React.FC<{
     try {
       stopQr()
       await bilibiliApi.clearConfig()
-      message.success(t('已清除本机保存的 B 站账号'))
+      acToast.success(t('已清除本机保存的 B 站账号'))
       notifyConnectorsChanged()
       await refreshOverview()
     } catch (err) {
@@ -298,7 +298,7 @@ export const PlatformAuthDialog: React.FC<{
         ...(bskyPds.trim() ? { pds_url: bskyPds.trim() } : {}),
       })
       setBskyPass('')
-      message.success(t('publish.connectors.bsky_connected', { handle: saved.handle }))
+      acToast.success(t('publish.connectors.bsky_connected', { handle: saved.handle }))
       notifyConnectorsChanged()
       const next = await refreshOverview()
       onAuthorized?.('bluesky', next ?? undefined)
@@ -316,7 +316,7 @@ export const PlatformAuthDialog: React.FC<{
     try {
       await connectorsApi.clearBlueskyConfig()
       setBskyPass('')
-      message.success(t('publish.connectors.disconnected'))
+      acToast.success(t('publish.connectors.disconnected'))
       notifyConnectorsChanged()
       await refreshOverview()
     } catch (err) {
@@ -338,7 +338,7 @@ export const PlatformAuthDialog: React.FC<{
       const saved = await connectorsApi.saveZernioConfig(key)
       setZernioKey('')
       const count = saved.connected_platforms?.length || 0
-      message.success(
+      acToast.success(
         count > 0
           ? t('publish.connectors.zernio_connected_count', { count })
           : t('密钥已校验并保存'),
@@ -360,7 +360,7 @@ export const PlatformAuthDialog: React.FC<{
     try {
       await connectorsApi.clearZernioConfig()
       setZernioKey('')
-      message.success(t('已清除本机保存的密钥'))
+      acToast.success(t('已清除本机保存的密钥'))
       notifyConnectorsChanged()
       await refreshOverview()
     } catch (err) {
@@ -390,7 +390,7 @@ export const PlatformAuthDialog: React.FC<{
       })
       setUpKey('')
       const who = key ? saved.account?.email : ''
-      message.success(key ? (who ? `${t('密钥已校验并保存')} · ${who}` : t('密钥已校验并保存')) : t('已保存'))
+      acToast.success(key ? (who ? `${t('密钥已校验并保存')} · ${who}` : t('密钥已校验并保存')) : t('已保存'))
       notifyConnectorsChanged()
       const next = await refreshOverview()
       onAuthorized?.(platform, next ?? undefined)
@@ -408,7 +408,7 @@ export const PlatformAuthDialog: React.FC<{
     try {
       await uploadPostApi.clearConfig()
       setUpKey('')
-      message.success(t('已清除本机保存的密钥'))
+      acToast.success(t('已清除本机保存的密钥'))
       notifyConnectorsChanged()
       await refreshOverview()
     } catch (err) {
@@ -430,7 +430,7 @@ export const PlatformAuthDialog: React.FC<{
       const saved = await youtubeApi.saveClient(value)
       setClientJson('')
       setYtStatus({ ...emptyYtStatus(), ...saved })
-      message.success(t("Google client 已保存。接着点连接 YouTube。"))
+      acToast.success(t("Google client 已保存。接着点连接 YouTube。"))
       notifyConnectorsChanged()
       await refreshOverview()
     } catch (err) {
@@ -450,7 +450,7 @@ export const PlatformAuthDialog: React.FC<{
     try {
       const { auth_url } = await youtubeApi.connectUrl()
       await openExternalLink(auth_url)
-      message.info(t("已在浏览器打开 Google 授权页，完成后这里会自动刷新状态。"))
+      acToast.info(t("已在浏览器打开 Google 授权页，完成后这里会自动刷新状态。"))
       let seenConnected = false
       for (let i = 0; i < 20; i++) {
         await new Promise((r) => setTimeout(r, 3000))
@@ -458,7 +458,7 @@ export const PlatformAuthDialog: React.FC<{
         if (next) setYtStatus(next)
         if (next?.connected) {
           seenConnected = true
-          message.success(t("已连接 YouTube"))
+          acToast.success(t("已连接 YouTube"))
           notifyConnectorsChanged()
           const nextOverview = await refreshOverview()
           onAuthorized?.('youtube', nextOverview ?? undefined)
@@ -467,7 +467,7 @@ export const PlatformAuthDialog: React.FC<{
         }
       }
       if (!seenConnected) {
-        message.info(t("还没检测到连接。完成授权后重新点连接 YouTube 再试。"))
+        acToast.info(t("还没检测到连接。完成授权后重新点连接 YouTube 再试。"))
       }
     } catch (err) {
       setError(readApiDetail(err, t('发布失败')))
@@ -485,8 +485,8 @@ export const PlatformAuthDialog: React.FC<{
       setYtLinksCount(res.count)
       setYtLinksLoaded(true)
       setYtTruncated(!!res.truncated)
-      if (res.warning) message.warning(res.warning)
-      if (includeChannel) message.success(t("已同步频道视频，共 {{count}} 条链接", { count: res.count }))
+      if (res.warning) acToast.warning(res.warning)
+      if (includeChannel) acToast.success(t("已同步频道视频，共 {{count}} 条链接", { count: res.count }))
     } catch (err) {
       setError(readApiDetail(err, t('发布失败')))
     } finally {
@@ -498,7 +498,7 @@ export const PlatformAuthDialog: React.FC<{
     if (!ytLinksText) return
     try {
       await navigator.clipboard.writeText(ytLinksText)
-      message.success(t("链接已复制到剪贴板。"))
+      acToast.success(t("链接已复制到剪贴板。"))
     } catch {
       const el = document.getElementById('ac-yt-links') as HTMLTextAreaElement | null
       el?.focus()
@@ -517,7 +517,7 @@ export const PlatformAuthDialog: React.FC<{
       setYtLinksCount(0)
       setYtLinksLoaded(false)
       setYtTruncated(false)
-      message.success(t("已断开 YouTube，本机授权已清除。"))
+      acToast.success(t("已断开 YouTube，本机授权已清除。"))
       notifyConnectorsChanged()
       await refreshOverview()
     } catch (err) {
