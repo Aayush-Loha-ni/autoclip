@@ -50,6 +50,9 @@ const message = {
     node.textContent = text
     document.body.appendChild(node)
   },
+  success() {},
+  warning() {},
+  info() {},
 }
 
 const settingsMocks = {

@@ -82,6 +82,9 @@ const message = {
   error(text) {
     state.errors.push(text)
   },
+  success() {},
+  warning() {},
+  info() {},
 }
 
 function loadLabsModule() {

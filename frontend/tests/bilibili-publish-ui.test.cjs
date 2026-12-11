@@ -637,7 +637,7 @@ test('PlatformAuthDialog handles partial/missing channels in overview without Ty
   assert.ok(document.body.textContent.includes('Zernio'))
   assert.ok(document.body.textContent.includes('Upload-Post'))
   const gatewayTabs = [...document.querySelectorAll('.ac-auth-gateway-segmented button')]
-  assert.ok(gatewayTabs.length >= 2, 'gateway tab buttons render')
+  assert.equal(gatewayTabs.length, 2, 'gateway tab buttons render')
   assert.ok(gatewayTabs.some(b => b.textContent.includes('Zernio')))
   assert.ok(gatewayTabs.some(b => b.textContent.includes('Upload-Post')))
 })
