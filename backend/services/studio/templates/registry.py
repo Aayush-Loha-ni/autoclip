@@ -159,8 +159,10 @@ def _sub_css_escapes(text: str, pattern: re.Pattern) -> str:
         if hex_part is None:
             return match.group(3)
         codepoint = int(hex_part, 16)
+        # Spec: 0 / surrogate / out-of-range codepoints decode to U+FFFD
+        # (also covers the <=2-digit short pass for cp==0).
         if codepoint == 0 or codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
-            return match.group(0)
+            return '\ufffd'
         return chr(codepoint)
 
     return pattern.sub(_repl, text)
@@ -199,9 +201,10 @@ def _css_backslash_normalized(text: str) -> str:
     # decoded "/local" (from source "\/local") stays single-slash -- the
     # decode already collapsed source "\/", so no placeholder collapse
     # here (it would wrongly turn decoded "\/evil" into "/evil").
-    # Strip pre-existing NULs first so a literal NUL cannot become "/"
-    # (browsers map NUL to U+FFFD, i.e. relative, not external).
-    return text.replace('\x00', '').replace('\\', '/')
+    # Map pre-existing NULs to U+FFFD first so a literal NUL cannot become
+    # "/" (browsers map NUL to U+FFFD, i.e. relative, not external; FFFD
+    # also survives the C0 strips in _url_normalized, like a literal NUL).
+    return text.replace('\x00', '\ufffd').replace('\\', '/')
 
 
 def _css_external_ref(text: str) -> bool:

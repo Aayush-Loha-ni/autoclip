@@ -574,6 +574,43 @@ def test_windows_siwc_migrates_legacy_winvault_record_to_dpapi_and_cleans_up(tmp
     assert legacy_vault.get_password(service, account) is None
 
 
+def test_windows_dpapi_store_delegates_to_secret_store(tmp_path, monkeypatch):
+    """Round 23 QoL-a: _WindowsDpapiStore goes through secret_store.dpapi_* (not _protect/_unprotect patches)."""
+    from backend.core import secret_store
+
+    monkeypatch.setenv("AUTOCLIP_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AUTOCLIP_APP_DIR", str(tmp_path))
+    store = chatgpt_siwc._WindowsDpapiStore()
+    calls = []
+
+    def fake_protect(data):
+        calls.append(("protect", data))
+        return b"DPAPI:" + data
+
+    def fake_unprotect(data):
+        calls.append(("unprotect", data))
+        return data[len(b"DPAPI:") :] if data.startswith(b"DPAPI:") else (_ for _ in ()).throw(RuntimeError("bad"))
+
+    monkeypatch.setattr(secret_store, "dpapi_protect", fake_protect)
+    monkeypatch.setattr(secret_store, "dpapi_unprotect", fake_unprotect)
+    store.set_password("svc", "acct", "secret-value")
+    assert store.get_password("svc", "acct") == "secret-value"
+    assert calls == [("protect", b"secret-value"), ("unprotect", b"DPAPI:secret-value")]
+
+    def boom(_data):
+        raise RuntimeError("win_dpapi_protect_failed")
+
+    monkeypatch.setattr(secret_store, "dpapi_protect", boom)
+    with pytest.raises(RuntimeError, match="win_dpapi_protect_failed"):
+        store.set_password("svc", "acct", "other")
+
+    def boom_unprotect(_data):
+        raise RuntimeError("win_dpapi_unprotect_failed")
+
+    monkeypatch.setattr(secret_store, "dpapi_unprotect", boom_unprotect)
+    assert store.get_password("svc", "acct") is None
+
+
 def test_responses_sse_handles_missing_content_type_and_utf8_without_charset(monkeypatch):
     """Regression for #771 / #759: missing Content-Type caused TypeError in iter_lines(decode_unicode=True),
     and text/event-stream without charset caused ISO-8859-1 mojibake on UTF-8 Chinese text.

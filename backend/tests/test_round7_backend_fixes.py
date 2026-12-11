@@ -2654,8 +2654,9 @@ def test_registry_css_escapes_blocked_main_extra_inline_and_style(tmp_path):
     assert _css_unescape(r"\/") == "/"
     assert _css_unescape(r"\2f x.css") == "/x.css"
     assert _css_unescape(r"\6c ocal.png") == "local.png"
-    assert _css_unescape(r"\d800 x") == r"\d800 x"
-    assert _css_unescape(r"\110000 x") == r"\110000 x"
+    # Round 23: 0/surrogate/out-of-range codepoints decode to U+FFFD.
+    assert _css_unescape(r"\d800 x") == "\ufffdx"
+    assert _css_unescape(r"\110000 x") == "\ufffdx"
 
     folder = _minimal_template(tmp_path / "mytpl16css")
     base = '<link href="style.css"><script src="template.js"></script>'
@@ -3345,6 +3346,12 @@ def test_registry_css_double_backslash_slash_collapse_blocked_all_seats(tmp_path
             _page_contract(folder)
         assert "style.css" in str(excinfo.value), repr(form)
         (folder / "style.css").write_text("body{}", encoding="utf-8")
+        # Round 23 QoL-c: extra.css seat for this second (decode-first) loop.
+        (folder / "extra.css").write_text(form, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.css" in str(excinfo.value), repr(form)
+        (folder / "extra.css").unlink()
         (folder / "index.html").write_text(base + f"<style>{form}</style>", encoding="utf-8")
         with pytest.raises(TemplateRegistryError) as excinfo:
             _page_contract(folder)
@@ -3409,5 +3416,55 @@ def test_registry_nul_fffd_normalized_copy_passes_and_controls_blocked(tmp_path)
             _page_contract(folder)
         assert "style.css" in str(excinfo.value), repr(form)
         assert "不能引用外部网络资源" in str(excinfo.value), repr(form)
+        (folder / "style.css").write_text("body{}", encoding="utf-8")
+    _page_contract(folder)
+
+
+# --------------------------------------------------------- Round 23 --
+def test_registry_css_nul_backslash_and_hex_fffd_pass_controls_blocked(tmp_path):
+    from backend.services.studio.templates.registry import (
+        _CSS_SHORT_ESCAPE_RE, TemplateRegistryError, _css_external_ref,
+        _css_unescape, _page_contract, _sub_css_escapes,
+    )
+
+    # L2 pins: 0/surrogate/out-of-range decode to U+FFFD in BOTH passes.
+    assert _css_unescape(r"\0/evil.css") == "\ufffd/evil.css"
+    assert _sub_css_escapes(r"\0/evil.css", _CSS_SHORT_ESCAPE_RE) == "\ufffd/evil.css"
+    assert _css_unescape(r"\d800 x") == "\ufffdx"
+    assert _css_unescape(r"\110000 x") == "\ufffdx"
+
+    folder = _minimal_template(tmp_path / "mytpl23css")
+    # L1: a backslash elsewhere must not turn a literal NUL into "//" in the
+    # bn copy (NUL -> U+FFFD relative); same for a NUL-led @import.
+    allowed = (
+        'a{background:url(images\\foo.png)} '
+        'b{background:url("\x00//evil.example/x.png")}',
+        'a{background:url(images\\foo.png)} @import "\x00/evil.css";',
+        # L2: hex escapes to 0/surrogate decode to U+FFFD-relative refs.
+        r'@import "\0/evil.css";',
+        r'body{background:url("\0//evil.example/x.png")}',
+        r'body{background:url("\d800/evil.example/x.png")}',
+    )
+    for form in allowed:
+        assert not _css_external_ref(form), repr(form)
+        (folder / "style.css").write_text(form, encoding="utf-8")
+        _page_contract(folder)
+        (folder / "style.css").write_text("body{}", encoding="utf-8")
+    # Round-21 decoded-first semantics unchanged: url("\\evil") decodes to
+    # root-relative "/evil" (local, allowed); @import "\\evil" stays blocked.
+    assert not _css_external_ref(r'body{background:url("\\evil.example/x.png")}')
+    assert _css_external_ref(r'@import "\\evil.example/x.css";')
+    # Controls still blocked, incl. the C0-strip path with a backslash
+    # elsewhere, and QoL-c colon-tab pin (https:<TAB>evil...) at style.css.
+    for form in ('body{background:url("//evil.example/x.png")}',
+                 'body{background:url("\x01//evil.example/x.png")}',
+                 'a{background:url(images\\foo.png)} '
+                 'b{background:url("\x01//evil.example/x.png")}',
+                 'body{background:url(https:\tevil.example/x.png)}'):
+        assert _css_external_ref(form), repr(form)
+        (folder / "style.css").write_text(form, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "style.css" in str(excinfo.value), repr(form)
         (folder / "style.css").write_text("body{}", encoding="utf-8")
     _page_contract(folder)

@@ -1,7 +1,6 @@
 """OS-encrypted credential storage (macOS Keychain & Windows DPAPI) and label masking for SIWC."""
 from __future__ import annotations
 
-import ctypes
 import hashlib
 import json
 import os
@@ -89,12 +88,7 @@ class _MacOSKeychainStore:
 
 
 class _WindowsDpapiStore:
-    """Zero-dependency Windows OS-encrypted credential store using DPAPI (CryptProtectData)."""
-
-    _CRYPTPROTECT_UI_FORBIDDEN = 0x1
-
-    class _DataBlob(ctypes.Structure):
-        _fields_ = [("cbData", ctypes.c_uint32), ("pbData", ctypes.POINTER(ctypes.c_char))]
+    """Windows OS-encrypted credential store delegating DPAPI (CryptProtectData) to secret_store."""
 
     def _vault_file(self, service: str, account: str) -> Path:
         key = hashlib.sha256(f"{service}\0{account}".encode("utf-8")).hexdigest()
