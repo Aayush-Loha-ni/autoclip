@@ -3444,12 +3444,29 @@ def test_registry_css_nul_backslash_and_hex_fffd_pass_controls_blocked(tmp_path)
         r'@import "\0/evil.css";',
         r'body{background:url("\0//evil.example/x.png")}',
         r'body{background:url("\d800/evil.example/x.png")}',
+        r'body{background:url("\110000/evil.example/x.png")}',
+        r'@import "\110000/evil.css";',
     )
     for form in allowed:
         assert not _css_external_ref(form), repr(form)
         (folder / "style.css").write_text(form, encoding="utf-8")
         _page_contract(folder)
         (folder / "style.css").write_text("body{}", encoding="utf-8")
+        (folder / "extra.css").write_text(form, encoding="utf-8")
+        _page_contract(folder)
+        (folder / "extra.css").unlink()
+        (folder / "index.html").write_text(
+            '<link href="style.css"><script src="template.js"></script>'
+            f"<style>{form}</style>", encoding="utf-8")
+        _page_contract(folder)
+        (folder / "index.html").write_text(
+            '<link href="style.css"><script src="template.js"></script>'
+            f"<div style='{form}'></div>", encoding="utf-8")
+        _page_contract(folder)
+        (folder / "index.html").write_text(
+            '<link href="style.css"><script src="template.js"></script>',
+            encoding="utf-8")
+        _page_contract(folder)
     # Round-21 decoded-first semantics unchanged: url("\\evil") decodes to
     # root-relative "/evil" (local, allowed); @import "\\evil" stays blocked.
     assert not _css_external_ref(r'body{background:url("\\evil.example/x.png")}')
