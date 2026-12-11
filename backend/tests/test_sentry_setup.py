@@ -687,6 +687,26 @@ def test_before_send_drops_project_deleted_and_cloner_reference_download_user_er
     }
     assert sentry_setup.before_send(cloner_crash) is not None
 
+    # Traceback-path branch (no event frames): a real raised UserFacingError
+    # from download_reference_url must be dropped via the hint exc_info.
+    import sys as _sys
+
+    import backend.utils.download_recovery as _dr
+    from backend.core.failure_codes import UserFacingError as _UFE
+
+    def _boom(*_a, **_k):
+        raise RuntimeError('net boom')
+
+    monkeypatch.setattr(_dr, 'download_with_recovery', _boom)
+    try:
+        _dl('https://example.com/clip', tmp_path / 'ref')
+    except _UFE:
+        _exc_info = _sys.exc_info()
+    else:
+        raise AssertionError('expected UserFacingError')
+    tb_event = {'exception': {'values': [{'type': 'UserFacingError', 'value': 'download failed'}]}}
+    assert sentry_setup.before_send(tb_event, {'exc_info': _exc_info}) is None
+
     # UserFacingError from an unrelated module is still reported.
     other_user_err = {
         'exception': {'values': [{

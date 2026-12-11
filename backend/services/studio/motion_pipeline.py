@@ -413,6 +413,8 @@ def _render_kit_layer_ffv1(
             if route.request.url.startswith(('file://', 'data:', 'about:'))
             else route.abort(),
         )
+        if hasattr(context, 'route_web_socket'):
+            context.route_web_socket('**/*', lambda ws: ws.close())
         page = context.new_page()
         page.goto(html_path.resolve().as_uri(), wait_until='load')
         page.evaluate('() => document.fonts.ready')

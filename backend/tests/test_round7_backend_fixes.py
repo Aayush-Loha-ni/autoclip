@@ -2128,6 +2128,21 @@ def test_template_faceready_throwing_fonts_check_degrades_to_ready():
         assert proc.stdout.strip() == "true false true", (rel, proc.stdout)
 
 
+def test_motion_pipeline_egress_guard_is_context_level_with_ws_block():
+    # Source-level pin (same precedent as the fonts-probe source test):
+    # motion_pipeline must register its abort guard + websocket block on the
+    # BrowserContext (covers Web Workers), never page-level routing.
+    from backend.services.studio import motion_pipeline as mp
+
+    source = Path(mp.__file__).read_text(encoding="utf-8")
+    assert "browser.new_context(viewport={'width': W, 'height': H}, device_scale_factor=1)" in source
+    assert "context.route(" in source
+    assert "context.route_web_socket(" in source
+    assert "page = context.new_page()" in source
+    assert "browser.new_page(" not in source
+    assert "page.route(" not in source
+
+
 # --------------------------------------------------------- Round 12 --
 def test_registry_root_relative_import_url_and_no_space_imports(tmp_path):
     from backend.services.studio.templates.registry import TemplateRegistryError, _page_contract
