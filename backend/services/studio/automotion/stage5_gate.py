@@ -972,6 +972,10 @@ def run_tier2_dom_geometry_gate(
                 route.abort("blockedbyclient")
 
         ctx.route("**/*", _route_guard)
+        if hasattr(ctx, "route_web_socket"):
+            ctx.route_web_socket("**/*", lambda ws: ws.close())
+        else:
+            logger.warning("Playwright context has no route_web_socket; websocket egress relies on offline emulation in stage5 probe")
         page = ctx.new_page()
         page.on("pageerror", lambda err: console_errors.append(str(err)))
 

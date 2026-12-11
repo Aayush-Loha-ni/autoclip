@@ -127,6 +127,40 @@ def test_render_overlay_html_and_taste_canvas_across_all_kits() -> None:
         assert "EXTRACT-TASTE CANVAS" in canvas_html
 
 
+def test_overlay_user_text_cannot_break_out_of_script_block() -> None:
+    # Regression pin for the script-JSON "</" escapes + CUES HTML-escaping:
+    # evil beat/cue text must not close the <script> block early.
+    kit = GLOBAL_STYLE_KIT_REGISTRY.get("editorial-vox-light")
+    scene = HtmlOverlayScene(
+        chapter_label="Ch</script>",
+        duration_sec=5.0,
+        beats=(
+            OverlayBeat(
+                beat_id="evil",
+                kind="kpi_counter",
+                start=0.0,
+                end=4.0,
+                kicker="K</script>",
+                title="T</script><script>alert(1)</script>",
+                payload={"target_value": 1},
+            ),
+        ),
+        subtitles=(
+            SubtitleCue(
+                start=0.0,
+                end=4.0,
+                text="evil </script><script>alert(1)</script> cue",
+                highlights=("</script>",),
+                secondary_text="sec</script>",
+            ),
+        ),
+    )
+    html_str = render_overlay_html(scene, kit, gsap_src="./gsap.min.js")
+    # Only the two legitimate closers (gsap include + main script block).
+    assert html_str.count("</script>") == 2
+    assert "&lt;/script&gt;" in html_str
+
+
 def test_portable_python_zero_top_level_native_deps_and_graceful_playwright_fallback(tmp_path: Path) -> None:
     v11_dir = Path(__file__).resolve().parents[1] / "services/studio/automotion/v11"
     banned = {"numpy", "PIL", "cv2", "playwright"}

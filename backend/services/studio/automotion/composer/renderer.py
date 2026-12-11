@@ -94,6 +94,10 @@ def create_offline_renderer_context(
             route.abort("blockedbyclient")
 
     ctx.route("**/*", _route_guard)
+    if hasattr(ctx, "route_web_socket"):
+        ctx.route_web_socket("**/*", lambda ws: ws.close())
+    else:
+        logger.warning("Playwright context has no route_web_socket; websocket egress relies on offline emulation in composer render")
     return ctx
 
 

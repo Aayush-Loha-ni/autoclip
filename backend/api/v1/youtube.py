@@ -282,11 +282,17 @@ async def process_youtube_download_task(
             return download_with_recovery(request.url, ydl_opts)
 
         await asyncio.get_running_loop().run_in_executor(None, download_sync)
-        videos = [
+        all_videos = [
             p for ext in ("*.mp4", "*.mkv", "*.webm")
             for p in sorted(download_dir.glob(ext), key=lambda f: f.stat().st_mtime, reverse=True)
-            if not p.name.endswith(".part") and not re.fullmatch(r"f\d+", p.stem.rsplit(".", 1)[-1])
+            if not p.name.endswith(".part")
         ]
+        # Fragment intermediates (title.f137.mp4) are deprioritised, not excluded:
+        # a fragment-only result still downloads, and a title legitimately ending
+        # in .f137 must not hard-fail.
+        videos = [
+            p for p in all_videos if not re.fullmatch(r"f\d+", p.stem.rsplit(".", 1)[-1])
+        ] or all_videos
         if not videos:
             raise RuntimeError("未找到下载的视频文件")
         video_path = str(videos[0])

@@ -66,3 +66,73 @@ def test_concurrent_downloads_ignore_stale_files_and_reach_whisper(tmp_path, mon
         assert (raw / 'input.mp4').read_bytes() == pid.encode()
         assert (raw / 'input.srt').read_text() == pid
     assert (temp / 'stale.mp4').read_bytes() == b'wrong video'
+
+
+def test_fragment_files_deprioritised_but_fragment_only_download_still_picks(tmp_path, monkeypatch):
+    import os
+    import time
+
+    import yt_dlp
+    from backend.api.v1 import youtube
+    from backend.core import config, database, path_utils
+    from backend.services import project_service
+    from backend.services.auto_pipeline_service import auto_pipeline_service
+    from backend.utils import speech_recognizer
+
+    monkeypatch.setenv('AUTOCLIP_DATA_DIR', str(tmp_path))
+    monkeypatch.setattr(config, 'get_data_directory', lambda: tmp_path)
+    monkeypatch.setattr(path_utils, 'get_project_directory', lambda pid: tmp_path / 'projects' / pid)
+    from backend.models.project import Project
+    projects = {pid: Project(id=pid, name=pid, processing_config={}) for pid in ['merged', 'fragonly']}
+    monkeypatch.setattr(project_service, 'ProjectService', lambda db: SimpleNamespace(get=projects.get))
+    monkeypatch.setattr(database, 'SessionLocal', lambda: SimpleNamespace(commit=lambda: None, close=lambda: None))
+    async def progress(*args): pass
+    started = []
+    async def start(pid):
+        started.append(pid)
+        return {'status': 'started'}
+    monkeypatch.setattr(youtube, 'update_project_download_progress', progress)
+    monkeypatch.setattr(auto_pipeline_service, 'auto_start_pipeline', start)
+    monkeypatch.setattr(youtube, 'download_tasks', {pid: SimpleNamespace() for pid in projects})
+    barrier = threading.Barrier(2)
+
+    class Downloader:
+        def __init__(self, options): self.options = options
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def download(self, urls):
+            folder = Path(self.options['outtmpl']).parent
+            pid = urls[0]
+            now = time.time()
+            if pid == 'merged':
+                merged = folder / 'title.mp4'
+                merged.write_bytes(b'merged-video')
+                os.utime(merged, (now, now))
+                frag = folder / 'title.f137.mp4'
+                frag.write_bytes(b'fragment-intermediate')
+                os.utime(frag, (now + 100, now + 100))  # fragment is newest
+            else:
+                (folder / 'title.f137.mp4').write_bytes(b'fragment-only')
+            barrier.wait(timeout=10)
+
+    monkeypatch.setattr(yt_dlp, 'YoutubeDL', Downloader)
+    transcribed = {}
+    def transcribe(video, **kwargs):
+        transcribed[video.read_bytes()] = True
+        result = video.with_suffix('.srt')
+        result.write_text(video.read_text())
+        return result
+    monkeypatch.setattr(speech_recognizer, 'generate_subtitle_for_video', transcribe)
+
+    async def run():
+        await asyncio.gather(*(youtube.process_youtube_download_task(
+            pid, SimpleNamespace(url=pid, browser=None, project_name=pid), pid
+        ) for pid in projects))
+    asyncio.run(run())
+    # Newest fragment must not shadow the merged file; fragment-only falls back.
+    assert b'merged-video' in transcribed
+    assert b'fragment-only' in transcribed
+    assert b'fragment-intermediate' not in transcribed
+    assert sorted(started) == ['fragonly', 'merged']
+    for pid in projects:
+        assert youtube.download_tasks[pid].status == 'completed'
