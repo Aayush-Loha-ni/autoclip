@@ -88,7 +88,7 @@ test('PublishSettings QR login via PlatformConnectors polls pending -> scanned -
     const { PlatformConnectors } = loadTs(src('publish/PlatformConnectors.tsx'), {
       '../i18n': { default: { language: 'zh' }, t: (key, vars) => vars?.name ? `${key}:${vars.name}` : key },
       'react-i18next': { useTranslation() {} },
-      '../ui/toast': { acToast: { success: msg => successes.push(msg) } },
+      '../ui/toast': { acToast: { success: msg => successes.push(msg), error: () => {}, warning: () => {}, info: () => {} } },
       '../ui': ui,
       '../utils/externalLinks': { openExternalLink: () => {} },
       './guide': { publishGuideHref: () => 'https://example.com' },
@@ -635,6 +635,8 @@ test('PlatformAuthDialog handles partial/missing channels in overview without Ty
     }))
   })
   assert.ok(document.body.textContent.includes('Zernio'))
+  assert.ok(document.body.textContent.includes('Upload-Post'))
+  assert.ok(document.querySelector('button'), 'gateway tab buttons render')
 })
 
 test('bilibiliApi and coverApi encodeURIComponent every interpolated path id', async () => {

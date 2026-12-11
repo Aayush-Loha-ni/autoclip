@@ -113,7 +113,7 @@ test('PlatformConnectors authorizes Zernio once and lights up multiple overseas 
   const { PlatformConnectors } = loadTs(src('publish/PlatformConnectors.tsx'), {
     '../i18n': { default: { language: 'zh' }, t: (k, v) => v?.count !== undefined ? `${k}:${v.count}` : (v?.platform ? `${k}:${v.platform}` : k) },
     'react-i18next': { useTranslation() {} },
-    '../ui/toast': { acToast: { success: msg => successes.push(msg) } },
+    '../ui/toast': { acToast: { success: msg => successes.push(msg), error: () => {}, warning: () => {}, info: () => {} } },
     '../ui': ui,
     '../utils/externalLinks': { openExternalLink: () => {} },
     './guide': { publishGuideHref: () => 'https://example.com' },
@@ -296,7 +296,7 @@ test('PlatformConnectors renders native SVG brand logos for all 12 platforms', a
   const { PlatformConnectors } = loadTs(src('publish/PlatformConnectors.tsx'), {
     '../i18n': { default: { language: 'zh' }, t: key => key },
     'react-i18next': { useTranslation() {} },
-    '../ui/toast': { acToast: { success() {}, error() {} } },
+    '../ui/toast': { acToast: { success() {}, error() {}, warning() {}, info() {} } },
     '../ui': ui,
     '../utils/externalLinks': { openExternalLink: async () => {} },
     './guide': { publishGuideHref: () => 'https://example.com/guide' },

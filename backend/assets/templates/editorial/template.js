@@ -82,7 +82,7 @@
     try {
       if (document.fonts.check(face, sample)) return true;
     } catch (error) { /* older check() takes one argument */ }
-    return !!document.fonts.check(face);
+    try { return !!document.fonts.check(face); } catch (error) { return true; }
   }
 
   function ellipsisText(node, limit, gauge) {
