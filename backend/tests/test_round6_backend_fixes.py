@@ -310,26 +310,30 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     worker_toml = (ROOT / "fork-sync-worker" / "wrangler.toml").read_text(encoding="utf-8")
     assert 'crons = ["17 */12 * * *"]' in worker_toml
     # No in-fork schedule trigger: parsed-YAML check catches block/flow/quoted
-    # key forms alike (cadence lives in the worker only).
-    try:
-        import yaml
-    except ImportError:
-        yaml = None
-    if yaml is not None:
-        doc = yaml.safe_load(text)
-        on = doc.get(True) or doc.get("on") or {}
-        assert set(on.keys()) == {"workflow_dispatch"}
+    # key forms alike (cadence lives in the worker only). PyYAML is guaranteed
+    # in CI (uvicorn[standard] dependency) and in the bundled desktop Python.
+    import yaml
+
+    assert text.count("\non:") == 1  # duplicate top-level on: would let last-wins hide a schedule
+    doc = yaml.safe_load(text)
+    on = doc.get(True) or doc.get("on") or {}
+    on_keys = set(on) if isinstance(on, list) else set(on.keys())
+    assert on_keys == {"workflow_dispatch"}
     assert "\n  schedule:" not in text
     assert "schedule: [" not in text and "{schedule:" not in text
     assert "base_sha: ${{ steps.decide.outputs.base_sha }}" in text
     assert 'echo "base_sha=$(cat "$RUNNER_TEMP/fork-sync/base-sha")" >> "$GITHUB_OUTPUT"' in text
     assert "BASE_SHA: ${{ needs.sync.outputs.base_sha }}" in text
     # Guard must run before the fetch/compare, lease push after it — search
-    # only within the FF step so stray comment mentions cannot mask a reorder.
+    # only within the FF step, and require each pinned string exactly once
+    # there so an in-step comment quoting one cannot mask a reorder.
     ff_step = text[text.index("- name: Fast-forward youtube-graft-main to the built SHA"):]
     guard_at = ff_step.index('[ -z "$BASE_SHA" ]')
     fetch_at = ff_step.index("git fetch --depth=1 origin youtube-graft-main")
     lease_at = ff_step.index("--force-with-lease=youtube-graft-main:$BASE_SHA")
+    assert ff_step.count('[ -z "$BASE_SHA" ]') == 1
+    assert ff_step.count("git fetch --depth=1 origin youtube-graft-main") == 1
+    assert ff_step.count("--force-with-lease=youtube-graft-main:$BASE_SHA") == 1
     assert guard_at < fetch_at < lease_at
     i18n = (ROOT / ".github" / "workflows" / "i18n-sync.yml").read_text(encoding="utf-8")
     assert "if: github.repository == 'zhouxiaoka/autoclip'" in i18n

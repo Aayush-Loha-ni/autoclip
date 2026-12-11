@@ -186,7 +186,8 @@ jobs:
             backend/tests/test_sentry_round2_regressions.py \
             backend/tests/test_narration.py \
             backend/tests/test_publish_export.py \
-            backend/tests/test_video_encoder.py; do
+            backend/tests/test_video_encoder.py \
+            backend/tests/test_round6_backend_fixes.py; do
             if [ ! -f "$f" ]; then
               echo "::error::gate test file missing: $f"
               exit 1
