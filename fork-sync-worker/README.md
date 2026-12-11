@@ -1,6 +1,6 @@
 # autoclip-fork-sync (Cloudflare Worker)
 
-Hourly (at :17 UTC) checks whether `zhouxiaoka/autoclip:main` has commits not
+Every 12 hours (00:17/12:17 UTC) checks whether `zhouxiaoka/autoclip:main` has commits not
 yet in `Aayush-Loha-ni/autoclip:youtube-graft-main`. If yes, starts the fork's
 "Fork Upstream Sync" workflow via `workflow_dispatch`. That workflow merges,
 gates on the ancestor check, and only builds/releases on a real merge.
@@ -27,8 +27,7 @@ gates on the ancestor check, and only builds/releases on a real merge.
 
 ## Notes
 
-- Free tier is plenty (3 GitHub API calls/hour).
-- If the PAT expires, hourly runs fail with 401 in Worker logs — renew the
-  secret with step 3. GitHub schedule in the workflow remains a backup; after
-  this Worker is confirmed firing, change workflow cron `*/5 * * * *` back to
-  hourly `17 * * * *`.
+- Free tier is plenty (3 GitHub API calls per run, ~6/day).
+- If the PAT expires, runs fail with 401 in Worker logs — renew the secret
+  with step 3. The GitHub schedule in the workflow (12-hourly, offset 30 min)
+  remains a backup.

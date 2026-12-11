@@ -1,4 +1,5 @@
-// Hourly: if upstream main has commits not yet in the fork branch, dispatch
+// Every 12 hours (00:17/12:17 UTC): if upstream main has commits not yet in
+// the fork branch, dispatch
 // the fork's "Fork Upstream Sync" workflow. The workflow itself re-checks
 // (ancestor check) and builds/releases only on a real merge.
 const UPSTREAM = "zhouxiaoka/autoclip";

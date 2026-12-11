@@ -5,9 +5,11 @@ name: Fork Upstream Sync
 # installer + latest.json) that installed fork apps auto-update from via
 # tauri-plugin-updater (endpoint/pubkey live in src-tauri/tauri.conf.json).
 #
-# Backup schedule every 6 hours. Primary trigger is the external Cloudflare
-# Worker cron (fork-sync-worker) hourly workflow_dispatch, since in-fork
-# schedules proved unreliable. Also runs on manual dispatch.
+# Backup schedule every 12 hours (30 min after the worker). Primary trigger
+# is the external Cloudflare Worker cron (fork-sync-worker) every 12 hours
+# via workflow_dispatch, since in-fork schedules proved unreliable. Also
+# runs on manual dispatch. The 12-hour cadence bounds upstream-merge-conflict
+# failure notifications to at most about one per half day.
 # - Clean merge  -> test gate -> version bump -> push to staging ref
 #   (fork-sync-staging) -> build + release -> fast-forward
 #   youtube-graft-main to the built SHA.
@@ -18,7 +20,7 @@ name: Fork Upstream Sync
 #   the Actions UI and the Cloudflare worker logs.
 # Staging handoff closes the old push-before-build retry gap: youtube-
 # graft-main only advances after a successful publish, so a failed build
-# leaves main un-merged and the next hourly dispatch retries from the old
+# leaves main un-merged and the next 12-hourly dispatch retries from the old
 # main tip (deterministic re-merge of the same upstream commit).
 # Fork version scheme: upstream X.Y.Z -> fork X.Y.(Z+1)-fork.N (N increments
 # per release), so every fork release is semver-greater than the last one and
@@ -27,7 +29,7 @@ name: Fork Upstream Sync
 
 on:
   schedule:
-    - cron: "23 */6 * * *"
+    - cron: "47 0,12 * * *"
   workflow_dispatch:
     inputs:
       force_release:
@@ -523,12 +525,18 @@ jobs:
           # fails loudly instead of overwriting it. force_release with no
           # upstream change: staging == old main + version commit, still FF.
           # The release checkout is shallow (fetch-depth: 1 of the staging
-          # SHA), so deepen first: without the ancestry objects git rejects
-          # the push with "remote contains work you do not have" even for a
-          # true fast-forward. 50 commits reaches the pre-merge main tip
-          # (merge + version commits sit on top of it).
-          git fetch --deepen=50 origin youtube-graft-main
-          git merge-base --is-ancestor FETCH_HEAD HEAD
+          # SHA), so fetch the complete commit graph of main first (blobless:
+          # ancestry only, trees/blobs for HEAD are already present):
+          # --deepen=<N> proved unreliable here (the ancestor check silently
+          # failed after a successful publish when the deepened walk did not
+          # connect HEAD to the pre-merge main tip). Without the ancestry
+          # objects git also rejects the push with "remote contains work you
+          # do not have" even for a true fast-forward.
+          git fetch --filter=blob:none origin youtube-graft-main
+          if ! git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            echo "::error::youtube-graft-main moved during this run (FETCH_HEAD is not an ancestor of the built SHA); the release is published but main was not fast-forwarded. The next sync re-merges from the new main tip."
+            exit 1
+          fi
           git push "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:youtube-graft-main
           # Staging has served its purpose (main now FF'd to the built SHA);
           # delete it so it does not lag behind main. Next sync recreates it
