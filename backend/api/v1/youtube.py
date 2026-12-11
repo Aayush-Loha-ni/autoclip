@@ -7,6 +7,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -284,7 +285,7 @@ async def process_youtube_download_task(
         videos = [
             p for ext in ("*.mp4", "*.mkv", "*.webm")
             for p in sorted(download_dir.glob(ext), key=lambda f: f.stat().st_mtime, reverse=True)
-            if not p.name.endswith(".part") and ".f" not in p.stem.split(".")[-1:]
+            if not p.name.endswith(".part") and not re.fullmatch(r"f\d+", p.stem.rsplit(".", 1)[-1])
         ]
         if not videos:
             raise RuntimeError("未找到下载的视频文件")

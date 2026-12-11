@@ -656,13 +656,13 @@ def render_overlay_html(scene: HtmlOverlayScene, kit: StyleKit, *, gsap_src: str
   <div class="subtitle-wrap"><div class="subtitle-pill" id="subPill"></div></div>
 
 <script>
-const DEFAULT_SIDE = {json.dumps(scene.default_side)};
-const IS_VERTICAL = {json.dumps(is_vertical)};
-const PLACEMENTS = {json.dumps(placements_js, ensure_ascii=False)};
-const BROLL_WINDOWS = {json.dumps(broll_js)};
-const NATIVE_GRAPHIC_WINDOWS = {json.dumps(native_graphic_js)};
-const SPLIT_WINDOWS = {json.dumps(split_js)};
-const SPLIT_SUB_TOP = {json.dumps(split_sub_top)};
+const DEFAULT_SIDE = {json.dumps(scene.default_side).replace('</', '<\\/')};
+const IS_VERTICAL = {json.dumps(is_vertical).replace('</', '<\\/')};
+const PLACEMENTS = {json.dumps(placements_js, ensure_ascii=False).replace('</', '<\\/')};
+const BROLL_WINDOWS = {json.dumps(broll_js).replace('</', '<\\/')};
+const NATIVE_GRAPHIC_WINDOWS = {json.dumps(native_graphic_js).replace('</', '<\\/')};
+const SPLIT_WINDOWS = {json.dumps(split_js).replace('</', '<\\/')};
+const SPLIT_SUB_TOP = {json.dumps(split_sub_top).replace('</', '<\\/')};
 const BEATS = {json.dumps(beats_meta, ensure_ascii=False).replace('</', '<\\/')};
 const CUES = {json.dumps(cues_js, ensure_ascii=False)};
 
@@ -910,6 +910,9 @@ def _find_chromium_executable() -> str | None:
     candidates = [
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        shutil.which("chrome"),
         shutil.which("google-chrome"),
         shutil.which("chromium"),
         shutil.which("chromium-browser"),
@@ -982,6 +985,8 @@ def render_html_to_alpha_mov(
             )
             if hasattr(context, "route_web_socket"):
                 context.route_web_socket("**/*", lambda ws: ws.close())
+            else:
+                logger.warning("Playwright context has no route_web_socket; websocket egress not blocked in html_overlay render")
             page = context.new_page()
             page.goto(html_file.as_uri(), wait_until="load")
             page.wait_for_timeout(120)

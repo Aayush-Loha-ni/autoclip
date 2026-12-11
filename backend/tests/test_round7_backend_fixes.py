@@ -2146,6 +2146,25 @@ def test_motion_pipeline_egress_guard_is_context_level_with_ws_block():
     assert "else route.abort()" in source
 
 
+def test_html_overlay_egress_guard_and_script_json_escapes_are_pinned():
+    # Same source-level pin pattern for the v11 html_overlay renderer:
+    # context-level abort guard + websocket close, no page-level routing, and
+    # every <script> JSON dump escapes "</" so embedded text cannot break out.
+    from backend.services.studio.automotion.v11 import html_overlay as ho
+
+    source = Path(ho.__file__).read_text(encoding="utf-8")
+    assert "browser.new_context(viewport=" in source
+    assert "context.route(" in source
+    assert "context.route_web_socket(" in source
+    assert "page = context.new_page()" in source
+    assert "browser.new_page(" not in source
+    assert 'startswith(("file://", "data:", "about:"))' in source
+    assert "else route.abort()" in source
+    # All script-JSON dumps except CUES (cue text is HTML-escaped markup by
+    # construction via _highlight_text, pinned by the style-kit tests).
+    assert source.count(r".replace('</', '<\\/')") >= 8
+
+
 # --------------------------------------------------------- Round 12 --
 def test_registry_root_relative_import_url_and_no_space_imports(tmp_path):
     from backend.services.studio.templates.registry import TemplateRegistryError, _page_contract

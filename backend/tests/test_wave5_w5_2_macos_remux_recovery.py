@@ -12,8 +12,11 @@ from backend.utils import download_recovery, ffmpeg_utils
 def test_w5_2_bundled_candidates_matches_macos_capitalized_resources_dir() -> None:
     exe = "/Applications/AutoClip.app/Contents/Resources/python/bin/python3"
     candidates = ffmpeg_utils.bundled_candidates("ffmpeg", executable=exe, platform_name="posix")
-    expected = Path("/Applications/AutoClip.app/Contents/Resources/ffmpeg/ffmpeg")
-    assert expected in candidates
+    # Path("/Applications/...") is drive-relative on Windows while candidates are
+    # resolve()d, so compare the trailing segments (case-sensitive Resources).
+    assert any(
+        str(p).replace("\\", "/").endswith("Contents/Resources/ffmpeg/ffmpeg") for p in candidates
+    )
 
 
 def test_w5_2_download_with_recovery_falls_back_from_mp4_merge_to_mkv(monkeypatch) -> None:
