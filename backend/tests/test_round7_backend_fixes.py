@@ -3427,7 +3427,8 @@ def test_registry_css_nul_backslash_and_hex_fffd_pass_controls_blocked(tmp_path)
         _css_unescape, _page_contract, _sub_css_escapes,
     )
 
-    # L2 pins: 0/surrogate/out-of-range decode to U+FFFD in BOTH passes.
+    # L2 pins: 0 decodes to U+FFFD in both passes (short pass asserted);
+    # surrogate/out-of-range are spec-pass only (impossible in ≤2 digits).
     assert _css_unescape(r"\0/evil.css") == "\ufffd/evil.css"
     assert _sub_css_escapes(r"\0/evil.css", _CSS_SHORT_ESCAPE_RE) == "\ufffd/evil.css"
     assert _css_unescape(r"\d800 x") == "\ufffdx"
@@ -3440,6 +3441,9 @@ def test_registry_css_nul_backslash_and_hex_fffd_pass_controls_blocked(tmp_path)
         'a{background:url(images\\foo.png)} '
         'b{background:url("\x00//evil.example/x.png")}',
         'a{background:url(images\\foo.png)} @import "\x00/evil.css";',
+        # Bare NUL forms (no backslash elsewhere in the sheet).
+        '@import "\x00/evil.css";',
+        'body{background:url("\x00//evil.example/x.png")}',
         # L2: hex escapes to 0/surrogate decode to U+FFFD-relative refs.
         r'@import "\0/evil.css";',
         r'body{background:url("\0//evil.example/x.png")}',
@@ -3455,6 +3459,7 @@ def test_registry_css_nul_backslash_and_hex_fffd_pass_controls_blocked(tmp_path)
         (folder / "extra.css").write_text(form, encoding="utf-8")
         _page_contract(folder)
         (folder / "extra.css").unlink()
+        _page_contract(folder)
         (folder / "index.html").write_text(
             '<link href="style.css"><script src="template.js"></script>'
             f"<style>{form}</style>", encoding="utf-8")
@@ -3484,4 +3489,24 @@ def test_registry_css_nul_backslash_and_hex_fffd_pass_controls_blocked(tmp_path)
             _page_contract(folder)
         assert "style.css" in str(excinfo.value), repr(form)
         (folder / "style.css").write_text("body{}", encoding="utf-8")
+        (folder / "extra.css").write_text(form, encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "extra.css" in str(excinfo.value), repr(form)
+        (folder / "extra.css").unlink()
+        (folder / "index.html").write_text(
+            '<link href="style.css"><script src="template.js"></script>'
+            f"<style>{form}</style>", encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), repr(form)
+        (folder / "index.html").write_text(
+            '<link href="style.css"><script src="template.js"></script>'
+            f"<div style='{form}'></div>", encoding="utf-8")
+        with pytest.raises(TemplateRegistryError) as excinfo:
+            _page_contract(folder)
+        assert "index.html" in str(excinfo.value), repr(form)
+        (folder / "index.html").write_text(
+            '<link href="style.css"><script src="template.js"></script>',
+            encoding="utf-8")
     _page_contract(folder)
