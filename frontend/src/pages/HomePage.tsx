@@ -1,12 +1,10 @@
 import { t } from '../i18n'
 import { useTranslation } from 'react-i18next'
 import { useState, useEffect, useRef } from 'react'
-import { 
-  Layout, 
-  Typography, 
-  Select, 
-  Spin, 
-  message 
+import {
+  Layout,
+  Typography,
+  Select,
 } from 'antd'
 import { useNavigate } from 'react-router-dom'
 import ProjectCard from '../components/ProjectCard'
@@ -24,7 +22,7 @@ import { syncFollowingCover } from '../features/settings/modelDefaults'
 import { recommendTimelineReplacement } from '../features/settings/timelineReplacement'
 import { analysisProviderId, listSwitchModelOptions, usableConnectionCount } from '../features/studio/switchModelOptions'
 import { studioApi } from '../features/studio/api'
-import { Btn, Dialog, Icon } from '../ui'
+import { Btn, Dialog, Icon, SkeletonGrid, acToast } from '../ui'
 import { useSimpleProgressStore } from '../stores/useSimpleProgressStore'
 import { Project, useProjectStore } from '../store/useProjectStore'
 import { useProjectPolling } from '../hooks/useProjectPolling'
@@ -112,7 +110,7 @@ export default function HomePage() {
       setProjectsTruncated((safeProjects as Project[] & { truncated?: boolean }).truncated === true)
       setProjects(safeProjects)
     } catch (error) {
-      message.error(t("加载项目失败"))
+      acToast.error(t("加载项目失败"))
       console.error('Load projects error:', error)
       // Keep an already-loaded list on a failed refresh; only clear when nothing was ever loaded.
       if (useProjectStore.getState().projects.length === 0) setProjects([])
@@ -125,9 +123,9 @@ export default function HomePage() {
     try {
       await projectApi.deleteProject(id)
       deleteProject(id)
-      message.success(t("项目删除成功"))
+      acToast.success(t("项目删除成功"))
     } catch (error) {
-      message.error(t("删除项目失败"))
+      acToast.error(t("删除项目失败"))
       console.error('Delete project error:', error)
     }
   }
@@ -147,9 +145,9 @@ export default function HomePage() {
       })
       if (failed.length) {
         const failedNames = projects.filter(p => failed.includes(p.id)).map(p => p.name).join(', ')
-        message.error(`${t('已删除 {{deleted}} 个项目，{{failed}} 个删除失败', { deleted: deleted.length, failed: failed.length })}: ${failedNames}`)
+        acToast.error(`${t('已删除 {{deleted}} 个项目，{{failed}} 个删除失败', { deleted: deleted.length, failed: failed.length })}: ${failedNames}`)
       } else {
-        message.success(t('已删除 {{count}} 个项目', { count: deleted.length }))
+        acToast.success(t('已删除 {{count}} 个项目', { count: deleted.length }))
       }
       try {
         await refreshNow()
@@ -188,7 +186,7 @@ export default function HomePage() {
     const nextModel = choice || recommendTimelineReplacement(aiSettings)
     const project = projects.find(item => item.id === projectId)
     if (!aiSettings || !nextModel || !project) {
-      message.error(t("重试失败，请稍后再试"))
+      acToast.error(t("重试失败，请稍后再试"))
       return
     }
     const managed = !!(project.settings?.smart_import || project.processing_config?.smart_import)
@@ -208,13 +206,13 @@ export default function HomePage() {
       else await projectApi.retryProcessing(projectId)
       await handleRetryProject()
     } catch (error) {
-      message.error(t("重试失败，请稍后再试"))
+      acToast.error(t("重试失败，请稍后再试"))
       console.error('Switch model and retry error:', error)
     }
   }
 
   const handleRetryProject = async () => {
-    message.success(t("已开始重试处理项目"))
+    acToast.success(t("已开始重试处理项目"))
     try {
       await refreshNow()
     } catch (error) {
@@ -228,7 +226,7 @@ export default function HomePage() {
       await startExampleProject(navigate)
       void loadProjects().catch(() => undefined)
     } catch (error) {
-      message.error(t("示例项目暂时不可用"))
+      acToast.error(t("示例项目暂时不可用"))
       console.error('Example project error:', error)
     } finally {
       setExampleBusy(false)
@@ -238,7 +236,7 @@ export default function HomePage() {
   const handleProjectCardClick = (project: Project) => {
     // 导入中状态的项目不能点击进入详情页
     if (project.status === 'pending' && !project.settings?.smart_import && !project.processing_config?.smart_import) {
-      message.warning(t("项目正在导入中，请稍后再查看详情"))
+      acToast.warning(t("项目正在导入中，请稍后再查看详情"))
       return
     }
     
@@ -274,7 +272,7 @@ export default function HomePage() {
       else await projectApi.retryProcessing(project.id)
       await handleRetryProject()
     } catch {
-      message.error(t('重试失败，请稍后再试'))
+      acToast.error(t('重试失败，请稍后再试'))
     } finally {
       setResumingId('')
     }
@@ -370,16 +368,7 @@ export default function HomePage() {
             {/* 项目列表内容 */}
              <div aria-busy={loading || undefined}>
                {showProjectListLoading ? (
-                 <div style={{
-                   textAlign: 'center',
-                   padding: '72px 0',
-                   background: 'var(--ac-card)',
-                   borderRadius: '16px',
-                   border: '1px solid var(--ac-line)'
-                 }}>
-                   <Spin size="large" />
-                   <div style={{ marginTop: '18px', color: 'var(--ac-muted)', fontSize: '14px' }}>{t("正在加载项目列表…")}</div>
-                 </div>
+                 <SkeletonGrid count={3} variant="project" ariaLabel={t("正在加载项目列表…")} />
                ) : filteredProjects.length === 0 ? (
                  projects.length === 0 ? (
                    /* 空态按 DESIGN.md：一句话 + 一件可做的事。示例项目不需要 Key，先看效果再导入自己的视频。 */
