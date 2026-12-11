@@ -550,8 +550,9 @@ jobs:
           # the server enforce exactly the compare above, with no ancestry
           # walk on either side. NOTE: --force-with-lease guarantees tip
           # equality, not ancestry — safety relies on the lineage wired in
-          # the sync job (checkout of youtube-graft-main at :67, base
-          # recorded pre-merge, staging = merge/version/restore commits on
+          # the sync job (checkout of youtube-graft-main in its "Checkout
+          # fork branch" step, base recorded pre-merge, staging = merge/
+          # version/restore commits on
           # top of base, release checks out staging_sha). Preserve that
           # lineage or this push could overwrite a diverged main.
           git push --force-with-lease=youtube-graft-main:$BASE_SHA "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:youtube-graft-main
