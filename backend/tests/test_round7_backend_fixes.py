@@ -3494,6 +3494,7 @@ def test_registry_css_nul_backslash_and_hex_fffd_pass_controls_blocked(tmp_path)
             _page_contract(folder)
         assert "extra.css" in str(excinfo.value), repr(form)
         (folder / "extra.css").unlink()
+        _page_contract(folder)
         (folder / "index.html").write_text(
             '<link href="style.css"><script src="template.js"></script>'
             f"<style>{form}</style>", encoding="utf-8")
@@ -3509,4 +3510,5 @@ def test_registry_css_nul_backslash_and_hex_fffd_pass_controls_blocked(tmp_path)
         (folder / "index.html").write_text(
             '<link href="style.css"><script src="template.js"></script>',
             encoding="utf-8")
+        _page_contract(folder)
     _page_contract(folder)
