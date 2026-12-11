@@ -2220,13 +2220,14 @@ def test_packaging_warns_once_when_no_websocket_blocking_available(tmp_path, mon
 
     class FakeContext:  # deliberately NO route_web_socket
         def __init__(self):
-            self.page = FakePage()
+            self.new_page_calls = 0
 
         async def route(self, pattern, handler):
             pass
 
         async def new_page(self):
-            return self.page
+            self.new_page_calls += 1
+            return FakePage()
 
     context = FakeContext()
 
@@ -2266,11 +2267,106 @@ def test_packaging_warns_once_when_no_websocket_blocking_available(tmp_path, mon
     with caplog.at_level(logging.WARNING, logger=html.logger.name):
         # frame_count=2 -> two pages render; warning fires exactly once.
         assert asyncio.run(html._playwright_frames("demo", {}, 2, 30)) == []
+    assert context.new_page_calls == 2
     warnings = [
         r for r in caplog.records
         if "websocket egress not blocked in packaging render" in r.getMessage()
     ]
     assert len(warnings) == 1
+    assert warnings[0].levelno == logging.WARNING
+
+
+def test_packaging_no_websocket_warning_when_page_registers_ws(tmp_path, monkeypatch, caplog):
+    # Zero-warning counterpart: context lacks route_web_socket but each page
+    # registers it, so websocket egress IS blocked and nothing may warn.
+    import asyncio
+    import logging
+
+    from backend.services.studio import packaging_html as html
+    from backend.services.studio.templates import registry as reg
+
+    tpl = tmp_path / "tpl"
+    tpl.mkdir()
+    (tpl / "index.html").write_text("<html>", encoding="utf-8")
+
+    pages = []
+
+    class FakePage:
+        def __init__(self):
+            self.ws_calls = []
+
+        async def route_web_socket(self, pattern, handler):
+            self.ws_calls.append((pattern, handler))
+
+        async def goto(self, _url):
+            pass
+
+        async def evaluate(self, *_a, **_k):
+            return {}
+
+        async def screenshot(self, **_k):
+            return b"png"
+
+        async def add_style_tag(self, **_k):
+            pass
+
+    class FakeContext:  # deliberately NO route_web_socket
+        def __init__(self):
+            self.new_page_calls = 0
+
+        async def route(self, pattern, handler):
+            pass
+
+        async def new_page(self):
+            self.new_page_calls += 1
+            page = FakePage()
+            pages.append(page)
+            return page
+
+    context = FakeContext()
+
+    class FakeBrowser:
+        async def new_context(self, **_k):
+            return context
+
+        async def new_page(self):
+            raise AssertionError("context path must not use browser.new_page")
+
+        async def close(self):
+            pass
+
+    class FakeChromium:
+        async def launch(self, **_k):
+            return FakeBrowser()
+
+    class FakePlaywright:
+        chromium = FakeChromium()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    async def fake_capture(_n, _fps, _render, _shoot, out_dir=None):
+        return []
+
+    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: FakePlaywright())
+    monkeypatch.setattr("backend.services.packaging_runtime.launch_kwargs", lambda: {})
+    monkeypatch.setattr(reg, "get", lambda _tid: SimpleNamespace(
+        canvas=SimpleNamespace(overlay_px=(8, 8)), variables=None))
+    monkeypatch.setattr(reg, "resolve_dir", lambda _tid: tpl)
+    monkeypatch.setattr(html, "capture_changed", fake_capture)
+
+    with caplog.at_level(logging.WARNING, logger=html.logger.name):
+        assert asyncio.run(html._playwright_frames("demo", {}, 2, 30)) == []
+    assert context.new_page_calls == 2
+    assert all(page.ws_calls for page in pages)
+    warnings = [
+        r for r in caplog.records
+        if "websocket egress not blocked in packaging render" in r.getMessage()
+    ]
+    assert warnings == []
 
 
 # --------------------------------------------------------- Round 12 --
