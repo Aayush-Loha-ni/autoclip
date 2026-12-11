@@ -309,12 +309,17 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     text = (ROOT / ".github" / "workflows" / "fork-upstream-sync.yml").read_text(encoding="utf-8")
     worker_toml = (ROOT / "fork-sync-worker" / "wrangler.toml").read_text(encoding="utf-8")
     assert 'crons = ["17 */12 * * *"]' in worker_toml
-    assert "\n  schedule:" not in text  # cadence lives in the worker only
+    # No in-fork schedule trigger in block or flow style (cadence = worker only).
+    assert "\n  schedule:" not in text
+    assert "schedule: [" not in text and "{schedule:" not in text
     assert "base_sha: ${{ steps.decide.outputs.base_sha }}" in text
     assert 'echo "base_sha=$(cat "$RUNNER_TEMP/fork-sync/base-sha")" >> "$GITHUB_OUTPUT"' in text
     assert "BASE_SHA: ${{ needs.sync.outputs.base_sha }}" in text
-    assert '[ -z "$BASE_SHA" ]' in text
-    assert "--force-with-lease=youtube-graft-main:$BASE_SHA" in text
+    # Guard must run before the fetch/compare, lease push after it.
+    guard_at = text.index('[ -z "$BASE_SHA" ]')
+    fetch_at = text.index("git fetch --depth=1 origin youtube-graft-main")
+    lease_at = text.index("--force-with-lease=youtube-graft-main:$BASE_SHA")
+    assert guard_at < fetch_at < lease_at
     i18n = (ROOT / ".github" / "workflows" / "i18n-sync.yml").read_text(encoding="utf-8")
     assert "if: github.repository == 'zhouxiaoka/autoclip'" in i18n
 
