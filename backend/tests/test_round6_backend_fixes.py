@@ -314,11 +314,24 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     # in CI (uvicorn[standard] dependency) and in the bundled desktop Python.
     import yaml
 
-    assert text.count("\non:") == 1  # duplicate top-level on: would let last-wins hide a schedule
+    # Duplicate top-level on: (quoted, space-colon, or file-start forms) would
+    # let a safe_load last-wins/first-wins collapse hide a schedule trigger.
+    import re
+
+    assert len(re.findall(r'(?m)^["\']?on["\']?\s*:', text)) == 1
     doc = yaml.safe_load(text)
-    on = doc.get(True) or doc.get("on") or {}
-    on_keys = set(on) if isinstance(on, list) else set(on.keys())
-    assert on_keys == {"workflow_dispatch"}
+
+    def _on_keys(value):
+        if value is None:
+            return set()
+        if isinstance(value, str):
+            return {value}
+        if isinstance(value, list):
+            return set(value)
+        return set(value.keys())
+
+    # Union over both the YAML-1.1 boolean True key and the quoted "on" key.
+    assert _on_keys(doc.get(True)) | _on_keys(doc.get("on")) == {"workflow_dispatch"}
     assert "\n  schedule:" not in text
     assert "schedule: [" not in text and "{schedule:" not in text
     assert "base_sha: ${{ steps.decide.outputs.base_sha }}" in text
@@ -327,7 +340,9 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     # Guard must run before the fetch/compare, lease push after it — search
     # only within the FF step, and require each pinned string exactly once
     # there so an in-step comment quoting one cannot mask a reorder.
-    ff_step = text[text.index("- name: Fast-forward youtube-graft-main to the built SHA"):]
+    ff_start = text.index("- name: Fast-forward youtube-graft-main to the built SHA")
+    ff_end = text.find("\n      - name:", ff_start)
+    ff_step = text[ff_start:ff_end if ff_end != -1 else len(text)]
     guard_at = ff_step.index('[ -z "$BASE_SHA" ]')
     fetch_at = ff_step.index("git fetch --depth=1 origin youtube-graft-main")
     lease_at = ff_step.index("--force-with-lease=youtube-graft-main:$BASE_SHA")
