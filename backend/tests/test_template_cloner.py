@@ -184,7 +184,8 @@ def test_shared_sdk_labels_support_japanese_and_international_fallback():
     assert res['ja']['host'] == '司会：'
     assert res['ja']['guest'] == 'ゲスト：'
     assert res['ko'] == res['en']
-    assert res['legacy'] == res['zh']
+    # Fork English-first default: missing audience_language falls back to en labels.
+    assert res['legacy'] == res['en']
 
 
 def test_pack_template_archive_bundles_shared_and_rejects_collision(tmp_path: Path) -> None:
