@@ -1,6 +1,6 @@
 > **Fork with direct YouTube upload + automatic updates** — This fork adds a native YouTube Data API connector on top of upstream AutoClip: **Connect YouTube** in Settings → Publish (paste your own free Google OAuth client JSON, authorize in browser), direct uploads with scheduling, audio-evidence scoring, a post-upload stats learning loop, and a batch published-links collector (app history + optional channel sync, copy-all).
 >
-> **Latest fork release: [v1.7.1-fork.4](https://github.com/Aayush-Loha-ni/autoclip/releases/tag/v1.7.1-fork.4)** — signed Windows installer (`AutoClip-Desktop-1.7.1-fork.4-x64-setup.exe`), based on **upstream v1.7.0** plus the latest upstream fixes through Dec 8, 2026 and this fork's karaoke captions and AI-chosen narration (see [What's new in v1.7.1-fork.4](#whats-new-in-v171-fork4-dec-8-2026)).
+> **Latest fork release: [v1.7.4-fork.20](https://github.com/Aayush-Loha-ni/autoclip/releases/tag/v1.7.4-fork.20)** — signed Windows installer (`AutoClip-Desktop-1.7.4-fork.20-x64-setup.exe`), based on **upstream v1.7.4** plus this fork's direct YouTube upload, karaoke captions, AI-chosen narration, English-first/YouTube-first defaults, and a full security-hardening pass (see [What's new in v1.7.4-fork.20](#whats-new-in-v174-fork20-dec-11-2026)).
 > **Download:** grab the Windows installer from [Releases](https://github.com/Aayush-Loha-ni/autoclip/releases). Installed fork apps **auto-update from this fork's releases** (automatic check once a day at startup, or manually in Settings → Check for updates) — never from stock upstream builds, so fork features are preserved.
 > **Details:** see [README_YOUTUBE.md](README_YOUTUBE.md) and credits in [NOTICE-GRAFTS.md](NOTICE-GRAFTS.md).
 
@@ -301,17 +301,17 @@ Browse 16+ clips, covers, and post copy in the **[Showcase →](https://autoclip
 
 | Use case | Recommended setup | Requirements |
 | :--- | :--- | :--- |
-| **Desktop app (easiest, this fork)** | Download the signed Windows `-setup.exe` (v1.7.1-fork.4) from [fork Releases](https://github.com/Aayush-Loha-ni/autoclip/releases/latest) | Windows 10/11 x64 (Python &amp; FFmpeg bundled); macOS builds are upstream-only |
+| **Desktop app (easiest, this fork)** | Download the signed Windows `-setup.exe` (v1.7.4-fork.20) from [fork Releases](https://github.com/Aayush-Loha-ni/autoclip/releases/latest) | Windows 10/11 x64 (Python &amp; FFmpeg bundled); macOS builds are upstream-only |
 | **AI agents / CLI / MCP** | `uvx autoclip-mcp` or `npx skills add zhouxiaoka/autoclip` | Python 3.10+ (3.11 recommended) &amp; FFmpeg |
 | **Self-hosted / Linux / Intel Mac** | `docker compose up -d --build` | Docker &amp; Compose v2 |
 
 ### 1. Desktop App
 
-1. Download the latest installer from **[this fork's GitHub Releases](https://github.com/Aayush-Loha-ni/autoclip/releases/latest)** (`AutoClip-Desktop-*-x64-setup.exe` for Windows, signed; latest: v1.7.1-fork.4). Portable Python and FFmpeg are bundled. (macOS `aarch64.dmg` builds remain available from [upstream releases](https://github.com/zhouxiaoka/autoclip/releases/latest).)
+1. Download the latest installer from **[this fork's GitHub Releases](https://github.com/Aayush-Loha-ni/autoclip/releases/latest)** (`AutoClip-Desktop-*-x64-setup.exe` for Windows, signed; latest: v1.7.4-fork.20). Portable Python and FFmpeg are bundled. (macOS `aarch64.dmg` builds remain available from [upstream releases](https://github.com/zhouxiaoka/autoclip/releases/latest).)
 2. Open **Settings**, pick a cloud provider (or start Ollama / LM Studio), test the connection, and save — or click **Try the built-in example** with no API key.
 3. Paste a video link, drop a file, or switch to **Live Replay** to connect OBS or import a stream recording. Pick your platforms and click **Generate**.
 
-> **This fork:** use the signed Windows installer from [fork Releases](https://github.com/Aayush-Loha-ni/autoclip/releases/latest) (latest: v1.7.1-fork.4). It auto-updates to future fork releases; stock upstream installers do not include the fork features below. Manual check anytime: **Settings → Check for updates**.
+> **This fork:** use the signed Windows installer from [fork Releases](https://github.com/Aayush-Loha-ni/autoclip/releases/latest) (latest: v1.7.4-fork.20). It auto-updates to future fork releases; stock upstream installers do not include the fork features below. Manual check anytime: **Settings → Check for updates**.
 
 > **New to AutoClip?** Follow the **[2-Minute Desktop Quickstart (with UI GIFs) →](docs/QUICKSTART.en.md)** — step-by-step setup with zero paid configuration needed.
 
@@ -497,18 +497,22 @@ Grateful to the open-source and startup programs powering AutoClip's engineering
 
 This fork builds on upstream AutoClip with:
 
-- **Up to date with upstream v1.7.0+** (latest merge Dec 8, 2026; shipped in fork release **v1.7.1-fork.4**) — upstream's reliability release: multi-candidate provider failover with cross-provider escape and pause-and-resume checkpoints, 2-second save-time JSON/vision probes with one-click model autofix, a "never come home empty-handed" fallback chain (platform auto-captions, cloud↔local ASR mutual fallback, deterministic local quick-cut fallback), and desktop/download/render hardening (wake locks, disk prechecks, YouTube client ladder with rollback, per-clip retry with partial delivery).
+- **Up to date with upstream v1.7.4** (latest merge Dec 11, 2026; shipped in fork release **v1.7.4-fork.20**) — upstream's reliability release: multi-candidate provider failover with cross-provider escape and pause-and-resume checkpoints, 2-second save-time JSON/vision probes with one-click model autofix, a "never come home empty-handed" fallback chain (platform auto-captions, cloud↔local ASR mutual fallback, deterministic local quick-cut fallback), and desktop/download/render hardening (wake locks, disk prechecks, YouTube client ladder with rollback, per-clip retry with partial delivery).
 - **Automatic fork sync & signed releases** — an hourly external timer (Cloudflare Worker cron in `fork-sync-worker/`) dispatches the **Fork Upstream Sync** workflow, which merges upstream `main`, runs a test gate, bumps the fork version (`<upstream+1>-fork.N`), and publishes a signed Windows installer + `latest.json`. In-fork schedules are kept as a 6-hour backup. Merge conflicts stop the run safely for manual resolution instead of guessing. Installed apps auto-update from these fork releases.
 - **Direct YouTube upload** — connect your own channel (OAuth client you create yourself) and publish or schedule Shorts without Upload-Post.
 - **Karaoke captions** — every standard export burns word-timed captions in a bundled Montserrat ExtraBold (~80px at 1080×1920): white phrase text with the spoken word highlighted yellow, placed in the Shorts-safe band. Studio template renders keep their template captions.
 - **AI-chosen narration** — optional AI voice-over (Kokoro, Edge TTS, or a local voice-clone server) applied only where the local model judges it helps the clip; dense dialogue and punchline-timed moments are skipped automatically. Controls live under the editing-style picker and in Settings → Application; the per-clip Publish page can force on/off. Narrated publishes need YouTube's "Altered content" disclosure.
 - **Audio-aware scoring & view feedback** — loudness/onset/dialogue-density evidence feeds clip scoring, and post-upload view stats can suggest scoring tweaks (suggestions only; nothing changes automatically).
+- **English-first, YouTube-first defaults** — fresh installs open in English (your saved language choice is never changed for you), English is listed first, and YouTube Shorts is the default publish platform everywhere; your last-selected platform is remembered across sessions.
+- **Bulk project management** — select-all (including a filtered-scope option) and bulk delete on the Home page, with per-item failure reporting so one bad delete never blocks the rest.
+- **YouTube Shorts best practices built in** — direct publishes auto-apply Shorts specs (encoding preset, safe zones, captions, AI/altered-content disclosure); hook, length, and title rules are surfaced as guidance warnings, not hard blocks.
+- **Security hardening** — secrets encrypted at rest (Windows DPAPI, fail-closed), template/render network-egress blocking (including workers and websockets), path-traversal and atomic-write fixes, dedicated pipeline locking, and a hardened signed-release pipeline — validated across 20+ audit/test rounds.
 
-### What's new in v1.7.1-fork.4 (Dec 8, 2026)
+### What's new in v1.7.4-fork.20 (Dec 11, 2026)
 
-- **Latest upstream sync (19 fixes merged)** — studio editor playback and caption-editing improvements, Chinese subtitle-track matching by script, and multilingual packaging fixes; NLE export fixes (fractional-rate EDL cut points, no duplicated burned-in source captions); backend hardening (per-project store locks, queue/event-loop deadlock fixes, subprocess hardening, LLM cross-provider failover repairs); publish-kit ZIP cross-filesystem safety and a guard for partial connector overviews.
-- **Leaner, faster app** — upstream slimming rounds retire the legacy manual workbench and dead code (with a legacy-project → Studio draft/job migration bridge), de-duplicate the template catalog SDK/renderers, and replace Celery/Redis with a durable single-kernel task queue; the frontend lazy-loads locales and routes (~76% smaller bundle) with poller/editor lag fixes; Tauri gains macOS sidecar-shutdown and IPC security hardening plus Windows upgrade cleanup.
-- **Fork merge resolutions** — caption rendering now uses upstream's ASR word-timing alignment together with this fork's karaoke uppercase styling and larger caption sizing; publish pages keep direct YouTube upload alongside upstream's defensive connector handling; narration settings and narration export options are preserved through upstream's API refactor.
+- **English-first, YouTube-first defaults** — new installs open in English with English first in language lists (explicitly saved choices are untouched); YouTube Shorts is the default platform in Studio, CLI, MCP, and publish flows, and your last-selected platform is remembered.
+- **Bulk delete + Shorts best practices** — Home page gains select-all/filtered bulk project deletion with per-failure reporting; direct YouTube publishes auto-apply Shorts encoding specs, safe zones, captions, and AI disclosure, with hook/length/title guidance shown as warnings.
+- **Hardening programme + upstream sync through v1.7.4** — 20+ audit rounds fixing path traversal, atomic writes, DPAPI secret encryption, pipeline locking, render egress (workers/websockets, all five renderers), template-contract scanning, and settings rollback; upstream Slim-wave modularisation merges land hourly via the fork sync (conflicts stop safely for manual resolution). Earlier fork additions (direct YouTube upload, karaoke captions, AI narration, audio scoring) are unchanged.
 
 Plain-English details and setup: [README_YOUTUBE.md](README_YOUTUBE.md).
 
