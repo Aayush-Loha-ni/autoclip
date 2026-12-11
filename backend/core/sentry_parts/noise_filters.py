@@ -275,13 +275,15 @@ def _is_benign_non_crash(event: dict, hint: Optional[dict]) -> bool:
             fn = frame.get("function")
             mod = str(frame.get("module") or "")
             fname = str(frame.get("filename") or frame.get("abs_path") or "").replace("\\", "/").rsplit("/", 1)[-1]
-            if fn == "download_reference_url" and (mod.endswith(".cloner") or fname == "cloner.py"):
+            if fn == "download_reference_url" and (
+                mod.endswith(".cloner") or ".cloner_parts." in mod or fname in ("cloner.py", "media_and_vision.py")
+            ):
                 return True
         tb = exc.__traceback__ if exc is not None else None
         while tb is not None:
             code = tb.tb_frame.f_code
             fname = str(code.co_filename or "").replace("\\", "/").rsplit("/", 1)[-1]
-            if code.co_name == "download_reference_url" and fname == "cloner.py":
+            if code.co_name == "download_reference_url" and fname in ("cloner.py", "media_and_vision.py"):
                 return True
             tb = tb.tb_next
     return False

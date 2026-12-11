@@ -404,14 +404,16 @@ def _render_kit_layer_ffv1(
             browser = p.chromium.launch(headless=True)
         except Exception:
             browser = p.chromium.launch(headless=True, channel='chrome')
-        page = browser.new_page(viewport={'width': W, 'height': H}, device_scale_factor=1)
-        # Hard-block all external network egress (Zero-JS / zero-SSRF sandbox guarantee)
-        page.route(
+        context = browser.new_context(viewport={'width': W, 'height': H}, device_scale_factor=1)
+        # Hard-block all external network egress (Zero-JS / zero-SSRF sandbox guarantee).
+        # Context-level route also covers Web Worker fetches; a page route would not.
+        context.route(
             '**/*',
             lambda route: route.continue_()
             if route.request.url.startswith(('file://', 'data:', 'about:'))
             else route.abort(),
         )
+        page = context.new_page()
         page.goto(html_path.resolve().as_uri(), wait_until='load')
         page.evaluate('() => document.fonts.ready')
 

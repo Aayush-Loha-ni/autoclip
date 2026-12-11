@@ -655,13 +655,18 @@ def test_before_send_drops_project_deleted_and_cloner_reference_download_user_er
     ) is None
 
     # UserFacingError from cloner.download_reference_url (bad/login-gated URL) must be dropped.
+    # Use the REAL defining module/file (post Slim-28 split it lives in
+    # cloner_parts/media_and_vision.py) so the filter match is pinned to reality.
+    from backend.services.studio.templates.cloner_parts.media_and_vision import download_reference_url as _dl
+    _real_mod = _dl.__module__
+    _real_file = _dl.__code__.co_filename.replace('\\', '/')
     cloner_user_err = {
         'exception': {'values': [{
             'type': 'UserFacingError',
             'value': 'download failed',
             'stacktrace': {'frames': [{
-                'module': 'backend.services.studio.templates.cloner',
-                'filename': '/app/backend/services/studio/templates/cloner.py',
+                'module': _real_mod,
+                'filename': _real_file,
                 'function': 'download_reference_url',
             }]},
         }]},
@@ -674,8 +679,8 @@ def test_before_send_drops_project_deleted_and_cloner_reference_download_user_er
             'type': 'RuntimeError',
             'value': 'unexpected crash',
             'stacktrace': {'frames': [{
-                'module': 'backend.services.studio.templates.cloner',
-                'filename': '/app/backend/services/studio/templates/cloner.py',
+                'module': _real_mod,
+                'filename': _real_file,
                 'function': 'download_reference_url',
             }]},
         }]},
