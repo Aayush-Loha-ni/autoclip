@@ -318,7 +318,7 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     # let a safe_load last-wins/first-wins collapse hide a schedule trigger.
     import re
 
-    assert len(re.findall(r'(?m)^["\']?on["\']?\s*:', text)) == 1
+    assert len(re.findall(r'(?im)^(?:&\S+\s+)?["\']?on["\']?\s*:', text)) == 1
     doc = yaml.safe_load(text)
 
     def _on_keys(value):
@@ -328,7 +328,9 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
             return {value}
         if isinstance(value, list):
             return set(value)
-        return set(value.keys())
+        if isinstance(value, dict):
+            return set(value.keys())
+        return {value}  # int/bool scalar: fail the keys assert, don't crash
 
     # Union over both the YAML-1.1 boolean True key and the quoted "on" key.
     assert _on_keys(doc.get(True)) | _on_keys(doc.get("on")) == {"workflow_dispatch"}
