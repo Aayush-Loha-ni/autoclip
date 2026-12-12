@@ -2161,13 +2161,16 @@ def test_html_overlay_egress_guard_and_script_json_escapes_are_pinned():
     assert 'startswith(("file://", "data:", "about:"))' in source
     assert "else route.abort()" in source
     # Every script-JSON dump except CUES (cue text is HTML-escaped markup by
-    # construction via _highlight_text, pinned by the style-kit tests) escapes
-    # "</" — bound per dump name so swapping which dumps are escaped fails.
+    # construction via _highlight_text, pinned by the style-kit tests) goes
+    # through _script_json (escapes "<", stronger than the old "</" replace)
+    # — bound per dump name so swapping which dumps are escaped fails.
+    # SUB_BOTTOM_PX is a plain int() interpolation, not JSON: not in the list.
     lines = source.splitlines()
-    for name in ("DEFAULT_SIDE", "IS_VERTICAL", "PLACEMENTS", "BROLL_WINDOWS",
-                 "NATIVE_GRAPHIC_WINDOWS", "SPLIT_WINDOWS", "SPLIT_SUB_TOP", "BEATS"):
+    for name in ("DEFAULT_SIDE", "IS_VERTICAL", "SUB_COLLISION_MODE", "PLACEMENTS",
+                 "BROLL_WINDOWS", "NATIVE_GRAPHIC_WINDOWS", "SPLIT_WINDOWS",
+                 "SPLIT_SUB_TOP", "BEATS"):
         const_lines = [l for l in lines if l.startswith(f"const {name} =")]
-        assert const_lines and all(r".replace('</', '<\\/')" in l for l in const_lines), name
+        assert const_lines and all("_script_json(" in l for l in const_lines), name
     assert "websocket egress not blocked in html_overlay render" in source
 
 
