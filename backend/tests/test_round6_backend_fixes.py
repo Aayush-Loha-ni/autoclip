@@ -326,7 +326,7 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     # key resolving to YAML-1.1 bool-true/"on", no top-level merge key, and no
     # duplicate keys or merge keys anywhere in the on: subtree.
     root_node = yaml.compose(text)
-    assert isinstance(root_node, yaml.MappingNode)
+    assert isinstance(root_node, yaml.MappingNode), "workflow must be a top-level mapping"
     true_keys = [
         k for k, _v in root_node.value
         if isinstance(k, yaml.ScalarNode)
@@ -353,6 +353,7 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
         try:
             if isinstance(node, yaml.MappingNode):
                 assert all(isinstance(k, yaml.ScalarNode) for k, _v in node.value), "keys in on: subtree must be scalars"
+                assert all(k.tag == "tag:yaml.org,2002:str" for k, _v in node.value), "non-string key tag in on: subtree"
                 sigs = [(k.tag, k.value if isinstance(k, yaml.ScalarNode) else repr(k)) for k, _v in node.value]
                 assert len(sigs) == len(set(sigs)), "duplicate key in on: subtree"
                 assert all(sig[1] != "<<" for sig in sigs), "merge key in on: subtree"
@@ -374,6 +375,16 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     # Collection nodes as top-level keys are never valid workflow keys;
     # reject them here with a clear message instead of at safe_load.
     assert all(isinstance(k, yaml.ScalarNode) for k, _v in root_node.value), "top-level workflow keys must be scalars"
+    # Tag allowlist: binary/int/custom-tagged keys construct to non-str values
+    # and would evade the (tag, value) sig dedupe; only str keys are valid
+    # workflow keys, plus the bool-tagged YAML-1.1 `on:` key itself.
+    def _key_tag_ok(k, *, allow_bool):
+        if k.tag == "tag:yaml.org,2002:str":
+            return True
+        return bool(allow_bool and k.tag == "tag:yaml.org,2002:bool"
+                    and k.value.lower() in ("true", "on", "yes", "y"))
+
+    assert all(_key_tag_ok(k, allow_bool=True) for k, _v in root_node.value), "exotic top-level key tag"
     _top_sigs = [(k.tag, k.value) for k, _v in root_node.value]
     assert len(_top_sigs) == len(set(_top_sigs)), "duplicate top-level workflow keys"
     doc = yaml.safe_load(text)
@@ -407,8 +418,8 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     if fr is None:
         fr = {}
     assert isinstance(fr, dict) and fr.get("type") == "boolean" and fr.get("default") is False, "inputs.force_release must be boolean default false"
-    assert "\n  schedule:" not in text
-    assert "schedule: [" not in text and "{schedule:" not in text
+    assert "\n  schedule:" not in text, "no schedule trigger (block form)"
+    assert "schedule: [" not in text and "{schedule:" not in text, "no schedule trigger (flow form)"
     assert "base_sha: ${{ steps.decide.outputs.base_sha }}" in text
     assert 'echo "base_sha=$(cat "$RUNNER_TEMP/fork-sync/base-sha")" >> "$GITHUB_OUTPUT"' in text
     assert "BASE_SHA: ${{ needs.sync.outputs.base_sha }}" in text
