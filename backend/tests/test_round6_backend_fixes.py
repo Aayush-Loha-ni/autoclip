@@ -329,8 +329,9 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     assert isinstance(root_node, yaml.MappingNode)
     true_keys = [
         k for k, _v in root_node.value
-        if (k.tag == "tag:yaml.org,2002:bool" and k.value.lower() in ("true", "on", "yes", "y"))
-        or (k.tag == "tag:yaml.org,2002:str" and k.value == "on")
+        if isinstance(k, yaml.ScalarNode)
+        and ((k.tag == "tag:yaml.org,2002:bool" and k.value.lower() in ("true", "on", "yes", "y"))
+             or (k.tag == "tag:yaml.org,2002:str" and k.value == "on"))
     ]
     assert len(true_keys) == 1, "exactly one top-level on key (compose)"
     assert all(k.value != "<<" for k, _v in root_node.value), "no top-level merge key"
@@ -388,11 +389,17 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     # silently dropping inputs.force_release (manual force-release no-ops).
     trig = doc.get(True) or doc.get("on")
     assert isinstance(trig, dict), "workflow_dispatch trigger must be a mapping"
-    wd = trig.get("workflow_dispatch") or {}
+    wd = trig.get("workflow_dispatch")
+    if wd is None:
+        wd = {}
     assert isinstance(wd, dict), "workflow_dispatch trigger must be a mapping"
-    inputs = wd.get("inputs") or {}
+    inputs = wd.get("inputs")
+    if inputs is None:
+        inputs = {}
     assert isinstance(inputs, dict), "workflow_dispatch inputs must be a mapping"
-    fr = inputs.get("force_release") or {}
+    fr = inputs.get("force_release")
+    if fr is None:
+        fr = {}
     assert isinstance(fr, dict) and fr.get("type") == "boolean" and fr.get("default") is False, "inputs.force_release must be boolean default false"
     assert "\n  schedule:" not in text
     assert "schedule: [" not in text and "{schedule:" not in text
