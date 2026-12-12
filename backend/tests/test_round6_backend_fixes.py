@@ -318,6 +318,13 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     # let a safe_load last-wins/first-wins collapse hide a schedule trigger.
     import re
 
+    # Compose first (wrapped like safe_load below) so malformed/list-root
+    # documents fail with the root-shape diagnostics, not the regex count.
+    try:
+        root_node = yaml.compose(text)
+    except yaml.YAMLError as exc:
+        raise AssertionError(f"workflow YAML failed to parse: {exc.__class__.__name__}") from exc
+    assert isinstance(root_node, yaml.MappingNode), "workflow must be a top-level mapping"
     assert len(re.findall(r'(?im)^(?:&\S+\s+)?["\']?on["\']?\s*:', text)) == 1, "exactly one top-level on: key"
     # Syntactic duplicate check covering forms the regex misses (tags !!bool,
     # anchors, explicit ? keys; tagged/explicit single spellings fail closed
@@ -325,8 +332,6 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     # duplicates of any of them are caught here): exactly one top-level
     # key resolving to YAML-1.1 bool-true/"on", no top-level merge key, and no
     # duplicate keys or merge keys anywhere in the on: subtree.
-    root_node = yaml.compose(text)
-    assert isinstance(root_node, yaml.MappingNode), "workflow must be a top-level mapping"
     true_keys = [
         k for k, _v in root_node.value
         if isinstance(k, yaml.ScalarNode)
