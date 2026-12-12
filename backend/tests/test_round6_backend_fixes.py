@@ -320,9 +320,11 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
 
     assert len(re.findall(r'(?im)^(?:&\S+\s+)?["\']?on["\']?\s*:', text)) == 1
     doc = yaml.safe_load(text)
-    # Syntactic duplicate check independent of spelling (tags !!bool,
-    # anchors, explicit ? keys): exactly one top-level key resolving to
-    # YAML-1.1 bool-true/"on", and no top-level merge key smuggling one in.
+    # Syntactic duplicate check covering forms the regex misses (tags !!bool,
+    # anchors, explicit ? keys; such single spellings fail closed at the regex
+    # count above, duplicates of them are caught here): exactly one top-level
+    # key resolving to YAML-1.1 bool-true/"on", no top-level merge key, and no
+    # duplicate keys or merge keys anywhere in the on: subtree.
     root_node = yaml.compose(text)
     assert isinstance(root_node, yaml.MappingNode)
     true_keys = [
@@ -332,6 +334,21 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     ]
     assert len(true_keys) == 1
     assert all(k.value != "<<" for k, _v in root_node.value)
+
+    def _walk(node):
+        if isinstance(node, yaml.MappingNode):
+            sigs = [(k.tag, getattr(k, "value", repr(k))) for k, _v in node.value]
+            assert len(sigs) == len(set(sigs)), "duplicate key in on: subtree"
+            assert all(sig[1] != "<<" for sig in sigs)
+            for _k, v in node.value:
+                _walk(v)
+        elif isinstance(node, yaml.SequenceNode):
+            for item in node.value:
+                _walk(item)
+
+    on_node = next((v for k, v in root_node.value if k in true_keys), None)
+    if on_node is not None:
+        _walk(on_node)
 
     def _on_keys(value):
         if value is None:
