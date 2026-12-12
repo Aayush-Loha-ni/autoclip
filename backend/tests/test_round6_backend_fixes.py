@@ -370,6 +370,9 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
 
     # safe_load runs after the compose walk so cyclic keys fail with the
     # clean cyclic-alias assertion above instead of a ConstructorError.
+    # Collection nodes as top-level keys are never valid workflow keys;
+    # reject them here with a clear message instead of at safe_load.
+    assert all(isinstance(k, yaml.ScalarNode) for k, _v in root_node.value), "top-level workflow keys must be scalars"
     doc = yaml.safe_load(text)
 
     def _on_keys(value):
@@ -388,7 +391,7 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     # Shape pin: scalar/list/null trigger forms pass the keys assert while
     # silently dropping inputs.force_release (manual force-release no-ops).
     trig = doc.get(True) or doc.get("on")
-    assert isinstance(trig, dict), "workflow_dispatch trigger must be a mapping"
+    assert isinstance(trig, dict), "on trigger must be a mapping"
     wd = trig.get("workflow_dispatch")
     if wd is None:
         wd = {}
