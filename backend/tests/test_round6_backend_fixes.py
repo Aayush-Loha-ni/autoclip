@@ -339,24 +339,31 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     _seen: set[int] = set()
     _stack: set[int] = set()
 
-    def _walk(node):
+    def _walk(node, _root=False):
         # Compose resolves aliases to the same node object. An ancestor-stack
         # check catches true alias cycles (node reachable from itself) with a
         # clean assertion; the visited-set stops alias-DAG blowup while dup
-        # detection is preserved (each distinct node validated once).
+        # detection is preserved (each distinct node validated once). Walks
+        # the WHOLE document: scalar str keys everywhere (bool tag allowed
+        # only for the root on: key), no duplicate keys, no merge keys.
         if id(node) in _stack:
-            raise AssertionError("cyclic alias in on: subtree")
+            raise AssertionError("cyclic alias in workflow")
         if id(node) in _seen:
             return
         _seen.add(id(node))
         _stack.add(id(node))
         try:
             if isinstance(node, yaml.MappingNode):
-                assert all(isinstance(k, yaml.ScalarNode) for k, _v in node.value), "keys in on: subtree must be scalars"
-                assert all(k.tag == "tag:yaml.org,2002:str" for k, _v in node.value), "non-string key tag in on: subtree"
+                assert all(isinstance(k, yaml.ScalarNode) for k, _v in node.value), "keys in workflow must be scalars"
                 sigs = [(k.tag, k.value if isinstance(k, yaml.ScalarNode) else repr(k)) for k, _v in node.value]
-                assert len(sigs) == len(set(sigs)), "duplicate key in on: subtree"
-                assert all(sig[1] != "<<" for sig in sigs), "merge key in on: subtree"
+                assert all(sig[1] != "<<" for sig in sigs), "merge key in workflow mapping"
+                assert len(sigs) == len(set(sigs)), "duplicate key in workflow mapping"
+                assert all(
+                    k.tag == "tag:yaml.org,2002:str"
+                    or (_root and k.tag == "tag:yaml.org,2002:bool"
+                        and k.value.lower() in ("true", "on", "yes", "y"))
+                    for k, _v in node.value
+                ), "exotic key tag in workflow"
                 for _k, v in node.value:
                     _walk(_k)
                     _walk(v)
@@ -366,28 +373,14 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
         finally:
             _stack.discard(id(node))
 
-    on_node = next((v for k, v in root_node.value if k in true_keys), None)
-    if on_node is not None:
-        _walk(on_node)
+    _walk(root_node, _root=True)
 
-    # safe_load runs after the compose walk so cyclic keys fail with the
-    # clean cyclic-alias assertion above instead of a ConstructorError.
-    # Collection nodes as top-level keys are never valid workflow keys;
-    # reject them here with a clear message instead of at safe_load.
-    assert all(isinstance(k, yaml.ScalarNode) for k, _v in root_node.value), "top-level workflow keys must be scalars"
-    # Tag allowlist: binary/int/custom-tagged keys construct to non-str values
-    # and would evade the (tag, value) sig dedupe; only str keys are valid
-    # workflow keys, plus the bool-tagged YAML-1.1 `on:` key itself.
-    def _key_tag_ok(k, *, allow_bool):
-        if k.tag == "tag:yaml.org,2002:str":
-            return True
-        return bool(allow_bool and k.tag == "tag:yaml.org,2002:bool"
-                    and k.value.lower() in ("true", "on", "yes", "y"))
-
-    assert all(_key_tag_ok(k, allow_bool=True) for k, _v in root_node.value), "exotic top-level key tag"
-    _top_sigs = [(k.tag, k.value) for k, _v in root_node.value]
-    assert len(_top_sigs) == len(set(_top_sigs)), "duplicate top-level workflow keys"
-    doc = yaml.safe_load(text)
+    # safe_load runs after the whole-document compose walk so cyclic/exotic
+    # keys fail with the clean assertions above instead of a ConstructorError.
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise AssertionError(f"workflow YAML failed to construct: {exc.__class__.__name__}") from exc
 
     def _on_keys(value):
         if value is None:
