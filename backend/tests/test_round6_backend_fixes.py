@@ -318,8 +318,7 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     # let a safe_load last-wins/first-wins collapse hide a schedule trigger.
     import re
 
-    assert len(re.findall(r'(?im)^(?:&\S+\s+)?["\']?on["\']?\s*:', text)) == 1
-    doc = yaml.safe_load(text)
+    assert len(re.findall(r'(?im)^(?:&\S+\s+)?["\']?on["\']?\s*:', text)) == 1, "exactly one top-level on: key"
     # Syntactic duplicate check covering forms the regex misses (tags !!bool,
     # anchors, explicit ? keys; tagged/explicit single spellings fail closed
     # at the regex count above, a single anchored &a on: passes by design,
@@ -356,6 +355,7 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
                 assert len(sigs) == len(set(sigs)), "duplicate key in on: subtree"
                 assert all(sig[1] != "<<" for sig in sigs), "merge key in on: subtree"
                 for _k, v in node.value:
+                    _walk(_k)
                     _walk(v)
             elif isinstance(node, yaml.SequenceNode):
                 for item in node.value:
@@ -366,6 +366,10 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     on_node = next((v for k, v in root_node.value if k in true_keys), None)
     if on_node is not None:
         _walk(on_node)
+
+    # safe_load runs after the compose walk so cyclic keys fail with the
+    # clean cyclic-alias assertion above instead of a ConstructorError.
+    doc = yaml.safe_load(text)
 
     def _on_keys(value):
         if value is None:
@@ -379,13 +383,13 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
         return {value}  # int/bool scalar: fail the keys assert, don't crash
 
     # Union over both the YAML-1.1 boolean True key and the quoted "on" key.
-    assert _on_keys(doc.get(True)) | _on_keys(doc.get("on")) == {"workflow_dispatch"}
+    assert _on_keys(doc.get(True)) | _on_keys(doc.get("on")) == {"workflow_dispatch"}, "trigger keys must be exactly {workflow_dispatch}"
     # Shape pin: scalar/list/null trigger forms pass the keys assert while
     # silently dropping inputs.force_release (manual force-release no-ops).
     trig = doc.get(True) or doc.get("on")
-    assert isinstance(trig, dict)
+    assert isinstance(trig, dict), "workflow_dispatch trigger must be a mapping"
     fr = ((trig.get("workflow_dispatch") or {}).get("inputs") or {}).get("force_release") or {}
-    assert fr.get("type") == "boolean" and fr.get("default") is False
+    assert fr.get("type") == "boolean" and fr.get("default") is False, "inputs.force_release must be boolean default false"
     assert "\n  schedule:" not in text
     assert "schedule: [" not in text and "{schedule:" not in text
     assert "base_sha: ${{ steps.decide.outputs.base_sha }}" in text
