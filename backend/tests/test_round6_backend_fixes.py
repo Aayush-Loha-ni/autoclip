@@ -332,8 +332,8 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
         if (k.tag == "tag:yaml.org,2002:bool" and k.value.lower() in ("true", "on", "yes", "y"))
         or (k.tag == "tag:yaml.org,2002:str" and k.value == "on")
     ]
-    assert len(true_keys) == 1
-    assert all(k.value != "<<" for k, _v in root_node.value)
+    assert len(true_keys) == 1, "exactly one top-level on key (compose)"
+    assert all(k.value != "<<" for k, _v in root_node.value), "no top-level merge key"
 
     _seen: set[int] = set()
     _stack: set[int] = set()
@@ -351,7 +351,7 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
         _stack.add(id(node))
         try:
             if isinstance(node, yaml.MappingNode):
-                sigs = [(k.tag, getattr(k, "value", repr(k))) for k, _v in node.value]
+                sigs = [(k.tag, k.value if isinstance(k, yaml.ScalarNode) else repr(k)) for k, _v in node.value]
                 assert len(sigs) == len(set(sigs)), "duplicate key in on: subtree"
                 assert all(sig[1] != "<<" for sig in sigs), "merge key in on: subtree"
                 for _k, v in node.value:
@@ -388,8 +388,12 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     # silently dropping inputs.force_release (manual force-release no-ops).
     trig = doc.get(True) or doc.get("on")
     assert isinstance(trig, dict), "workflow_dispatch trigger must be a mapping"
-    fr = ((trig.get("workflow_dispatch") or {}).get("inputs") or {}).get("force_release") or {}
-    assert fr.get("type") == "boolean" and fr.get("default") is False, "inputs.force_release must be boolean default false"
+    wd = trig.get("workflow_dispatch") or {}
+    assert isinstance(wd, dict), "workflow_dispatch trigger must be a mapping"
+    inputs = wd.get("inputs") or {}
+    assert isinstance(inputs, dict), "workflow_dispatch inputs must be a mapping"
+    fr = inputs.get("force_release") or {}
+    assert isinstance(fr, dict) and fr.get("type") == "boolean" and fr.get("default") is False, "inputs.force_release must be boolean default false"
     assert "\n  schedule:" not in text
     assert "schedule: [" not in text and "{schedule:" not in text
     assert "base_sha: ${{ steps.decide.outputs.base_sha }}" in text
