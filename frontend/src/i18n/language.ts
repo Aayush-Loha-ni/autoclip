@@ -1,6 +1,6 @@
 export const supportedLanguages = [
   'en', 'zh', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'ru', 'fr', 'id', 'tr', 'vi', 'de',
-  'it', 'pl', 'th', 'nl', 'uk', 'hi', 'ar',
+  'it', 'pl', 'th', 'nl', 'uk', 'hi', 'ar', 'fa',
 ] as const
 export type Language = typeof supportedLanguages[number]
 export type LanguagePreference = Language | 'system'
