@@ -321,8 +321,9 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     assert len(re.findall(r'(?im)^(?:&\S+\s+)?["\']?on["\']?\s*:', text)) == 1
     doc = yaml.safe_load(text)
     # Syntactic duplicate check covering forms the regex misses (tags !!bool,
-    # anchors, explicit ? keys; such single spellings fail closed at the regex
-    # count above, duplicates of them are caught here): exactly one top-level
+    # anchors, explicit ? keys; tagged/explicit single spellings fail closed
+    # at the regex count above, a single anchored &a on: passes by design,
+    # duplicates of any of them are caught here): exactly one top-level
     # key resolving to YAML-1.1 bool-true/"on", no top-level merge key, and no
     # duplicate keys or merge keys anywhere in the on: subtree.
     root_node = yaml.compose(text)
@@ -335,11 +336,20 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     assert len(true_keys) == 1
     assert all(k.value != "<<" for k, _v in root_node.value)
 
+    _seen: set[int] = set()
+
     def _walk(node):
+        # Compose resolves aliases to the same node object; a visited-set
+        # keeps self-referential/cyclic aliases from recursing forever (they
+        # then fail cleanly at the shape assert below) and stops alias-DAG
+        # blowup, while dup detection is preserved (node validated once).
+        if id(node) in _seen:
+            return
+        _seen.add(id(node))
         if isinstance(node, yaml.MappingNode):
             sigs = [(k.tag, getattr(k, "value", repr(k))) for k, _v in node.value]
             assert len(sigs) == len(set(sigs)), "duplicate key in on: subtree"
-            assert all(sig[1] != "<<" for sig in sigs)
+            assert all(sig[1] != "<<" for sig in sigs), "merge key in on: subtree"
             for _k, v in node.value:
                 _walk(v)
         elif isinstance(node, yaml.SequenceNode):
