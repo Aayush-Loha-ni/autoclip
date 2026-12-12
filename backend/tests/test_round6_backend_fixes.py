@@ -337,24 +337,31 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     assert all(k.value != "<<" for k, _v in root_node.value)
 
     _seen: set[int] = set()
+    _stack: set[int] = set()
 
     def _walk(node):
-        # Compose resolves aliases to the same node object; a visited-set
-        # keeps self-referential/cyclic aliases from recursing forever (they
-        # then fail cleanly at the shape assert below) and stops alias-DAG
-        # blowup, while dup detection is preserved (node validated once).
+        # Compose resolves aliases to the same node object. An ancestor-stack
+        # check catches true alias cycles (node reachable from itself) with a
+        # clean assertion; the visited-set stops alias-DAG blowup while dup
+        # detection is preserved (each distinct node validated once).
+        if id(node) in _stack:
+            raise AssertionError("cyclic alias in on: subtree")
         if id(node) in _seen:
             return
         _seen.add(id(node))
-        if isinstance(node, yaml.MappingNode):
-            sigs = [(k.tag, getattr(k, "value", repr(k))) for k, _v in node.value]
-            assert len(sigs) == len(set(sigs)), "duplicate key in on: subtree"
-            assert all(sig[1] != "<<" for sig in sigs), "merge key in on: subtree"
-            for _k, v in node.value:
-                _walk(v)
-        elif isinstance(node, yaml.SequenceNode):
-            for item in node.value:
-                _walk(item)
+        _stack.add(id(node))
+        try:
+            if isinstance(node, yaml.MappingNode):
+                sigs = [(k.tag, getattr(k, "value", repr(k))) for k, _v in node.value]
+                assert len(sigs) == len(set(sigs)), "duplicate key in on: subtree"
+                assert all(sig[1] != "<<" for sig in sigs), "merge key in on: subtree"
+                for _k, v in node.value:
+                    _walk(v)
+            elif isinstance(node, yaml.SequenceNode):
+                for item in node.value:
+                    _walk(item)
+        finally:
+            _stack.discard(id(node))
 
     on_node = next((v for k, v in root_node.value if k in true_keys), None)
     if on_node is not None:

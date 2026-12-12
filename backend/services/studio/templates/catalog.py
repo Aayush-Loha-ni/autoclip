@@ -86,6 +86,8 @@ def _host_literal_blocked(host: str | None) -> bool:
         return _ip_is_blocked(socket.inet_ntoa(socket.inet_aton(cleaned)))
     except (OSError, ValueError):
         return False
+
+
 class TemplateCatalogLockedError(TemplateCatalogError):
     """Raised when a template directory is locked by another process (e.g. Windows antivirus/preview)."""
 
@@ -111,7 +113,6 @@ def _retry_file_op(op: Callable[[], object], *, attempts: int = 4, base_delay: f
             if idx + 1 >= max(1, attempts):
                 raise TemplateCatalogLockedError('模板目录正被其他程序占用，请稍后重试') from exc
             time.sleep(base_delay * (2 ** idx))
-
 
 
 def _allowed_url(url: str) -> bool:
