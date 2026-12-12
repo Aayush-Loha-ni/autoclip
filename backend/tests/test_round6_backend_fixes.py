@@ -320,6 +320,18 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
 
     assert len(re.findall(r'(?im)^(?:&\S+\s+)?["\']?on["\']?\s*:', text)) == 1
     doc = yaml.safe_load(text)
+    # Syntactic duplicate check independent of spelling (tags !!bool,
+    # anchors, explicit ? keys): exactly one top-level key resolving to
+    # YAML-1.1 bool-true/"on", and no top-level merge key smuggling one in.
+    root_node = yaml.compose(text)
+    assert isinstance(root_node, yaml.MappingNode)
+    true_keys = [
+        k for k, _v in root_node.value
+        if (k.tag == "tag:yaml.org,2002:bool" and k.value.lower() in ("true", "on", "yes", "y"))
+        or (k.tag == "tag:yaml.org,2002:str" and k.value == "on")
+    ]
+    assert len(true_keys) == 1
+    assert all(k.value != "<<" for k, _v in root_node.value)
 
     def _on_keys(value):
         if value is None:
@@ -334,6 +346,12 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
 
     # Union over both the YAML-1.1 boolean True key and the quoted "on" key.
     assert _on_keys(doc.get(True)) | _on_keys(doc.get("on")) == {"workflow_dispatch"}
+    # Shape pin: scalar/list/null trigger forms pass the keys assert while
+    # silently dropping inputs.force_release (manual force-release no-ops).
+    trig = doc.get(True) or doc.get("on")
+    assert isinstance(trig, dict)
+    fr = ((trig.get("workflow_dispatch") or {}).get("inputs") or {}).get("force_release") or {}
+    assert fr.get("type") == "boolean" and fr.get("default") is False
     assert "\n  schedule:" not in text
     assert "schedule: [" not in text and "{schedule:" not in text
     assert "base_sha: ${{ steps.decide.outputs.base_sha }}" in text
