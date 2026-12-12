@@ -352,6 +352,7 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
         _stack.add(id(node))
         try:
             if isinstance(node, yaml.MappingNode):
+                assert all(isinstance(k, yaml.ScalarNode) for k, _v in node.value), "keys in on: subtree must be scalars"
                 sigs = [(k.tag, k.value if isinstance(k, yaml.ScalarNode) else repr(k)) for k, _v in node.value]
                 assert len(sigs) == len(set(sigs)), "duplicate key in on: subtree"
                 assert all(sig[1] != "<<" for sig in sigs), "merge key in on: subtree"
@@ -373,6 +374,8 @@ def test_workflow_sync_cadence_and_ff_lease_wiring_are_pinned():
     # Collection nodes as top-level keys are never valid workflow keys;
     # reject them here with a clear message instead of at safe_load.
     assert all(isinstance(k, yaml.ScalarNode) for k, _v in root_node.value), "top-level workflow keys must be scalars"
+    _top_sigs = [(k.tag, k.value) for k, _v in root_node.value]
+    assert len(_top_sigs) == len(set(_top_sigs)), "duplicate top-level workflow keys"
     doc = yaml.safe_load(text)
 
     def _on_keys(value):
