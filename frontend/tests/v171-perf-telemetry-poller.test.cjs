@@ -253,7 +253,7 @@ test('socialPublishErrorCode classifies publish failures to allowlisted error_co
   assert.equal(captured[0].name, 'social_publish_finished')
   assert.equal(captured[0].props.error_code, 'authentication')
 
-  const publishPageSrc = readSrc('pages/PublishClipPage.tsx')
+  const publishPageSrc = readSrc('features/publish/usePublishExecution.ts')
   assert.match(publishPageSrc, /socialPublishErrorCode/)
   assert.match(publishPageSrc, /error_code/)
 })

@@ -396,6 +396,7 @@ test('PublishWeekPage failure in slot 2 surfaces slot 1 warnings', async () => {
       '../i18n': { getLocale: () => 'zh-CN', t: key => key },
       'react-i18next': { useTranslation() {} },
       'react-router-dom': { useParams: () => ({ id: 'p1' }), useNavigate: () => () => {} },
+      antd: antdStub,
       '../services/api': { projectApi: {
         getClips: async () => [
           { id: 'c1', title: '高分切片1', final_score: 0.95 },
@@ -454,6 +455,7 @@ test('PublishWeekPage success with warnings shows warnings and Continue anyway n
       '../i18n': { getLocale: () => 'zh-CN', t: key => key },
       'react-i18next': { useTranslation() {} },
       'react-router-dom': { useParams: () => ({ id: 'p1' }), useNavigate: () => (to) => navigated.push(to) },
+      antd: antdStub,
       '../services/api': { projectApi: {
         getClips: async () => [{ id: 'c1', title: '高分切片1', final_score: 0.95 }],
       } },
@@ -513,6 +515,7 @@ test('PublishWeekPage polling timeout surfaces warnings from the last poll', asy
       '../i18n': { getLocale: () => 'zh-CN', t: key => key },
       'react-i18next': { useTranslation() {} },
       'react-router-dom': { useParams: () => ({ id: 'p1' }), useNavigate: () => {} },
+      antd: antdStub,
       '../services/api': { projectApi: {
         getClips: async () => [{ id: 'c1', title: '高分切片1', final_score: 0.95 }],
       } },
