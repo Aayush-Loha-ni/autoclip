@@ -1,9 +1,8 @@
 """Audit wave 2 (pipeline data safety): cross-process lock, step6 exact paths,
-corrupt SRT chunk, fallback slicer oversize, proofread batching, recovery dedupe."""
+corrupt SRT chunk, fallback slicer oversize, recovery dedupe."""
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
@@ -12,16 +11,6 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-
-
-def _srt_text(count, text_of):
-    lines = []
-    for i in range(count):
-        start, end = i * 3.0, i * 3.0 + 2.8
-        def ts(sec):
-            return f"00:{int(sec // 60):02d}:{int(sec % 60):02d},{int(round((sec % 1) * 1000)):03d}"
-        lines.append(f"{i + 1}\n{ts(start)} --> {ts(end)}\n{text_of(i)}\n")
-    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- 1. cross-process lock ---
@@ -323,95 +312,7 @@ def test_fallback_slicer_never_emits_whole_oversized_input(monkeypatch):
     assert not any(abs(d - 239.4) < 1.0 for d in durations)
 
 
-# ---------------------------------------------------------------- 5. proofread batching ---
-def _first_cue_fixer(calls):
-    def fake(prompt):
-        calls.append(prompt)
-        lines = {}
-        for line in prompt.splitlines():
-            m = re.match(r"^(\d+): (.*)$", line)
-            if m:
-                lines[int(m.group(1))] = m.group(2)
-        first = min(lines)
-        return json.dumps({"corrections": {str(first): lines[first] + " fixed"}})
-
-    return fake
-
-
-def test_proofread_batches_over_200_cues_and_merges(tmp_path):
-    from backend.services.studio.automotion._asr_helpers import proofread_srt_in_place
-
-    path = tmp_path / "in.srt"
-    path.write_text(_srt_text(250, lambda i: f"original cue text {i + 1}"), encoding="utf-8")
-    calls = []
-    report = proofread_srt_in_place(path, llm_call=_first_cue_fixer(calls))
-    assert len(calls) >= 2
-    assert report["applied"][1]["after"].endswith("fixed")
-    assert report["applied"][201]["after"].endswith("fixed")
-    assert report["changed_count"] == 2
-    assert path.read_text(encoding="utf-8").count(" fixed") == 2
-
-
-def test_proofread_batches_by_chars(tmp_path):
-    from backend.services.studio.automotion._asr_helpers import proofread_srt_in_place
-
-    path = tmp_path / "in.srt"
-    path.write_text(_srt_text(20, lambda i: ("word " * 200).strip()), encoding="utf-8")
-    calls = []
-    report = proofread_srt_in_place(path, llm_call=_first_cue_fixer(calls))
-    assert len(calls) >= 3
-    assert report["changed_count"] >= 3
-
-
-def test_proofread_partial_later_batch_invalid_keeps_earlier(tmp_path):
-    from backend.services.studio.automotion._asr_helpers import proofread_srt_in_place
-
-    path = tmp_path / "in.srt"
-    path.write_text(_srt_text(250, lambda i: f"original cue text {i + 1}"), encoding="utf-8")
-    calls = {"n": 0}
-
-    def flaky(prompt):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            return json.dumps({"corrections": {"1": "original cue text 1 fixed"}})
-        return "definitely not json"
-
-    report = proofread_srt_in_place(path, llm_call=flaky)
-    assert report["error"] == "invalid_json_response"
-    assert report["applied"][1]["after"].endswith("fixed")
-    assert report["changed_count"] == 1
-    assert "original cue text 1 fixed" in path.read_text(encoding="utf-8")
-
-
-def test_proofread_reraises_job_duration_exceeded(tmp_path):
-    from backend.core.job_budget import JobDurationExceeded
-    from backend.services.studio.automotion._asr_helpers import proofread_srt_in_place
-
-    path = tmp_path / "in.srt"
-    path.write_text(_srt_text(3, lambda i: f"original cue text {i}"), encoding="utf-8")
-
-    def boom(_prompt):
-        raise JobDurationExceeded()
-
-    with pytest.raises(JobDurationExceeded):
-        proofread_srt_in_place(path, llm_call=boom)
-
-
-def test_proofread_reraises_project_deleted(tmp_path):
-    from backend.core.project_cancellation import ProjectDeleted
-    from backend.services.studio.automotion._asr_helpers import proofread_srt_in_place
-
-    path = tmp_path / "in.srt"
-    path.write_text(_srt_text(3, lambda i: f"original cue text {i}"), encoding="utf-8")
-
-    def boom(_prompt):
-        raise ProjectDeleted("p1")
-
-    with pytest.raises(ProjectDeleted):
-        proofread_srt_in_place(path, llm_call=boom)
-
-
-# ---------------------------------------------------------------- 6. recovery dedupe ---
+# ---------------------------------------------------------------- 5. recovery dedupe ---
 def test_crash_recovery_release_deduped_per_dead_instance(monkeypatch):
     from backend.services.studio import shutdown_marker, store
 

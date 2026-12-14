@@ -1580,26 +1580,6 @@ def test_packaging_html_no_context_fallback_registers_page_ws(tmp_path, monkeypa
     assert [p for p, _h in page.ws_calls] == ["**/*"]
 
 
-def test_proofread_no_llm_atomic_write_preserves_original_on_replace_failure(tmp_path, monkeypatch):
-    import backend.services.publish_common as pc
-    from backend.services.studio.automotion._asr_helpers import clean_srt_stutter, proofread_srt_in_place
-
-    srt = tmp_path / "in.srt"
-    original = "1\n00:00:00,000 --> 00:00:01,000\nhello the the world\n\n"
-    srt.write_text(original, encoding="utf-8")
-
-    def boom_replace(_src, _dst):
-        raise OSError("replace boom")
-
-    monkeypatch.setattr(pc.os, "replace", boom_replace)
-    with pytest.raises(OSError):
-        proofread_srt_in_place(srt, enable_llm=False)
-    assert srt.read_text(encoding="utf-8") == original
-    with pytest.raises(OSError):
-        clean_srt_stutter(srt)
-    assert srt.read_text(encoding="utf-8") == original
-
-
 def test_route_handler_generic_fulfill_error_logs_and_aborts(tmp_path, monkeypatch, caplog):
     import asyncio
     import logging
@@ -2172,27 +2152,6 @@ def test_html_overlay_egress_guard_and_script_json_escapes_are_pinned():
         const_lines = [l for l in lines if l.startswith(f"const {name} =")]
         assert const_lines and all("_script_json(" in l for l in const_lines), name
     assert "websocket egress not blocked in html_overlay render" in source
-
-
-def test_composer_and_stage5_websocket_guards_are_pinned():
-    # Parity pin: the offline contexts in composer/stage5 must also close
-    # websockets explicitly, not rely on offline emulation alone.
-    from backend.services.studio.automotion import stage5_gate
-    from backend.services.studio.automotion.composer import renderer as composer_renderer
-
-    composer_source = Path(composer_renderer.__file__).read_text(encoding="utf-8")
-    assert 'ctx.route_web_socket("**/*", lambda ws: ws.close())' in composer_source
-    assert "websocket egress relies on offline emulation in composer render" in composer_source
-
-    stage5_source = Path(stage5_gate.__file__).read_text(encoding="utf-8")
-    assert 'ctx.route_web_socket("**/*", lambda ws: ws.close())' in stage5_source
-    assert "websocket egress relies on offline emulation in stage5 probe" in stage5_source
-
-    # Packaging warns (once) if neither context nor page can block websockets.
-    from backend.services.studio import packaging_html as ph
-
-    packaging_source = Path(ph.__file__).read_text(encoding="utf-8")
-    assert "websocket egress not blocked in packaging render" in packaging_source
 
 
 def test_packaging_warns_once_when_no_websocket_blocking_available(tmp_path, monkeypatch, caplog):

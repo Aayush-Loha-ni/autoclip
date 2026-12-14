@@ -6,6 +6,13 @@ const { loadTs } = require('./load-ts.cjs')
 
 const src = file => path.resolve(__dirname, '../src', file)
 let browser, ui, root, host
+const antdStub = {
+  Select: ({ value, onChange, options = [], disabled, ...rest }) => React.createElement(
+    'select',
+    { value, disabled, onChange: (e) => onChange?.(e.target.value), 'aria-label': rest['aria-label'] },
+    options.map(o => React.createElement('option', { key: o.value, value: o.value }, o.label)),
+  ),
+}
 
 before(async () => {
   const { Window } = await import('happy-dom')
@@ -89,6 +96,7 @@ test('PublishSettings QR login via PlatformConnectors polls pending -> scanned -
       '../i18n': { default: { language: 'zh' }, t: (key, vars) => vars?.name ? `${key}:${vars.name}` : key },
       'react-i18next': { useTranslation() {} },
       '../ui/toast': { acToast: { success: msg => successes.push(msg), error: () => {}, warning: () => {}, info: () => {} } },
+      antd: antdStub,
       '../ui': ui,
       '../utils/externalLinks': { openExternalLink: () => {} },
       './guide': { publishGuideHref: () => 'https://example.com' },
@@ -150,6 +158,7 @@ test('PublishClip passes selected Bilibili partition tid when publishing to bili
     '../i18n': { default: { language: 'zh' }, t: key => key },
     'react-i18next': { useTranslation() {} },
     'react-router-dom': { useNavigate: () => () => {} },
+    antd: antdStub,
     '../ui': ui,
     './publish-clip.css': {},
     '../features/studio/api': {},
@@ -222,6 +231,7 @@ test('PublishWeekPage supports Bilibili-only accounts and schedules via bilibili
         { id: 'c2', title: '高分切片2', final_score: 0.85 },
       ],
     } },
+    antd: antdStub,
     '../ui': ui,
     './publish-week.css': {},
     '../publish/uploadPostApi': { uploadPostApi: {
@@ -273,6 +283,7 @@ test('PublishWeekPage keeps Bilibili selectable when Upload-Post profile loading
     '../services/api': { projectApi: {
       getClips: async () => [{ id: 'c1', title: '高分切片1', final_score: 0.95 }],
     } },
+    antd: antdStub,
     '../ui': ui,
     './publish-week.css': {},
     '../publish/uploadPostApi': { uploadPostApi: {
@@ -314,7 +325,8 @@ test('PublishWeekPage retry after Bilibili failure skips already-accepted Upload
       '../services/api': { projectApi: {
         getClips: async () => [{ id: 'c1', title: '高分切片1', final_score: 0.95 }],
       } },
-      '../ui': ui,
+      antd: antdStub,
+    '../ui': ui,
       './publish-week.css': {},
       '../publish/uploadPostApi': { uploadPostApi: {
         getConfig: async () => ({ configured: true, user: 'u1' }),
@@ -558,7 +570,8 @@ test('PublishWeekPage resumes polling an in-flight Bilibili job after a poll err
       '../services/api': { projectApi: {
         getClips: async () => [{ id: 'c1', title: '高分切片1', final_score: 0.95 }],
       } },
-      '../ui': ui,
+      antd: antdStub,
+    '../ui': ui,
       './publish-week.css': {},
       '../publish/uploadPostApi': { uploadPostApi: {
         getConfig: async () => ({ configured: false, user: '' }),
@@ -611,6 +624,7 @@ test('PlatformAuthDialog handles partial/missing channels in overview without Ty
     '../i18n': { default: { language: 'zh' }, t: key => key },
     'react-i18next': { useTranslation() {} },
     '../ui/toast': { acToast: { success: () => {}, error: () => {}, warning: () => {}, info: () => {} } },
+    antd: antdStub,
     '../ui': ui,
     '../utils/externalLinks': { openExternalLink: () => {} },
     './guide': { publishGuideHref: () => 'https://example.com' },

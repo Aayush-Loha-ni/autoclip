@@ -16,26 +16,11 @@ const COPYRIGHT_EN = 'Shorts longer than 60s are blocked worldwide while a copyr
 const GATEWAY_NARRATION_EN = "AI narration was applied but this gateway cannot set YouTube's Altered-content disclosure — set it manually in YouTube Studio"
 const GATEWAY_SYNTHETIC_EN = "Synthetic-media disclosure was requested but this gateway cannot set YouTube's Altered-content disclosure — set it manually in YouTube Studio"
 
-const { settleJob } = loadTs(src('pages/PublishClipPage.tsx'), {
-  '../analytics/studio': {},
-  '../analytics/observer': { workflow: { generation: () => 1, active: () => false, context: () => ({}) } },
-  '../i18n': { default: { language: 'en' }, t: key => enCatalog[key] ?? key },
-  'react-i18next': { useTranslation: () => ({}) },
-  'react-router-dom': { useNavigate: () => () => {}, useLocation: () => ({ search: '' }), useParams: () => ({ id: 'p', clipId: 'c' }) },
-  '../features/studio/api': { studioApi: {} },
-  '../features/studio/outputVariantPublish': { outputVariantPublishTarget: () => ({ uploadPost: undefined, bilibili: undefined }), studioPublishPreviewPath: () => '#' },
-  '../services/api': { mediaUrl: value => value, projectApi: {}, settingsApi: { getOutputNarration: async () => null } },
-  '../ui': { Btn: () => null, Icon: {}, ProgressLine: () => null, Row: () => null, Segmented: () => null, StatusDot: () => null },
-  '../utils/externalLinks': { openExternalLink: () => {} },
-  '../publish/guide': { publishGuideHref: () => '#' },
-  './publish-clip.css': {},
-  '../publish/bilibiliApi': { bilibiliApi: {}, DEFAULT_BILIBILI_PARTITIONS: [] },
-  '../publish/youtubeApi': { youtubeApi: {} },
-  '../publish/connectorsApi': { connectorsApi: {}, onConnectorsChanged: () => () => {} },
-  '../publish/PlatformConnectors': { PlatformAuthDialog: () => null, PlatformConnectorsDialog: () => null },
-  '../publish/connectorMeta': { nextSelectedPlatforms: () => [], resolveOverviewChannels: () => ({}) },
-  '../publish/coverApi': { coverApi: {} },
-  '../publish/uploadPostApi': { uploadPostApi: {} },
+// settleJob moved from PublishClipPage into publishHelpers during the
+// upstream publish-composer rework; load it there (real uploadPost warning
+// helpers load recursively, i18n is mocked to the en catalog).
+const { settleJob } = loadTs(src('features/publish/publishHelpers.ts'), {
+  '../../i18n': { default: { language: 'en' }, t: key => enCatalog[key] ?? key },
 })
 
 test('settleJob surfaces export_warnings on a successful direct YouTube job, with the unverified-disclosure text localized via the en catalog', () => {

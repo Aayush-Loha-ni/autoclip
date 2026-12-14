@@ -63,6 +63,7 @@ export interface PublishClipBody {
   narration_tone?: string
   scheduled_date?: string
   timezone?: string
+  visibility?: 'private' | 'public'
   extra?: Record<string, string>
 }
 
