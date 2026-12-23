@@ -24,6 +24,9 @@ class NarrationSettings(BaseModel):
     tone: Literal['explainer', 'recap', 'hype', 'calm'] = 'explainer'
     duck_db: float = Field(default=-12.0, ge=-30.0, le=0.0)
     qwen_base_url: str = 'http://127.0.0.1:5003'
+    # full = recap the whole clip over ducked audio; gaps = speak only where
+    # nobody talks, leaving the speakers untouched (default keeps old behavior).
+    mode: Literal['full', 'gaps'] = 'full'
 
 
 def settings_path() -> Path:

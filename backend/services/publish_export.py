@@ -50,6 +50,7 @@ class ExportRequest:
     narration_engine: Optional[str] = None
     narration_voice: Optional[str] = None
     narration_tone: Optional[str] = None
+    narration_mode: Optional[str] = None  # full | gaps; None = saved default
 
 
 # ---------------------------------------------------------------- resolve ---
@@ -584,6 +585,7 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
     narr_engine = req.narration_engine or _ncfg.engine
     narr_voice = req.narration_voice or _ncfg.voice_id
     narr_tone = req.narration_tone or _ncfg.tone
+    narr_mode = req.narration_mode or getattr(_ncfg, "mode", "full")
     edge_voice_note: Optional[str] = None
     if narr_on:
         from backend.services.narration import (
@@ -651,6 +653,7 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
     narr_suffix = (f"_narr-v2-{re.sub(r'[^A-Za-z0-9_-]+', '-', narr_engine)}"
                    f"-{re.sub(r'[^A-Za-z0-9_-]+', '-', narr_voice or 'default')}"
                    f"-{re.sub(r'[^A-Za-z0-9_-]+', '-', narr_tone or 'explainer')}"
+                   f"{'' if narr_mode == 'full' else '-' + re.sub(r'[^A-Za-z0-9_-]+', '-', narr_mode)}"
                    f"-duck{_ncfg.duck_db:g}") if narr_on else ""
     if narr_on and req.narration is None and not studio:
         # Default-on narration is automatic: the local AI chooses per clip,
@@ -705,7 +708,7 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
                 clip_start=start, clip_end=start + duration,
                 ffmpeg=get_ffmpeg_path(), workdir=tmpdir / "narration",
                 engine_name=narr_engine, voice=narr_voice, tone=narr_tone,
-                qwen_base_url=_ncfg.qwen_base_url)
+                qwen_base_url=_ncfg.qwen_base_url, mode=narr_mode)
             warnings.extend(narration_plan["warnings"])
             if req.subtitles:
                 frame = _caption_frame(req, spec, video)
@@ -760,7 +763,8 @@ def export_clip(req: ExportRequest) -> Dict[str, Any]:
             from backend.services import narration as narr_svc
 
             if not narr_svc.mix_narration(ffmpeg, temp_output, narration_plan["timeline_wav"],
-                                          duration, duck_db=_ncfg.duck_db):
+                                          duration, duck_db=_ncfg.duck_db,
+                                          duck_only=(narr_mode == "gaps")):
                 raise RuntimeError("解说混音失败（narration mix failed）")
         if not _loudnorm_pass(ffmpeg, temp_output):
             warnings.append("响度归一化跳过（无可用音轨或测量失败）")

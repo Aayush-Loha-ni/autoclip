@@ -213,6 +213,56 @@ def build_windows(entries, clip_start: float, clip_end: float,
     return windows
 
 
+def build_gap_windows(entries, clip_start: float, clip_end: float,
+                      min_gap: float = 1.2, max_gap: float = 12.0,
+                      context: int = 2) -> list[NarrationWindow]:
+    """Narration windows = spans where nobody speaks, not the speech itself.
+
+    The clip's transcript rows define the speech; the gaps between them (plus
+    the lead-in/out) are where a recap line can play without talking over
+    anyone. Each window carries the nearby transcript text as context for the
+    script writer.
+    """
+    rows: list[tuple[float, float, str]] = []
+    for e in entries or []:
+        try:
+            s, en = _entry_times(e)
+        except Exception:  # noqa: BLE001 - bad rows are skipped, not fatal
+            continue
+        text = str(e.get("text") or "").strip()
+        s, en = max(s, clip_start), min(en, clip_end)
+        if text and en > s:
+            rows.append((s, en, text))
+    if not rows:
+        return []
+    rows.sort()
+    speech: list[list[float]] = []
+    for s, en, _t in rows:
+        if speech and s <= speech[-1][1] + 1e-3:
+            speech[-1][1] = max(speech[-1][1], en)
+        else:
+            speech.append([s, en])
+    gaps: list[tuple[float, float]] = []
+    prev_end = clip_start
+    for s, en in speech:
+        if s - prev_end >= min_gap:
+            gaps.append((prev_end, s))
+        prev_end = max(prev_end, en)
+    if clip_end - prev_end >= min_gap:
+        gaps.append((prev_end, clip_end))
+
+    windows: list[NarrationWindow] = []
+    for i, (gs, ge) in enumerate(gaps):
+        before = [t for _s, _e, t in rows if _e <= gs][-context:]
+        after = [t for _s, _e, t in rows if _s >= ge][:context]
+        ctx = before or after
+        windows.append(NarrationWindow(
+            win=i, start=gs, end=min(ge, gs + max_gap),
+            src=[{"id": j, "text": t} for j, t in enumerate(ctx)],
+        ))
+    return windows
+
+
 def detect_language(windows: list[NarrationWindow]) -> str:
     total = cjk = kana = hangul = 0
     for w in windows:
@@ -1016,7 +1066,8 @@ def narration_suits(entries, clip_start: float, clip_end: float) -> tuple[bool, 
 def prepare_narration(*, entries, clip_start: float, clip_end: float, ffmpeg: str,
                       workdir: Path, engine=None, engine_name: str | None = None,
                       voice: str | None = None, tone: str = "explainer",
-                      language: str | None = None, qwen_base_url: str | None = None) -> dict[str, Any]:
+                      language: str | None = None, qwen_base_url: str | None = None,
+                      mode: str = "full") -> dict[str, Any]:
     """Script + TTS + fit per window; returns timeline wav path + caption entries.
 
     Caption entries use source-clock string times (same shape as SRT rows) so
@@ -1024,7 +1075,10 @@ def prepare_narration(*, entries, clip_start: float, clip_end: float, ffmpeg: st
     """
     from backend.pipeline.quality import to_srt_time
 
-    windows = build_windows(entries, clip_start, clip_end)
+    windows = (build_gap_windows(entries, clip_start, clip_end) if mode == "gaps"
+               else build_windows(entries, clip_start, clip_end))
+    if not windows and mode == "gaps":
+        raise ValueError("没有可解说的说话间隙（no silent gaps to narrate in this clip）")
     if not windows:
         raise ValueError("没有可用的字幕文本来生成解说（no transcript lines in clip range）")
     language = language or detect_language(windows)
@@ -1049,9 +1103,17 @@ def prepare_narration(*, entries, clip_start: float, clip_end: float, ffmpeg: st
     fit_paths: list[Path] = []
     caption_entries: list[dict[str, Any]] = []
     warned_no_timings = False
+    # Pad each segment up to the next window so non-contiguous gap windows still
+    # assemble onto the clip's full timeline. Full-mode windows are contiguous,
+    # so there this is exactly the window duration.
+    pad_by_win: dict[int, float] = {}
+    for i, w in enumerate(windows):
+        next_start = windows[i + 1].start if i + 1 < len(windows) else clip_end
+        pad_by_win[w.win] = max(w.end - w.start, next_start - w.start)
     try:
         for seg in segments:
             window_dur = max(0.2, seg["end"] - seg["start"])
+            pad_dur = pad_by_win.get(seg["win"], window_dur)
             wav_bytes, timings = eng.synthesize(seg["text"], voice=voice, speed=1.0)
             raw_path = workdir / f"seg{seg['win']}.wav"
             raw_path.write_bytes(wav_bytes)
@@ -1085,7 +1147,7 @@ def prepare_narration(*, entries, clip_start: float, clip_end: float, ffmpeg: st
                     "areverse,silenceremove=start_periods=1:start_silence=0.1:start_threshold=-40dB:detection=peak,"
                     "areverse")
             filt = trim + (f",{_atempo_chain(atempo)}" if atempo != 1.0 else "")
-            filt += f",aresample=48000,apad=whole_dur={window_dur:.3f},atrim=end={window_dur:.3f}"
+            filt += f",aresample=48000,apad=whole_dur={pad_dur:.3f},atrim=end={pad_dur:.3f}"
             proc = subprocess.run(
                 [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(raw_path),
                  "-af", filt, str(fit_path)],
@@ -1161,6 +1223,10 @@ def prepare_narration(*, entries, clip_start: float, clip_end: float, ffmpeg: st
     if proc.returncode != 0 or not timeline.exists():
         raise RuntimeError(f"narration timeline assembly failed: {(proc.stderr or '')[-300:]}")
 
+    if mode == "gaps":
+        # The speakers keep their own burned captions; the sparse recap is
+        # extra context, not a replacement transcript.
+        caption_entries = []
     return {
         "timeline_wav": timeline,
         "caption_entries": caption_entries,
@@ -1171,11 +1237,16 @@ def prepare_narration(*, entries, clip_start: float, clip_end: float, ffmpeg: st
 
 
 def mix_narration(ffmpeg: str, video_path: Path, timeline_wav: Path, duration: float,
-                  duck_db: float = -12.0) -> bool:
-    """Duck original audio under narration (constant pre-cut + sidechain), video copied."""
+                  duck_db: float = -12.0, duck_only: bool = False) -> bool:
+    """Duck original audio under narration (constant pre-cut + sidechain), video copied.
+
+    ``duck_only`` leaves the bed at full level and lets the sidechain duck it
+    only while narration actually plays (gap mode: the speakers stay untouched).
+    """
     tmp = video_path.with_name(video_path.stem + ".narrated.mp4")
+    bed_gain = "0dB" if duck_only else f"{duck_db}dB"
     graph = (
-        f"[0:a]aformat=sample_rates=48000:channel_layouts=stereo,aresample=48000,volume={duck_db}dB[bed];"
+        f"[0:a]aformat=sample_rates=48000:channel_layouts=stereo,aresample=48000,volume={bed_gain}[bed];"
         "[1:a]aformat=sample_rates=48000:channel_layouts=stereo,aresample=48000,asplit=2[narr][key];"
         "[bed][key]sidechaincompress=threshold=0.04:ratio=5:attack=12:release=500:"
         "detection=rms:makeup=1[ducked];"
