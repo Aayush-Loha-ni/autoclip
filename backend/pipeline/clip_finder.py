@@ -279,7 +279,7 @@ PROMPT = (
     '一个回答讲完就立刻收尾，绝不要为了凑时长带进下一个问题或下一段开头；太长就在自然收束句处拆开。\n'
     '{long_rule}'
     '数量：这段字幕里挑 {count_lo}–{count_hi} 个，宁缺毋滥，片段之间不要重叠。\n'
-    '每个片段给出：start / end（起止行号，含 end 行，end 即最后保留行）、title（无论原文是什么语言都用中文写爆款标题，≤20 字，忠于原文、不夸张不编造）、'
+    '每个片段给出：start / end（起止行号，含 end 行，end 即最后保留行）、title（用与原文相同的语言写爆款标题，≤20 字/词，忠于原文、不夸张不编造）、'
     'reason（中文推荐理由，15–30 字，点出最核心的亮点）、score（0.0–1.0，综合爆款潜力，0.7 以上才算值得发）。\n'
     '只返回 JSON：{{"clips":[{{"start":0,"end":0,"title":"...","reason":"...","score":0.0}}]}}'
 )
@@ -289,7 +289,7 @@ MINIMAL_PROMPT = (
     '从字幕行(行号|时间|文本)选 {count_lo}-{count_hi} 个片段（{min_sec}-{max_sec} 秒）。\n'
     '钩子规则：片段开头 3 秒内必须出现钩子（悬念、冲突或结论先行），不要以寒暄、片头或慢铺垫开头；每条只讲一个完整观点、单独看也能成立；结尾尽量呼应开头，形成可循环播放的收尾。\n'
     '{long_rule}'
-    '只输出严格 JSON，不要其他文字：{{"clips":[{{"start":0,"end":10,"title":"中文标题","reason":"核心亮点","score":0.8}}]}}'
+    '只输出严格 JSON，不要其他文字：{{"clips":[{{"start":0,"end":10,"title":"标题","reason":"核心亮点","score":0.8}}]}}'
 )
 
 
@@ -580,7 +580,7 @@ def find_clips(srt_entries: list[dict[str, Any]], call, *, threshold: float, met
                     return None
                 # Retry with ultra-compact prompt so smaller local/relay models reliably emit valid JSON.
                 active_prompt = minimal_prompt
-                payload = {**payload, 'previous_error': '上一次返回不合格。请严格按格式、行号和中文标题要求重新返回。'}
+                payload = {**payload, 'previous_error': '上一次返回不合格。请严格按格式、行号和标题语言要求重新返回。'}
             except (JobDurationExceeded, JobStopped, ProjectDeleted, ServiceRestarted):
                 raise
             except Exception as error:

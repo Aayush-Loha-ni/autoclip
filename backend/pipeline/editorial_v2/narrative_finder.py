@@ -775,7 +775,7 @@ def discover_narrative_candidates(
                 active_prompt = compact_prompt
                 payload = {
                     **payload,
-                    "previous_error": "上一次输出格式不合格。请严格按 JSON 字段、行号区间与中文标题要求重新返回。",
+                    "previous_error": "上一次输出格式不合格。请严格按 JSON 字段、行号区间与标题语言要求重新返回。",
                 }
             except (JobDurationExceeded, JobStopped, ProjectDeleted, ServiceRestarted):
                 raise

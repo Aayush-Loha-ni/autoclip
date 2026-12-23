@@ -26,6 +26,12 @@ class TitleGenerator:
         prompt_files_to_use = prompt_files if prompt_files is not None else PROMPT_FILES
         with open(prompt_files_to_use['title'], 'r', encoding='utf-8') as f:
             self.title_prompt = f.read()
+        # The bundled prompt is written for a Chinese audience; titles must
+        # follow the clip's own language (English clip -> English title).
+        self.title_prompt += (
+            "\n\n## Language\n"
+            "Write every title in the same language as the clip's content. "
+            "Do not translate English content into Chinese, or Chinese into English.\n")
         
         # 使用传入的metadata_dir或默认值
         if metadata_dir is None:
